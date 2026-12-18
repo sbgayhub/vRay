@@ -2,12 +2,14 @@ package ui
 
 import (
 	"math"
+	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 const cardRadius float32 = 16
@@ -57,28 +59,85 @@ func viewTheme(base *ui.Theme, preference string) ui.Theme {
 }
 
 func materialFor(value string) mygo.Vibrancy {
+	if runtime.GOOS == "darwin" {
+		switch value {
+		case "mica":
+			return mygo.VibrancySidebar
+		case "micaAlt":
+			return mygo.VibrancyUnderWindow
+		case "acrylic":
+			return mygo.VibrancyHUD
+		case "liquidGlass":
+			return mygo.VibrancyGlass
+		default:
+			return mygo.VibrancyNone
+		}
+	}
 	switch value {
 	case "mica":
 		return mygo.VibrancyMica
 	case "micaAlt":
 		return mygo.VibrancyTabbed
-	case "acrylic":
+	case "acrylic", "liquidGlass":
 		return mygo.VibrancyAcrylic
-	case "liquidGlass":
-		return mygo.VibrancyGlass
 	default:
 		return mygo.VibrancyNone
 	}
 }
 
-func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, string, string) {
+func normalizeMaterialForOS(goos, value string) string {
+	switch value {
+	case "", "none":
+		return "none"
+	case "micaAlt":
+		if goos == "darwin" {
+			return "mica"
+		}
+		return "micaAlt"
+	case "liquidGlass":
+		if goos != "darwin" {
+			return "acrylic"
+		}
+		return "liquidGlass"
+	case "mica", "acrylic":
+		return value
+	default:
+		return "none"
+	}
+}
+
+func clampMaterialOpacity(v int) int {
+	if v <= 0 {
+		return store.DefaultMaterialOpacity
+	}
+	return max(store.MinMaterialOpacity, min(store.MaxMaterialOpacity, v))
+}
+
+func clampWindowTranslucency(v int) int {
+	return max(store.MinWindowTranslucency, min(store.MaxWindowTranslucency, v))
+}
+
+// WindowOpacityForTranslucency 将整窗通透度百分比（0%–65%）转换为原生窗口不透明度（1.0–0.35）。
+func WindowOpacityForTranslucency(translucency int) float64 {
+	return 1.0 - float64(clampWindowTranslucency(translucency))/100.0
+}
+
+func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, string, string, int, int) {
 	preference, material, accent := snap.Settings.Theme, snap.Settings.Material, snap.Settings.Accent
+	opacity := snap.Settings.MaterialOpacity
+	winTrans := snap.Settings.WindowTranslucency
 	if r.lookOpen {
 		preference, material, accent = r.lookTheme, r.lookMaterial, r.lookAccent
+		if r.lookOpacity > 0 {
+			opacity = r.lookOpacity
+		}
+		winTrans = r.lookWinTranslucency
 	}
 	if preference == "" {
 		preference = "system"
 	}
+	opacity = clampMaterialOpacity(opacity)
+	winTrans = clampWindowTranslucency(winTrans)
 	t := viewTheme(c.Theme(), preference)
 	if len(accent) == 7 && accent[0] == '#' {
 		applyAccent(&t, ui.Hex(accent), ui.RGB(255, 255, 255))
@@ -90,6 +149,7 @@ func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, stri
 		t.ScrollbarWidth = overlayScrollbarWidth
 		t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 		material = "none"
+		winTrans = 0
 	}
 	if r.win != nil {
 		prefs := mygo.Theme.Preferences()
@@ -98,16 +158,18 @@ func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, stri
 			t.ScrollbarWidth = overlayScrollbarWidth
 			t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 			material = "none"
+			winTrans = 0
 		}
 		if prefs.ReduceTransparency {
 			material = "none"
+			winTrans = 0
 		}
 	}
-	return t, preference, material
+	return t, preference, material, opacity, winTrans
 }
 
 func (r *Root) applyAppearance(c *ui.Context, snap app.Snapshot) {
-	t, preference, material := r.appearanceTheme(c, snap)
+	t, preference, material, opacity, winTrans := r.appearanceTheme(c, snap)
 	if r.win != nil {
 		if r.appearance != preference {
 			r.appearance = preference
@@ -117,10 +179,14 @@ func (r *Root) applyAppearance(c *ui.Context, snap app.Snapshot) {
 			r.material = material
 			r.win.SetVibrancy(materialFor(material))
 		}
+		if r.windowTranslucency != winTrans {
+			r.windowTranslucency = winTrans
+			r.win.SetOpacity(WindowOpacityForTranslucency(winTrans))
+		}
 	}
 	r.materialVisible = materialFor(material) != mygo.VibrancyNone && c.Vibrancy()
 	if r.materialVisible {
-		t = materialTheme(t)
+		t = materialTheme(t, opacity)
 	}
 	c.SetTheme(&t)
 	if r.materialVisible {
@@ -128,9 +194,14 @@ func (r *Root) applyAppearance(c *ui.Context, snap app.Snapshot) {
 	}
 }
 
-func materialTheme(t ui.Theme) ui.Theme {
-	t.Surface, t.SurfaceHover = t.Surface.Alpha(0.28), t.SurfaceHover.Alpha(0.45)
-	t.SurfacePressed, t.Border = t.SurfacePressed.Alpha(0.58), t.Border.Alpha(0.5)
+func materialTheme(t ui.Theme, translucency int) ui.Theme {
+	pct := float32(clampMaterialOpacity(translucency)) / 100
+	surfaceAlpha := 1 - pct // 默认 72% -> 0.28
+	hoverAlpha := min(0.92, surfaceAlpha+0.17)
+	pressedAlpha := min(0.96, surfaceAlpha+0.30)
+	borderAlpha := max(0.28, min(0.85, 0.22+surfaceAlpha))
+	t.Surface, t.SurfaceHover = t.Surface.Alpha(surfaceAlpha), t.SurfaceHover.Alpha(hoverAlpha)
+	t.SurfacePressed, t.Border = t.SurfacePressed.Alpha(pressedAlpha), t.Border.Alpha(borderAlpha)
 	return t
 }
 

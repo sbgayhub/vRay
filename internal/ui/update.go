@@ -2,9 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -55,42 +56,53 @@ func (r *Root) updateSettingsSection(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	f := &r.settingsF
 	status, colour := updateStatus(c, snap.Update)
-	settingsCard(c, "download", "软件更新", func() {
-		pillBadge(c, status, colour)
-	}, func() {
-		settingsToggleRow(c, "每天 04:00 自动检查更新", "自动检查只查询与内置 Ed25519 公钥签名匹配的发布版本；发现新版本后仍由你确认安装。", &f.autoUpdate)
-		ui.Divider(c)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, tr(c, "当前版本 ")+appVersion()).Bold().FontSize(12.5).Grow(1)
-			if !snap.Update.LastCheckedAt.IsZero() {
-				ui.Text(c, tr(c, "上次检查 ")+snap.Update.LastCheckedAt.Format("15:04")).
-					FontSize(11).TextColor(t.TextMuted)
-			}
-		})
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			opts := []buttonOption{}
-			if snap.Update.Checking || snap.Update.Installing {
-				opts = append(opts, disabled())
-			}
-			label := "立即检查"
-			if snap.Update.Checking {
-				label = "检查中…"
-			}
-			if textButton(c, label, opts...).Clicked() {
-				r.updateOpen = true
-				r.svc.CheckForUpdates()
-			}
-			if snap.Update.AvailableVersion != "" {
-				if textButton(c, "查看更新", primary()).Clicked() {
-					r.updateOpen = true
+	settingsCard(c, "download", "软件更新", nil, func() {
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Box(c).Size(40, 40).Shrink(0).Radius(11).Center().Background(t.Accent).Children(func() {
+				ui.Icon(c, lucide.Shield()).Size(20, 20).TextColor(t.AccentText)
+			})
+			ui.Column(c).Grow(1).Basis(220).Gap(4).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, "vRay "+appVersion()).Bold().FontSize(15.5)
+					pillBadge(c, status, colour)
+				})
+				coreVer := snap.CoreVer
+				if coreVer == "" {
+					coreVer = tr(c, "未启动")
 				}
-			}
-			if !snap.Update.Enabled {
-				if textButton(c, "打开发布页").Clicked() {
+				techMeta := fmt.Sprintf("%s %s · %s/%s · %s", tr(c, "内嵌 Xray-core"), coreVer, runtime.GOOS, runtime.GOARCH, runtime.Version())
+				ui.Text(c, techMeta).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted)
+			})
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				opts := []buttonOption{primary(), withIcon(lucide.RefreshCw())}
+				if snap.Update.Checking || snap.Update.Installing {
+					opts = append(opts, disabled())
+				}
+				label := "立即检查"
+				if snap.Update.Checking {
+					label = "检查中…"
+				}
+				if textButton(c, label, opts...).Height(30).FontSize(11.5).Clicked() {
+					r.updateOpen = true
+					r.svc.CheckForUpdates()
+				}
+				if snap.Update.AvailableVersion != "" {
+					if textButton(c, "查看更新", tinted(), withIcon(lucide.Download())).Height(30).FontSize(11.5).Clicked() {
+						r.updateOpen = true
+					}
+				}
+				if textButton(c, "发布记录", withIcon(lucide.ExternalLink())).Height(30).FontSize(11.5).Clicked() {
 					c.OpenURL(releasesURL)
 				}
-			}
+			})
 		})
+
+		ui.Divider(c)
+		help := tr(c, "自动检查只查询与内置 Ed25519 公钥签名匹配的发布版本；发现新版本后仍由你确认安装。")
+		if !snap.Update.LastCheckedAt.IsZero() {
+			help += " · " + tr(c, "上次检查 ") + snap.Update.LastCheckedAt.Format("15:04")
+		}
+		settingsToggleRow(c, "每天 04:00 自动检查更新", help, &f.autoUpdate)
 	})
 }
 
@@ -123,7 +135,7 @@ func (r *Root) updateDialog(c *ui.Context, snap app.Snapshot) {
 		update := snap.Update
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(42, 42).Shrink(0).Radius(14).Center().Background(t.Accent.Alpha(.12)).Children(func() {
-				ui.Icon(c, icon.Must("download")).Size(21, 21).TextColor(accentForeground(t))
+				ui.Icon(c, lucide.Download()).Size(21, 21).TextColor(accentForeground(t))
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 				ui.Text(c, tr(c, "vRay ")+appVersion()).Bold().FontSize(15)

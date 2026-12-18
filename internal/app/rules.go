@@ -74,6 +74,11 @@ func (s *Service) SaveRules(rules []store.Rule) {
 // saveRulesLocked 校验并保存整份规则列表，然后刷新快照。调用方必须持有
 // s.mu。返回是否成功保存。
 func (s *Service) saveRulesLocked(rules []store.Rule) bool {
+	d, err := s.store.Load()
+	if err != nil {
+		s.setProblem("STORE_ERROR", "读取配置失败", err)
+		return false
+	}
 	// 语法错误的规则在这里拒绝，而不是等到连接时：那时用户收到的
 	// 消息针对整份配置。
 	for _, r := range rules {
@@ -81,14 +86,13 @@ func (s *Service) saveRulesLocked(rules []store.Rule) bool {
 			s.setProblem("RULE_INVALID", problems[0].Value+"："+problems[0].Message, nil)
 			return false
 		}
-		switch r.Outbound {
-		case configgen.TagDirect, configgen.TagProxy, configgen.TagBlock:
-		default:
-			s.setProblem("RULE_INVALID", "规则的出口必须是 direct、proxy 或 block", nil)
+		if !validOutboundTargetInData(r.Outbound, d) {
+			s.setProblem("RULE_INVALID", "规则的出口必须是 direct、proxy、block 或已存在的策略组/节点", nil)
 			return false
 		}
 	}
 
+	wasConnected := s.state.Snapshot().Phase == PhaseConnected
 	if err := s.store.SetRules(rules); err != nil {
 		s.setProblem("STORE_ERROR", "保存规则失败", err)
 		return false
@@ -96,6 +100,11 @@ func (s *Service) saveRulesLocked(rules []store.Rule) bool {
 	if err := s.Load(); err != nil {
 		s.setProblem("STORE_ERROR", "读取配置失败", err)
 		return false
+	}
+	if wasConnected && d.Settings.RoutingMode == "rule" {
+		if err := s.reconnectAfterPolicyChange(true, d.Settings.RoutingMode); err != nil {
+			s.setProblem("CORE_START_FAILED", "应用分流规则失败", err)
+		}
 	}
 	return true
 }

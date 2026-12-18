@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -23,6 +24,24 @@ const SchemaVersion = 2
 // LegalVersion 是当前免责声明与条款版本。提升它会要求每位用户重新阅读
 // 并接受一次新文本。
 const LegalVersion = 1
+
+// 窗口材质通透度百分比范围与默认值（72% 对应表面不透明度 0.28）。
+const (
+	DefaultMaterialOpacity = 72
+	MinMaterialOpacity     = 15
+	MaxMaterialOpacity     = 88
+
+	// 整窗通透度百分比范围（0% 表示整窗 100% 不透明，65% 表示整窗保留 35% 最低可见不透明度）。
+	DefaultWindowTranslucency = 0
+	MinWindowTranslucency     = 0
+	MaxWindowTranslucency     = 65
+
+	// 单个节点保留的最近延迟探测样本上限。
+	MaxLatencyHistory = 10
+
+	// 定时自动延迟测速默认间隔（分钟）。
+	DefaultLatencyIntervalMinutes = 5
+)
 
 // ErrNotFound 表示记录不在存储中。
 var ErrNotFound = errors.New("存储：未找到")
@@ -106,61 +125,69 @@ type Source struct {
 
 // Settings 保存非机密的用户偏好。
 type Settings struct {
-	ActiveGroup          string         `json:"activeGroup,omitempty"`
-	Language             string         `json:"language,omitempty"`
-	LookupKeyConfigured  bool           `json:"ipLookupConfigured,omitempty"`
-	Accent               string         `json:"accent,omitempty"`      // system 或自定义 #rrggbb
-	Theme                string         `json:"theme,omitempty"`       // 主题：system | light | dark
-	Material             string         `json:"material,omitempty"`    // 材质：none | mica | micaAlt | acrylic | liquidGlass
-	Mode                 string         `json:"mode"`                  // 模式：system-proxy | local-proxy | tun
-	RoutingMode          string         `json:"routingMode,omitempty"` // 路由：rule | global | direct
-	MixedPort            int            `json:"mixedPort"`
-	ActiveProfile        string         `json:"activeProfile,omitempty"`
-	CloseToTray          bool           `json:"closeToTray"`
-	OpenAtLogin          bool           `json:"openAtLogin"`
-	AutoReconnect        bool           `json:"autoReconnect"`
-	AutoUpdateChecks     bool           `json:"autoUpdateChecks"`
-	TrackProcesses       bool           `json:"trackProcesses,omitempty"`
-	DevNet               *devnet.Config `json:"devNet,omitempty"`
-	TermsAcceptedVersion int            `json:"termsAcceptedVersion,omitempty"`
-	TermsAcceptedAt      time.Time      `json:"termsAcceptedAt,omitempty"`
-	LogLevel             string         `json:"logLevel"`
-	ProbeURL             string         `json:"probeUrl"`
-	LatencyConcurrency   int            `json:"latencyConcurrency,omitempty"`
-	LatencyTimeoutMS     int            `json:"latencyTimeoutMs,omitempty"`
+	ActiveGroup            string            `json:"activeGroup,omitempty"`
+	Language               string            `json:"language,omitempty"`
+	LookupKeyConfigured    bool              `json:"ipLookupConfigured,omitempty"`
+	Accent                 string            `json:"accent,omitempty"`   // system 或自定义 #rrggbb
+	Theme                  string            `json:"theme,omitempty"`    // 主题：system | light | dark
+	Material               string            `json:"material,omitempty"` // 材质：none | mica | micaAlt | acrylic | liquidGlass
+	MaterialOpacity        int               `json:"materialOpacity,omitempty"`
+	WindowTranslucency     int               `json:"windowTranslucency,omitempty"`
+	SceneRoutes            map[string]string `json:"sceneRoutes,omitempty"` // 场景出口分流：ai | streaming | dev | social -> follow | direct | block | policy:<id> | node:<id>
+	Mode                   string            `json:"mode"`                  // 模式：system-proxy | local-proxy | tun
+	RoutingMode            string            `json:"routingMode,omitempty"` // 路由：rule | global | direct
+	MixedPort              int               `json:"mixedPort"`
+	ActiveProfile          string            `json:"activeProfile,omitempty"`
+	CloseToTray            bool              `json:"closeToTray"`
+	OpenAtLogin            bool              `json:"openAtLogin"`
+	AutoReconnect          bool              `json:"autoReconnect"`
+	AutoUpdateChecks       bool              `json:"autoUpdateChecks"`
+	TrackProcesses         bool              `json:"trackProcesses,omitempty"`
+	DevNet                 *devnet.Config    `json:"devNet,omitempty"`
+	TermsAcceptedVersion   int               `json:"termsAcceptedVersion,omitempty"`
+	TermsAcceptedAt        time.Time         `json:"termsAcceptedAt,omitempty"`
+	LogLevel               string            `json:"logLevel"`
+	ProbeURL               string            `json:"probeUrl"`
+	AutoLatencyOff         bool              `json:"autoLatencyOff,omitempty"`
+	LatencyIntervalMinutes int               `json:"latencyIntervalMinutes,omitempty"`
+	LatencyConcurrency     int               `json:"latencyConcurrency,omitempty"`
+	LatencyTimeoutMS       int               `json:"latencyTimeoutMs,omitempty"`
 }
 
 // DefaultSettings 是文件新建时使用的默认值。
 func DefaultSettings() Settings {
 	return Settings{
-		Language:           "zh-Hans",
-		Accent:             "system",
-		Theme:              "system",
-		Material:           "none",
-		Mode:               "system-proxy",
-		RoutingMode:        "rule",
-		MixedPort:          2080,
-		CloseToTray:        true,
-		AutoReconnect:      true,
-		AutoUpdateChecks:   true,
-		LogLevel:           "warning",
-		ProbeURL:           "https://www.gstatic.com/generate_204",
-		LatencyConcurrency: 8,
-		LatencyTimeoutMS:   5000,
+		Language:               "zh-Hans",
+		Accent:                 "system",
+		Theme:                  "system",
+		Material:               "none",
+		MaterialOpacity:        DefaultMaterialOpacity,
+		Mode:                   "system-proxy",
+		RoutingMode:            "rule",
+		MixedPort:              2080,
+		CloseToTray:            true,
+		AutoReconnect:          true,
+		AutoUpdateChecks:       true,
+		LogLevel:               "warning",
+		ProbeURL:               "https://www.gstatic.com/generate_204",
+		LatencyIntervalMinutes: DefaultLatencyIntervalMinutes,
+		LatencyConcurrency:     8,
+		LatencyTimeoutMS:       5000,
 	}
 }
 
 // Data 是文件保存的全部内容。
 type Data struct {
-	Groups        []PolicyGroup            `json:"groups,omitempty"`
-	NodeSpeeds    map[string]DownloadSpeed `json:"nodeSpeeds,omitempty"`
-	NodeDetails   map[string]NodeIPInfo    `json:"nodeDetails,omitempty"`
-	Usage         map[string]Transfer      `json:"usage,omitempty"`
-	SchemaVersion int                      `json:"schemaVersion"`
-	Profiles      []Profile                `json:"profiles"`
-	Sources       []Source                 `json:"sources"`
-	Rules         []Rule                   `json:"rules,omitempty"`
-	Settings      Settings                 `json:"settings"`
+	Groups         []PolicyGroup            `json:"groups,omitempty"`
+	LatencyHistory map[string][]int64       `json:"latencyHistory,omitempty"`
+	NodeSpeeds     map[string]DownloadSpeed `json:"nodeSpeeds,omitempty"`
+	NodeDetails    map[string]NodeIPInfo    `json:"nodeDetails,omitempty"`
+	Usage          map[string]Transfer      `json:"usage,omitempty"`
+	SchemaVersion  int                      `json:"schemaVersion"`
+	Profiles       []Profile                `json:"profiles"`
+	Sources        []Source                 `json:"sources"`
+	Rules          []Rule                   `json:"rules,omitempty"`
+	Settings       Settings                 `json:"settings"`
 }
 
 // PolicyGroup 保存限定在单个订阅内的稳定节点/分组引用。
@@ -190,7 +217,7 @@ type Rule struct {
 	Ports    string   `json:"ports,omitempty"`
 	Process  []string `json:"process,omitempty"`
 	Networks []string `json:"networks,omitempty"`
-	// Outbound 是 direct、proxy 或 block。
+	// Outbound 是 direct、proxy、block，或 policy:<groupID> / node:<profileID>。
 	Outbound string `json:"outbound"`
 	// Order 是规则位置，越小越先执行。路由器是首匹配语义，
 	// 因此顺序是规则含义的一部分，而不是展示细节。
@@ -277,7 +304,7 @@ func (f *File) load() (Data, error) {
 		return Data{}, err
 	}
 	defaults := DefaultSettings()
-	if d.Settings == (Settings{}) {
+	if reflect.ValueOf(d.Settings).IsZero() {
 		d.Settings = defaults
 	}
 	if d.Settings.MixedPort <= 0 || d.Settings.MixedPort > 65535 {
@@ -310,8 +337,23 @@ func (f *File) load() (Data, error) {
 	if d.Settings.Material == "" {
 		d.Settings.Material = "none"
 	}
+	if d.Settings.MaterialOpacity <= 0 {
+		d.Settings.MaterialOpacity = DefaultMaterialOpacity
+	} else if d.Settings.MaterialOpacity < MinMaterialOpacity {
+		d.Settings.MaterialOpacity = MinMaterialOpacity
+	} else if d.Settings.MaterialOpacity > MaxMaterialOpacity {
+		d.Settings.MaterialOpacity = MaxMaterialOpacity
+	}
+	if d.Settings.WindowTranslucency < MinWindowTranslucency {
+		d.Settings.WindowTranslucency = MinWindowTranslucency
+	} else if d.Settings.WindowTranslucency > MaxWindowTranslucency {
+		d.Settings.WindowTranslucency = MaxWindowTranslucency
+	}
 	if d.Settings.RoutingMode == "" {
 		d.Settings.RoutingMode = "rule"
+	}
+	if d.Settings.LatencyIntervalMinutes <= 0 {
+		d.Settings.LatencyIntervalMinutes = DefaultLatencyIntervalMinutes
 	}
 	if d.Settings.LatencyConcurrency <= 0 {
 		d.Settings.LatencyConcurrency = DefaultSettings().LatencyConcurrency
@@ -365,6 +407,22 @@ func (f *File) write(d Data) error {
 			}
 		}
 		d.NodeSpeeds = kept
+	}
+	if len(d.LatencyHistory) > 0 {
+		kept := make(map[string][]int64, len(d.LatencyHistory))
+		for _, profile := range d.Profiles {
+			if hist, exists := d.LatencyHistory[profile.ID]; exists && len(hist) > 0 {
+				if len(hist) > MaxLatencyHistory {
+					hist = hist[len(hist)-MaxLatencyHistory:]
+				}
+				kept[profile.ID] = append([]int64(nil), hist...)
+			}
+		}
+		if len(kept) > 0 {
+			d.LatencyHistory = kept
+		} else {
+			d.LatencyHistory = nil
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 		return fmt.Errorf("存储：创建目录失败：%w", err)

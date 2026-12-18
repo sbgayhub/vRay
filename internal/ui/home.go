@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
@@ -18,10 +18,16 @@ func panel(c *ui.Context, content func()) ui.Element {
 	return layout.Card(c, content).FillWidth().Padding(20).Gap(12).Radius(cardRadius).Background(c.Theme().Surface)
 }
 func homeCard(c *ui.Context, label string, height float32, content func()) ui.Element {
-	return panel(c, content).Label(label).Padding(16).Gap(10).Height(height).Radius(18)
+	card := panel(c, content).Label(label).Padding(16).Gap(10).Radius(18)
+	if height > 0 {
+		card.Height(height)
+	} else {
+		card.FillHeight()
+	}
+	return card
 }
 
-const homeInfoCardHeight = 144
+const homeInfoCardHeight = 150
 
 type homeActionOptions struct {
 	label, glyph, hint string
@@ -38,7 +44,7 @@ func homeIconButton(c *ui.Context, o homeActionOptions) bool {
 	}
 	b := ui.ButtonBase(c).Label(o.label).Tooltip(tr(c, o.hint)).Size(22, 22).Center().
 		Radius(7).Background(ui.Transparent).Disabled(o.disabled).Children(func() {
-		ui.Icon(c, icon.Must(o.glyph)).Size(13, 13).TextColor(ink)
+		ui.Icon(c, lucideSVG(o.glyph)).Size(13, 13).TextColor(ink)
 	})
 	if b.Hovered() && !o.disabled {
 		b.Background(t.SurfaceHover)
@@ -47,8 +53,8 @@ func homeIconButton(c *ui.Context, o homeActionOptions) bool {
 }
 func homeHeading(c *ui.Context, title, glyph string) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(14, 14).TextColor(t.TextMuted)
+	ui.Row(c).FillWidth().Height(22).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, lucideSVG(glyph)).Size(14, 14).TextColor(t.TextMuted)
 		ui.Text(c, tr(c, title)).FontSize(12).TextColor(t.TextMuted)
 	})
 }
@@ -58,7 +64,7 @@ func (r *Root) homeLink(c *ui.Context, title, glyph string, page Page) {
 func (r *Root) homeLinkAction(c *ui.Context, title, glyph string, page Page, action func()) {
 	t := c.Theme()
 	ui.Row(c).Label(title + "卡片标题").FillWidth().Height(22).Gap(7).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(14, 14).TextColor(t.TextMuted)
+		ui.Icon(c, lucideSVG(glyph)).Size(14, 14).TextColor(t.TextMuted)
 		ui.Text(c, tr(c, title)).Grow(1).FontSize(12).TextColor(t.TextMuted)
 		if action != nil {
 			action()
@@ -123,7 +129,7 @@ func dashboardPolicyExits(snap app.Snapshot) xcore.PolicyExits {
 
 type appGroupRef struct{ source, kind, selected string }
 
-func (r *Root) home(c *ui.Context, snap app.Snapshot) {
+func (r *Root) home(c *ui.Context, snap app.Snapshot, stretch bool) {
 	if exits := dashboardPolicyExits(snap); len(exits.Nodes) > 0 && r.homeInspectionID != exits.Nodes[0].ID {
 		loading := false
 		for _, info := range snap.NodeDetails {
@@ -141,40 +147,69 @@ func (r *Root) home(c *ui.Context, snap app.Snapshot) {
 	}
 	width, _ := c.Size()
 	wide := width-r.sidebarWidth()-48 >= 830
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	topH, ctrlH, infoH, botH := float32(172), float32(84), float32(homeInfoCardHeight), float32(124)
+	if stretch {
+		topH, ctrlH, infoH, botH = 0, 86, 0, 0
+	}
+	col := ui.Column(c).FillWidth().Gap(12)
+	if stretch {
+		col.Grow(1).Basis(0).MinHeight(0)
+	}
+	col.Children(func() {
 		if wide {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
-				ui.Box(c).Grow(1).Basis(0).Children(func() { r.connectionCard(c, snap) })
+			topRow := ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch)
+			if stretch {
+				topRow.Grow(1.38).Basis(0).MinHeight(164)
+			}
+			topRow.Children(func() {
+				ui.Box(c).Grow(1).Basis(0).Children(func() { r.connectionCard(c, snap, topH) })
 				ui.Box(c).Grow(1).Basis(0).Children(func() {
-					ui.Row(c).FillWidth().Gap(12).Children(func() {
-						ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, true) })
-						ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, false) })
+					sr := ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch)
+					if stretch {
+						sr.FillHeight()
+					}
+					sr.Children(func() {
+						ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, true, topH) })
+						ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, false, topH) })
 					})
 				})
 			})
 		} else {
-			r.connectionCard(c, snap)
+			r.connectionCard(c, snap, topH)
 			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, true) })
-				ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, false) })
+				ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, true, topH) })
+				ui.Box(c).Grow(1).Basis(0).Children(func() { r.speedCard(c, snap, false, topH) })
 			})
 		}
-		r.homeControls(c, snap)
-		cards := []func(){func() { r.localProxyCard(c, snap) }, func() { r.subscriptionCard(c, snap) }, func() { r.qualityCard(c, snap) }, func() { r.memoryCard(c, snap) }}
+		r.homeControls(c, snap, ctrlH)
+		cards := []func(){
+			func() { r.localProxyCard(c, snap, infoH) },
+			func() { r.subscriptionCard(c, snap, infoH) },
+			func() { r.qualityCard(c, snap, infoH) },
+			func() { r.memoryCard(c, snap, infoH) },
+		}
 		columns := 4
 		if !wide {
 			columns = 2
 		}
 		for start := 0; start < len(cards); start += columns {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
+			midRow := ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch)
+			if stretch {
+				midRow.Grow(1.18).Basis(0).MinHeight(140)
+			}
+			midRow.Children(func() {
 				for _, draw := range cards[start:min(start+columns, len(cards))] {
 					ui.Box(c).Grow(1).Basis(0).Children(draw)
 				}
 			})
 		}
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c).Grow(1).Basis(0).Children(func() { r.homeOverview(c, snap) })
-			ui.Box(c).Grow(1).Basis(0).Children(func() { r.trafficSummary(c, snap) })
+		botRow := ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch)
+		if stretch {
+			botRow.Grow(1.0).Basis(0).MinHeight(118)
+		}
+		botRow.Children(func() {
+			ui.Box(c).Grow(1).Basis(0).Children(func() { r.homeOverview(c, snap, botH) })
+			ui.Box(c).Grow(1).Basis(0).Children(func() { r.trafficSummary(c, snap, botH) })
 		})
 		if snap.Recovered > 0 {
 			ui.Text(c, fmt.Sprintf(tr(c, "上次没有正常退出，已还原 %d 处系统设置"), snap.Recovered)).FontSize(12).TextColor(c.Theme().Warning)
@@ -188,7 +223,7 @@ func (r *Root) home(c *ui.Context, snap app.Snapshot) {
 		r.geoLine(c, snap)
 	})
 }
-func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
+func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	p, hasNode := dashboardNode(snap)
 	exits := dashboardPolicyExits(snap)
@@ -201,7 +236,7 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 	}
 	busy := snap.Phase == app.PhaseConnecting || snap.Phase == app.PhaseDisconnecting
 	showFlag := snap.Settings.RoutingMode != "direct" && exits.Source != "direct" && exits.Source != "block" && (hasNode || info.Country != "")
-	homeCard(c, "首页连接状态", 164, func() {
+	homeCard(c, "首页连接状态", height, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			homeHeading(c, "连接状态", "shield")
 			ui.Spacer(c)
@@ -263,18 +298,22 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tr(c, subtitle)).FontSize(11).SingleLine().TextColor(t.TextMuted).Tooltip(subtitle)
 					if len(snap.Profiles) > 0 || len(snap.Groups) > 0 {
-						r.quickSwitchAnchor = textButton(c, "切换 ▾").Label("快捷切换线路").Height(21).Radius(10).FontSize(10)
+						r.quickSwitchAnchor = textButton(c, "切换", withTrailingIcon(lucide.ChevronDown())).
+							Label("快捷切换线路").Height(22).Padding(0, 8).Radius(11).FontSize(10.5)
 						if r.quickSwitchAnchor.Clicked() {
-							r.quickSwitchOpen = !r.quickSwitchOpen
+							if r.togglePopup("快捷切换", &r.quickSwitchOpen) {
+								r.languageOpen = false
+								r.lookOpen = false
+							}
 						}
 					}
 				})
 			})
-			opts := []buttonOption{primary()}
+			opts := []buttonOption{primary(), withIcon(lucide.Power())}
 			if busy {
 				opts = append(opts, disabled())
 			}
-			if textButton(c, buttonLabel(snap.Phase), opts...).Height(38).Radius(14).Clicked() {
+			if textButton(c, buttonLabel(snap.Phase), opts...).Height(38).Radius(19).Clicked() {
 				r.svc.Toggle()
 			}
 		})
@@ -313,15 +352,20 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 				opts = append(opts, disabled())
 			}
 			button := "查询出口"
+			btnIcon := lucide.Globe()
 			if info.IP != "" {
 				button = "更新出口"
+				btnIcon = lucide.RefreshCw()
 			}
 			if groupName != "" && !hasNode {
 				button = "策略"
+				btnIcon = lucide.Layers()
 			}
 			if len(exits.Nodes) > 1 {
 				button = "查看连接"
+				btnIcon = lucide.Activity()
 			}
+			opts = append(opts, withIcon(btnIcon))
 			if textButton(c, button, opts...).Height(26).FontSize(10).Clicked() {
 				if len(exits.Nodes) > 1 {
 					r.cur, r.route = PageConnections, pageRoutes[PageConnections].ID
@@ -361,7 +405,7 @@ func (r *Root) quickSwitchPopover(c *ui.Context, snap app.Snapshot) {
 								if g.ExitCountry != "" {
 									countryFlag(c, g.ExitCountry, 16, 11)
 								} else {
-									ui.Icon(c, icon.Must(policyGlyph(g.Type))).Size(13, 13).TextColor(accentForeground(t))
+									ui.Icon(c, lucideSVG(policyGlyph(g.Type))).Size(13, 13).TextColor(accentForeground(t))
 								}
 								ui.Text(c, g.Name).FontSize(12).SingleLine().Grow(1).Basis(0)
 								ui.Text(c, policyType(c, g.Type)).FontSize(10).TextColor(t.TextMuted)
@@ -425,7 +469,7 @@ func (r *Root) quickSwitchPopover(c *ui.Context, snap app.Snapshot) {
 	})
 }
 
-func (r *Root) speedCard(c *ui.Context, snap app.Snapshot, upload bool) {
+func (r *Root) speedCard(c *ui.Context, snap app.Snapshot, upload bool, height float32) {
 	t := c.Theme()
 	label, glyph, prefix, ink := "下载", "arrow-down", "↓ ", t.Accent
 	rate, total := snap.Traffic.DownBps, snap.Traffic.TotalDown
@@ -444,9 +488,9 @@ func (r *Root) speedCard(c *ui.Context, snap app.Snapshot, upload bool) {
 		peak = max(peak, v)
 		values[i] = float64(max(0, v))
 	}
-	homeCard(c, "首页"+label+"速度", 164, func() {
+	homeCard(c, "首页"+label+"速度", height, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Icon(c, icon.Must(glyph)).Size(14, 14).TextColor(ink)
+			ui.Icon(c, lucideSVG(glyph)).Size(14, 14).TextColor(ink)
 			ui.Text(c, tr(c, label)).FontSize(12).Grow(1).TextColor(t.TextMuted)
 			peakText := "峰值 —"
 			if snap.Phase == app.PhaseConnected {
@@ -493,7 +537,7 @@ func recentTraffic(points []app.TrafficPoint) []app.TrafficPoint {
 	}
 	return points[first:]
 }
-func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
+func (r *Root) homeControls(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	busy := snap.RoutingSaving || snap.Phase == app.PhaseConnecting || snap.Phase == app.PhaseDisconnecting
 	routingMode := snap.Settings.RoutingMode
@@ -502,14 +546,14 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 	}
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Grow(1).Basis(0).Children(func() {
-			homeCard(c, "首页出站方式", 82, func() {
+			homeCard(c, "首页出站方式", height, func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					homeHeading(c, "出站方式", "git-branch")
 					if snap.RoutingSaving {
 						ui.Text(c, tr(c, "切换中…")).FontSize(10).SingleLine().Shrink(0).TextColor(t.TextMuted)
 					}
 				})
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					for _, mode := range []struct{ label, value, hint string }{
 						{"规则", "rule", "按用户规则和 Geo 规则分流，未匹配的流量使用当前节点"},
 						{"全局", "global", "除本地网络外，全部流量使用当前节点"},
@@ -531,7 +575,7 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 			}).Padding(12, 16).Gap(8)
 		})
 		ui.Box(c).Grow(1).Basis(0).Children(func() {
-			homeCard(c, "首页代理方式", 82, func() {
+			homeCard(c, "首页代理方式", height, func() {
 				homeHeading(c, "代理方式", "network")
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					for _, mode := range []struct{ name, value, hint string }{
@@ -552,7 +596,7 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 						}
 					}
 					ui.Spacer(c)
-					if textButton(c, "代理设置").Height(28).FontSize(11).Clicked() {
+					if textButton(c, "代理设置", withIcon(lucide.SlidersHorizontal())).Height(28).Radius(14).FontSize(11).Clicked() {
 						r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
 					}
 				})
@@ -560,9 +604,9 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 		})
 	})
 }
-func (r *Root) localProxyCard(c *ui.Context, snap app.Snapshot) {
+func (r *Root) localProxyCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
-	homeCard(c, "首页本地代理", homeInfoCardHeight, func() {
+	homeCard(c, "首页本地代理", height, func() {
 		if snap.Mode == "tun" {
 			r.homeLink(c, "虚拟网卡", "network", PageSettings)
 			ui.Text(c, "TUN").Label("本地代理主要信息").Bold().FontSize(22).Height(30).SingleLine()
@@ -612,7 +656,7 @@ func (r *Root) localProxyCard(c *ui.Context, snap app.Snapshot) {
 		})
 	}).Gap(8)
 }
-func (r *Root) subscriptionCard(c *ui.Context, snap app.Snapshot) {
+func (r *Root) subscriptionCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	node, hasNode := dashboardNode(snap)
 	var source *app.SourceView
@@ -622,7 +666,7 @@ func (r *Root) subscriptionCard(c *ui.Context, snap app.Snapshot) {
 			break
 		}
 	}
-	homeCard(c, "首页订阅概览", homeInfoCardHeight, func() {
+	homeCard(c, "首页订阅概览", height, func() {
 		r.homeLinkAction(c, "当前订阅", "file-text", PageSources, func() {
 			updating := source != nil && source.Updating
 			hint := "更新当前节点所属的订阅"
@@ -649,17 +693,17 @@ func (r *Root) subscriptionCard(c *ui.Context, snap app.Snapshot) {
 			if len(snap.Profiles) == 0 {
 				label = "尚未添加订阅"
 			}
-			ui.Text(c, tr(c, label)).Bold().FontSize(22).SingleLine().Tooltip(label)
-			ui.Text(c, fmt.Sprintf(tr(c, "共 %d 个订阅来源"), len(snap.Sources))).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, tr(c, label)).Bold().FontSize(22).Height(30).SingleLine().Tooltip(label)
+			ui.Text(c, fmt.Sprintf(tr(c, "共 %d 个订阅来源"), len(snap.Sources))).FontSize(11).Height(16).SingleLine().TextColor(t.TextMuted)
 			ui.Spacer(c)
 			hint := "当前节点为手动导入"
 			if !hasNode {
 				hint = "在订阅页添加订阅或选择节点"
 			}
-			ui.Text(c, tr(c, hint)).FontSize(10).SingleLine().TextColor(t.TextMuted)
+			ui.Text(c, tr(c, hint)).FontSize(10).Height(14).SingleLine().TextColor(t.TextMuted)
 			return
 		}
-		ui.Text(c, source.Name).Bold().FontSize(22).SingleLine().Tooltip(source.Name)
+		ui.Text(c, source.Name).Bold().FontSize(22).Height(30).SingleLine().Tooltip(source.Name)
 		expiry := "未提供到期时间"
 		if !source.ExpireAt.IsZero() {
 			days := int(math.Ceil(source.ExpireAt.Sub(c.Now()).Hours() / 24))
@@ -668,7 +712,7 @@ func (r *Root) subscriptionCard(c *ui.Context, snap app.Snapshot) {
 				expiry = "已到期"
 			}
 		}
-		ui.Text(c, tr(c, expiry)).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, expiry)).FontSize(11).Height(16).SingleLine().TextColor(t.TextMuted)
 		ui.Spacer(c)
 		quota := "订阅未提供流量信息"
 		if source.Total > 0 {
@@ -682,14 +726,14 @@ func (r *Root) subscriptionCard(c *ui.Context, snap app.Snapshot) {
 		} else if source.LastError != "" {
 			status, detail, ink = "订阅更新失败", source.LastError+"\n"+quota, t.Warning
 		}
-		ui.Text(c, tr(c, status)).FontSize(10).SingleLine().TextColor(ink).Tooltip(detail)
+		ui.Text(c, tr(c, status)).FontSize(10).Height(14).SingleLine().TextColor(ink).Tooltip(detail)
 	}).Gap(8)
 }
-func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot) {
+func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	node, hasNode := dashboardNode(snap)
 	latency := r.svc.Latency(node.ID)
-	homeCard(c, "首页节点质量", homeInfoCardHeight, func() {
+	homeCard(c, "首页节点质量", height, func() {
 		r.homeLinkAction(c, "节点质量", "gauge", PageNodes, func() {
 			if homeIconButton(c, homeActionOptions{
 				label: "检测节点", glyph: "activity", hint: "检测当前节点的 TCP 建连延迟",
@@ -705,8 +749,8 @@ func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot) {
 		if latency.State == app.LatencyPending {
 			value = "检测中…"
 		}
-		ui.Text(c, tr(c, value)).Bold().FontSize(25).Tooltip(tr(c, "当前节点的 TCP 建连耗时"))
-		ui.Text(c, tr(c, "TCP 建连延迟")).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, value)).Bold().FontSize(22).Height(30).FontFeatures("tnum").SingleLine().Tooltip(tr(c, "当前节点的 TCP 建连耗时"))
+		ui.Text(c, tr(c, "TCP 建连延迟")).FontSize(11).Height(16).SingleLine().TextColor(t.TextMuted)
 		ui.Spacer(c)
 		speed := snap.NodeSpeeds[node.ID]
 		label := "下载速度未测试"
@@ -716,10 +760,10 @@ func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot) {
 		if speed.Running {
 			label = "正在测试下载速度…"
 		}
-		ui.Text(c, tr(c, label)).FontSize(11).SingleLine().TextColor(t.TextMuted)
+		ui.Text(c, tr(c, label)).FontSize(10).Height(14).SingleLine().TextColor(t.TextMuted)
 	}).Gap(8)
 }
-func (r *Root) memoryCard(c *ui.Context, snap app.Snapshot) {
+func (r *Root) memoryCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	data := snap.Dashboard
 	ready := !data.At.IsZero()
@@ -731,7 +775,7 @@ func (r *Root) memoryCard(c *ui.Context, snap app.Snapshot) {
 		bytes, label = data.Memory.RuntimeUsedBytes, "Go 运行时内存"
 	}
 	released := !data.MemoryReleasedAt.IsZero() && c.Now().Sub(data.MemoryReleasedAt) < 2*time.Second
-	homeCard(c, "首页运行内存", homeInfoCardHeight, func() {
+	homeCard(c, "首页运行内存", height, func() {
 		r.homeLinkAction(c, "运行内存", "memory-stick", PageLogs, func() {
 			glyph, hint := "eraser", "执行 GC 并将空闲 Go 堆内存归还系统；仍在使用的内存会保留"
 			if data.MemoryReleasing {
@@ -750,9 +794,9 @@ func (r *Root) memoryCard(c *ui.Context, snap app.Snapshot) {
 		if ready {
 			value = transferLabel(int64(bytes))
 		}
-		ui.Text(c, tr(c, value)).Bold().FontSize(26).SingleLine()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-			ui.Text(c, tr(c, label)).Grow(1).SingleLine().FontSize(10).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, value)).Bold().FontSize(22).Height(30).FontFeatures("tnum").SingleLine()
+		ui.Row(c).FillWidth().Height(16).AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Text(c, tr(c, label)).Grow(1).SingleLine().FontSize(11).TextColor(t.TextMuted)
 			if data.MemoryReleasing {
 				ui.Text(c, tr(c, "释放中…")).FontSize(10).TextColor(accentForeground(t))
 			} else if released {
@@ -761,17 +805,17 @@ func (r *Root) memoryCard(c *ui.Context, snap app.Snapshot) {
 		})
 		ui.Spacer(c)
 		if ready {
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Height(14).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, tr(c, "Go 堆 ")+transferLabel(int64(data.Memory.HeapAllocBytes))).FontSize(10).TextColor(t.TextMuted)
 				ui.Spacer(c)
 				ui.Text(c, fmt.Sprintf(tr(c, "%d 个协程"), data.Memory.Goroutines)).FontSize(10).TextColor(t.TextMuted)
 			})
 		} else {
-			ui.Text(c, tr(c, "正在读取运行状态…")).FontSize(10).TextColor(t.TextMuted)
+			ui.Text(c, tr(c, "正在读取运行状态…")).FontSize(10).Height(14).SingleLine().TextColor(t.TextMuted)
 		}
 	}).Gap(8)
 }
-func (r *Root) homeOverview(c *ui.Context, snap app.Snapshot) {
+func (r *Root) homeOverview(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	rules := 0
 	for _, rule := range snap.Rules {
@@ -779,7 +823,7 @@ func (r *Root) homeOverview(c *ui.Context, snap app.Snapshot) {
 			rules++
 		}
 	}
-	homeCard(c, "首页运行概览", 118, func() {
+	homeCard(c, "首页运行概览", height, func() {
 		homeHeading(c, "运行概览", "activity")
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			for _, stat := range []struct {
@@ -807,14 +851,14 @@ func (r *Root) homeOverview(c *ui.Context, snap app.Snapshot) {
 		})
 	})
 }
-func (r *Root) trafficSummary(c *ui.Context, snap app.Snapshot) {
+func (r *Root) trafficSummary(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	var upload, download int64
 	for _, u := range snap.Usage {
 		upload += u.Upload
 		download += u.Download
 	}
-	homeCard(c, "首页累计流量", 118, func() {
+	homeCard(c, "首页累计流量", height, func() {
 		homeHeading(c, "流量统计", "layers")
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			for _, v := range []struct {

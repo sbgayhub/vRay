@@ -79,3 +79,7 @@ func readInterfaceRoutes() (byIfIndex map[int][]netip.Prefix, hasDefault map[int
 	}
 	return byIfIndex, hasDefault
 }
+
+func readInterfaceDescriptions() map[int]string {
+	return nil
+}

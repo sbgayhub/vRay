@@ -10,8 +10,6 @@ import (
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/extension"
-	"github.com/xtls/xray-core/features/routing"
 )
 
 type PolicyExitNode struct {
@@ -77,15 +75,12 @@ func (e *Engine) PolicyExits() PolicyExits {
 			result.Source = "recent"
 		}
 	} else {
-		router := e.inst.GetFeature(routing.RouterType())
-		if overrides, ok := router.(routing.BalancerOverrider); ok {
-			if tag, err := overrides.GetOverrideTarget(route.Tag); err == nil && tag != "" {
+		if router := e.inst.Router; router != nil {
+			if tag, err := router.GetOverrideTarget(route.Tag); err == nil && tag != "" {
 				tags = []string{tag}
 			}
-		}
-		if len(tags) == 0 {
-			if targets, ok := router.(routing.BalancerPrincipleTarget); ok {
-				if chosen, err := targets.GetPrincipleTarget(route.Tag); err == nil && len(chosen) == 1 && chosen[0] != "" {
+			if len(tags) == 0 {
+				if chosen, err := router.GetPrincipleTarget(route.Tag); err == nil && len(chosen) == 1 && chosen[0] != "" {
 					tags = chosen
 				}
 			}
@@ -131,8 +126,8 @@ func (e *Engine) PolicyHealth() map[string]PolicyHealth {
 	if e.inst == nil {
 		return result
 	}
-	observer, ok := e.inst.GetFeature(extension.ObservatoryType()).(extension.Observatory)
-	if !ok {
+	observer := e.inst.Observatory
+	if observer == nil {
 		return result
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -162,15 +157,11 @@ func (e *Engine) PolicyHealth() map[string]PolicyHealth {
 func (e *Engine) SetPolicyPin(groupID, targetTag string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.inst == nil || groupID == "" {
-		return false
-	}
-	overrider, ok := e.inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
-	if !ok {
+	if e.inst == nil || e.inst.Router == nil || groupID == "" {
 		return false
 	}
 	balancerTag := "policy:" + groupID
-	if err := overrider.SetOverrideTarget(balancerTag, targetTag); err != nil {
+	if err := e.inst.Router.SetOverrideTarget(balancerTag, targetTag); err != nil {
 		return false
 	}
 	if e.policyPins == nil {
@@ -201,10 +192,10 @@ func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
 		e.connections.policyNodes[n.Tag] = n
 	}
 	e.connections.mu.Unlock()
-	overrider, hasOverrider := inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
-	if hasOverrider {
+	router := inst.Router
+	if router != nil {
 		for balancerTag, targetTag := range config.Policies.Pins {
-			if targetTag != "" && overrider.SetOverrideTarget(balancerTag, targetTag) == nil {
+			if targetTag != "" && router.SetOverrideTarget(balancerTag, targetTag) == nil {
 				e.policyPins[balancerTag] = targetTag
 			}
 		}
@@ -212,11 +203,8 @@ func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
 	if len(config.Policies.Fallbacks) == 0 {
 		return
 	}
-	observer, ok := inst.GetFeature(extension.ObservatoryType()).(extension.Observatory)
-	if !ok {
-		return
-	}
-	if !hasOverrider {
+	observer := inst.Observatory
+	if observer == nil || router == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -252,7 +240,7 @@ func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
 						break
 					}
 				}
-				_ = overrider.SetOverrideTarget(g.Tag, selected)
+				_ = router.SetOverrideTarget(g.Tag, selected)
 			}
 		}
 		update()

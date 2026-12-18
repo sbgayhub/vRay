@@ -36,10 +36,12 @@ type ProbeDialer func(ctx context.Context, addr string) (net.Conn, error)
 // 延迟测试的配置范围。设置页与服务端都使用这些边界，避免把任意大的
 // 并发数或超时写进配置。
 const (
-	LatencyConcurrencyMin = 1
-	LatencyConcurrencyMax = 64
-	LatencyTimeoutMSMin   = 1
-	LatencyTimeoutMSMax   = 60_000
+	LatencyConcurrencyMin     = 1
+	LatencyConcurrencyMax     = 64
+	LatencyTimeoutMSMin       = 1
+	LatencyTimeoutMSMax       = 60_000
+	LatencyIntervalMinutesMin = 1
+	LatencyIntervalMinutesMax = 1440
 )
 
 // Prober 测量节点可达性与连接耗时。
@@ -62,13 +64,16 @@ type Prober struct {
 
 	mu      sync.Mutex
 	results map[string]Latency
+	history map[string][]int64
 	// generation 防止已取消的运行写入更新的运行：取消后立即重新开始时，
 	// 旧运行的残余任务不得覆盖新结果。
-	generation uint64
-	running    bool
-	cancel     context.CancelFunc
-	onChange   func()
-	done       chan struct{}
+	generation  uint64
+	running     bool
+	lastStartAt time.Time
+	cancel      context.CancelFunc
+	onChange    func()
+	onHistory   func(map[string][]int64)
+	done        chan struct{}
 }
 
 // NewProber 返回使用真实网络的探测器。
@@ -83,6 +88,7 @@ func NewProber() *Prober {
 		Concurrency: concurrency,
 		Timeout:     timeout,
 		results:     map[string]Latency{},
+		history:     map[string][]int64{},
 	}
 }
 
@@ -101,6 +107,69 @@ func (p *Prober) SetOnChange(fn func()) {
 	p.mu.Lock()
 	p.onChange = fn
 	p.mu.Unlock()
+}
+
+// SetOnHistory 注册一轮探测结束后的延迟历史落盘回调。
+func (p *Prober) SetOnHistory(fn func(map[string][]int64)) {
+	p.mu.Lock()
+	p.onHistory = fn
+	p.mu.Unlock()
+}
+
+// SeedHistory 从持久存储注入初始延迟历史，不覆盖当前会话中已产生的新样本。
+func (p *Prober) SeedHistory(initial map[string][]int64) {
+	if len(initial) == 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.history == nil {
+		p.history = make(map[string][]int64, len(initial))
+	}
+	for id, samples := range initial {
+		if len(samples) == 0 || len(p.history[id]) > 0 {
+			continue
+		}
+		if len(samples) > store.MaxLatencyHistory {
+			samples = samples[len(samples)-store.MaxLatencyHistory:]
+		}
+		p.history[id] = append([]int64(nil), samples...)
+		if p.results[id].State == LatencyIdle {
+			last := samples[len(samples)-1]
+			if last >= 0 {
+				p.results[id] = Latency{State: LatencyOK, MS: last}
+			} else {
+				p.results[id] = Latency{State: LatencyFailed, Error: "上次测速超时"}
+			}
+		}
+	}
+}
+
+// HistoryOf 返回单个节点最近最多 12 次延迟样本（>=0 为毫秒，<0 为超时/失败）。
+func (p *Prober) HistoryOf(id string) []int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	src := p.history[id]
+	if len(src) == 0 {
+		return nil
+	}
+	return append([]int64(nil), src...)
+}
+
+// History 返回全部节点最近延迟样本的深拷贝。
+func (p *Prober) History() map[string][]int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.history) == 0 {
+		return nil
+	}
+	out := make(map[string][]int64, len(p.history))
+	for id, samples := range p.history {
+		if len(samples) > 0 {
+			out[id] = append([]int64(nil), samples...)
+		}
+	}
+	return out
 }
 
 // Result 返回单个节点的延迟。
@@ -128,6 +197,13 @@ func (p *Prober) Running() bool {
 	return p.running
 }
 
+// LastStartAt 返回最近一次启动测速的时间（用于定时自动测速避让刚执行过的手动测速）。
+func (p *Prober) LastStartAt() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastStartAt
+}
+
 // Start 探测 list 中的每个节点，并在每个结果落地时报告。
 //
 // 使用有上限的 worker pool，而不是为每个节点创建一个 goroutine。结果仍
@@ -143,6 +219,7 @@ func (p *Prober) Start(list []store.Profile) {
 	p.generation++
 	gen := p.generation
 	p.running = true
+	p.lastStartAt = time.Now()
 	concurrency, timeout := normalizedProbeLimits(p.Concurrency, p.Timeout)
 	done := make(chan struct{})
 	p.done = done
@@ -182,6 +259,7 @@ func (p *Prober) run(
 	}
 
 	jobs := make(chan store.Profile)
+	var recorded atomicBool
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for range workers {
@@ -197,6 +275,9 @@ func (p *Prober) run(
 					}
 					res := p.probeOne(ctx, prof, timeout)
 					if p.publish(gen, prof.ID, res) {
+						if res.State == LatencyOK || res.State == LatencyFailed {
+							recorded.setTrue()
+						}
 						p.notify()
 					}
 				}
@@ -214,7 +295,33 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
+
+	if recorded.isTrue() {
+		p.mu.Lock()
+		fn := p.onHistory
+		var snap map[string][]int64
+		if fn != nil && len(p.history) > 0 {
+			snap = make(map[string][]int64, len(p.history))
+			for id, samples := range p.history {
+				if len(samples) > 0 {
+					snap[id] = append([]int64(nil), samples...)
+				}
+			}
+		}
+		p.mu.Unlock()
+		if fn != nil && len(snap) > 0 {
+			fn(snap)
+		}
+	}
 }
+
+type atomicBool struct {
+	mu sync.Mutex
+	v  bool
+}
+
+func (b *atomicBool) setTrue()     { b.mu.Lock(); b.v = true; b.mu.Unlock() }
+func (b *atomicBool) isTrue() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.v }
 
 // publish 只让当前代的任务写入结果，防止取消后的迟到结果覆盖新一轮运行。
 func (p *Prober) publish(gen uint64, id string, result Latency) bool {
@@ -224,6 +331,24 @@ func (p *Prober) publish(gen uint64, id string, result Latency) bool {
 		return false
 	}
 	p.results[id] = result
+	if p.history == nil {
+		p.history = map[string][]int64{}
+	}
+	switch result.State {
+	case LatencyOK:
+		sample := max(int64(0), result.MS)
+		hist := append(p.history[id], sample)
+		if len(hist) > store.MaxLatencyHistory {
+			hist = hist[len(hist)-store.MaxLatencyHistory:]
+		}
+		p.history[id] = hist
+	case LatencyFailed:
+		hist := append(p.history[id], -1)
+		if len(hist) > store.MaxLatencyHistory {
+			hist = hist[len(hist)-store.MaxLatencyHistory:]
+		}
+		p.history[id] = hist
+	}
 	return true
 }
 
@@ -330,5 +455,28 @@ func LatencyLabel(l Latency) string {
 		return "—"
 	default:
 		return ""
+	}
+}
+
+// OverwriteHistoryForTest 仅供预览与测试覆盖指定节点的延迟历史样本。
+func (p *Prober) OverwriteHistoryForTest(data map[string][]int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.history == nil {
+		p.history = map[string][]int64{}
+	}
+	for id, samples := range data {
+		if len(samples) > store.MaxLatencyHistory {
+			samples = samples[len(samples)-store.MaxLatencyHistory:]
+		}
+		p.history[id] = append([]int64(nil), samples...)
+		if len(samples) > 0 {
+			last := samples[len(samples)-1]
+			if last >= 0 {
+				p.results[id] = Latency{State: LatencyOK, MS: last}
+			} else {
+				p.results[id] = Latency{State: LatencyFailed, Error: "上次测速超时"}
+			}
+		}
 	}
 }

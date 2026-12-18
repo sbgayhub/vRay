@@ -3,7 +3,7 @@ package ui
 import (
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
 	"github.com/sbgayhub/vray/internal/app"
 )
@@ -16,7 +16,7 @@ func (r *Root) tunProblemDialog(c *ui.Context, snap app.Snapshot) {
 		t := c.Theme()
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(42, 42).Shrink(0).Radius(14).Center().Background(t.Warning.Alpha(.12)).Children(func() {
-				ui.Icon(c, icon.Must("shield")).Size(22, 22).TextColor(t.Warning)
+				ui.Icon(c, lucide.Shield()).Size(22, 22).TextColor(t.Warning)
 			})
 			message := "TUN 需要管理员权限"
 			if snap.Problem != nil {

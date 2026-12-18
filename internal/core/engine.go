@@ -16,7 +16,6 @@ import (
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/stats"
 
 	// 只注册客户端需要的能力。
 	_ "github.com/sbgayhub/vray/internal/core/distro"
@@ -147,8 +146,8 @@ func (e *Engine) Counters(_ context.Context, names []string, reset bool) (map[st
 		return nil, fmt.Errorf("内核未运行")
 	}
 	out := make(map[string]int64, len(names))
-	mgr, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager)
-	if !ok || mgr == nil {
+	mgr := inst.Stats
+	if mgr == nil {
 		for _, name := range names {
 			out[name] = 0
 		}

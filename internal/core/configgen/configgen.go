@@ -104,7 +104,7 @@ type Rule struct {
 	Ports    string
 	Process  []string
 	Networks []string
-	Outbound string // 出站：direct | proxy | block
+	Outbound string // 出站：direct | proxy | block | policy:<groupID> | node:<profileID>
 }
 
 // Input 是 Build 需要的全部输入。
@@ -221,7 +221,11 @@ func Build(in Input) ([]byte, []Diagnostic, error) {
 			EnableConcurrency: true,
 		}
 		if cfg.Policies != nil && len(cfg.Policies.Nodes) > 0 {
-			cfg.Observatory.SubjectSelector = []string{PolicyNodePrefix}
+			if in.ActivePolicy != "" {
+				cfg.Observatory.SubjectSelector = []string{PolicyNodePrefix}
+			} else {
+				cfg.Observatory.SubjectSelector = []string{TagProxy, PolicyNodePrefix}
+			}
 		}
 	}
 
@@ -286,17 +290,27 @@ func validate(in Input) []Diagnostic {
 	if in.Settings.RoutingMode == "global" || in.Settings.RoutingMode == "direct" {
 		return d
 	}
+	knownGroups := make(map[string]bool, len(in.PolicyGroups))
+	for _, g := range in.PolicyGroups {
+		if g.ID != "" {
+			knownGroups[g.ID] = true
+		}
+	}
+	knownNodes := make(map[string]bool, len(in.PolicyNodes))
+	for _, n := range in.PolicyNodes {
+		if n.ID != "" {
+			knownNodes[n.ID] = true
+		}
+	}
 	for _, r := range in.Rules {
 		if !in.Settings.GeoReady && RuleNeedsGeo(r) {
 			d = append(d, Diagnostic{Severity: SeverityWarning, Field: "rule/" + r.ID, Message: "规则库未就绪，暂不启用此 Geo 规则"})
 		}
-		switch r.Outbound {
-		case TagDirect, TagProxy, TagBlock:
-		default:
+		if !validRuleOutbound(r.Outbound, knownGroups, knownNodes) {
 			d = append(d, Diagnostic{
 				Severity: SeverityError,
 				Field:    "rule/" + r.ID,
-				Message:  fmt.Sprintf("规则的出口 %q 必须是 direct、proxy 或 block", r.Outbound),
+				Message:  fmt.Sprintf("规则的出口 %q 无效（需为 direct、proxy、block 或有效的策略组/节点）", r.Outbound),
 			})
 		}
 		// 空规则会被 Xray 拒绝，因此丢弃；但要明确告知，
@@ -320,6 +334,20 @@ func validate(in Input) []Diagnostic {
 	}
 
 	return d
+}
+
+func validRuleOutbound(outbound string, knownGroups, knownNodes map[string]bool) bool {
+	switch outbound {
+	case TagDirect, TagProxy, TagBlock:
+		return true
+	}
+	if gid, ok := strings.CutPrefix(outbound, "policy:"); ok {
+		return gid != "" && knownGroups[gid]
+	}
+	if nid, ok := strings.CutPrefix(outbound, "node:"); ok {
+		return nid != "" && knownNodes[nid]
+	}
+	return false
 }
 
 // isTunName 接受 Xray 自身可接受的网卡名称。

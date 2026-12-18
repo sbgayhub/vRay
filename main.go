@@ -147,6 +147,7 @@ func main() {
 		svc.EnsureGeo()
 		svc.RunSourceScheduler(background)
 		svc.StartUpdateScheduler(background)
+		svc.RunLatencyScheduler(background)
 	})
 	if !svc.State().Snapshot().ConsentRequired {
 		svc.StartPostConsent()
@@ -156,7 +157,7 @@ func main() {
 		mygo.Theme.SetSource(mygo.ThemeSource(st.Snapshot().Settings.Theme))
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:             "vRay",
-			Width:             1120,
+			Width:             1140,
 			Height:            760,
 			MinWidth:          760,
 			MinHeight:         520,
@@ -164,6 +165,7 @@ func main() {
 			TitleBarHeight:    36,
 			HideWindowButtons: true,
 			Vibrancy:          mygo.VibrancyMica,
+			Opacity:           vui.WindowOpacityForTranslucency(st.Snapshot().Settings.WindowTranslucency),
 			// 在首个任务栏按钮创建之前设置窗口图标。
 			Hidden:  true,
 			Content: ui.View(root.View),

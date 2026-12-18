@@ -10,16 +10,12 @@ import (
 	"time"
 
 	"github.com/xtls/xray-core/app/dispatcher"
+	"github.com/xtls/xray-core/app/outbound"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	xray "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
-	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/transport"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 )
@@ -190,16 +186,13 @@ func (e *Engine) ConnectionCount() int {
 }
 
 func (e *Engine) trackConnections(inst *xray.Instance) error {
-	d, ok := inst.GetFeature(routing.DispatcherType()).(*dispatcher.DefaultDispatcher)
-	if !ok {
+	d, ok := inst.Dispatcher.(*dispatcher.DefaultDispatcher)
+	if !ok || inst.Outbound == nil {
 		return nil
 	}
-	manager := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
-	tracked := &connectionManager{Manager: manager, tracker: e.connections, epoch: e.connections.reset()}
-	return d.Init(&dispatcher.Config{}, tracked,
-		inst.GetFeature(routing.RouterType()).(routing.Router),
-		inst.GetFeature(policy.ManagerType()).(policy.Manager),
-		inst.GetFeature(stats.ManagerType()).(stats.Manager))
+	tracked := &connectionManager{Manager: inst.Outbound, tracker: e.connections, epoch: e.connections.reset()}
+	d.Init(tracked, inst.Router, inst.Policy, inst.Stats, inst.FakeDNS)
+	return nil
 }
 
 // 仅包装 dispatcher 看到的 manager 视图。原生 manager、
@@ -229,7 +222,7 @@ type connectionHandler struct {
 	epoch   uint64
 }
 
-func (h *connectionHandler) Dispatch(ctx context.Context, link *transport.Link) {
+func (h *connectionHandler) Dispatch(ctx context.Context, link *buf.Link) {
 	r := h.tracker.begin(ctx, h.epoch, h.Tag())
 	if r == nil {
 		h.Handler.Dispatch(ctx, link)
@@ -242,15 +235,15 @@ func (h *connectionHandler) Dispatch(ctx context.Context, link *transport.Link) 
 		counted = &connectionTimeoutReader{connectionReader: reader, timed: timed}
 	}
 	writer := link.Writer
-	if original, ok := writer.(*dispatcher.SizeStatWriter); ok {
+	if original, ok := writer.(*buf.SizeStatWriter); ok {
 		r.down.original = original.Counter
 		writer = original.Writer
 	}
 	// 保持此具体类型：Vision 的直接复制路径会更新其 Counter。
-	countedWriter := &dispatcher.SizeStatWriter{Writer: writer, Counter: &r.down}
+	countedWriter := &buf.SizeStatWriter{Writer: writer, Counter: &r.down}
 	// Mux 对非管道读取器采用同步处理，会等待其逻辑会话关闭。
 	// 因此启用 mux 时，Dispatch 返回也意味着处理完成。
-	h.Handler.Dispatch(ctx, &transport.Link{Reader: counted, Writer: countedWriter})
+	h.Handler.Dispatch(ctx, &buf.Link{Reader: counted, Writer: countedWriter})
 }
 
 type connectionReader struct {
@@ -279,7 +272,7 @@ func (r *connectionTimeoutReader) ReadMultiBufferTimeout(d time.Duration) (buf.M
 
 type connectionCounter struct {
 	value    atomic.Int64
-	original stats.Counter
+	original interface{ Add(int64) int64 }
 }
 
 func (c *connectionCounter) Value() int64      { return c.value.Load() }

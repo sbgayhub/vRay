@@ -6,12 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	routingSession "github.com/xtls/xray-core/app/router/session"
 	router "github.com/xtls/xray-core/common/geodata"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/routing"
-	routingSession "github.com/xtls/xray-core/features/routing/session"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -53,12 +52,11 @@ func TestCustomBlockWinsOverDomesticGeo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer instance.Close()
-	routerFeature := instance.GetFeature(routing.RouterType()).(routing.Router)
 	for _, tc := range []struct{ address, want string }{
 		{"ads.example.cn", TagBlock}, {"news.example.cn", TagDirect}, {"10.1.2.3", TagDirect},
 	} {
 		ctx := &routingSession.Context{Outbound: &session.Outbound{Target: xnet.TCPDestination(xnet.ParseAddress(tc.address), 443)}}
-		route, err := routerFeature.PickRoute(ctx)
+		route, err := instance.Router.PickRoute(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

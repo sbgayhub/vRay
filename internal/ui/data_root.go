@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -156,10 +157,12 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 			Background(t.Background.Alpha(0.5)).Border(1, t.Border).Children(func() {
 			ui.Text(c, snap.DataRoot).FontSize(12).FontFeatures("tnum").Grow(1).Basis(200).SingleLine().Tooltip(snap.DataRoot)
 			copyText := "复制路径"
+			copyIcon := lucide.Copy()
 			if copied {
-				copyText = "✓ 已复制"
+				copyText = "已复制"
+				copyIcon = lucide.Check()
 			}
-			if textButton(c, copyText).Height(26).FontSize(11).Clicked() && snap.DataRoot != "" {
+			if textButton(c, copyText, withIcon(copyIcon)).Height(28).FontSize(11).Clicked() && snap.DataRoot != "" {
 				c.WriteClipboard(snap.DataRoot)
 				r.settingsF.pathCopiedUntil = c.Now().Add(2 * time.Second)
 			}
@@ -167,15 +170,15 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 			if busy {
 				label = "正在切换…"
 			}
-			opts := []buttonOption{}
+			opts := []buttonOption{withIcon(lucide.FolderOpen())}
 			if !snap.DataRootEditable || busy {
 				opts = append(opts, disabled())
 			}
-			if textButton(c, label, opts...).Height(26).FontSize(11).Clicked() {
+			if textButton(c, label, opts...).Height(28).FontSize(11).Clicked() {
 				r.chooseDataRoot()
 			}
 			if snap.DataRootEditable && !busy && snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
-				if textButton(c, "恢复默认目录").Height(26).FontSize(11).Clicked() {
+				if textButton(c, "恢复默认目录", withIcon(lucide.RotateCcw())).Height(28).FontSize(11).Clicked() {
 					r.resetDataRoot()
 				}
 			}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -16,6 +17,7 @@ type nativePopup struct {
 	window         *mygo.Window
 	kind           string
 	modal          bool
+	closing        bool
 	material       string
 	version        uint64
 	anchor         mygo.Rectangle
@@ -35,6 +37,8 @@ func (r *Root) popupIsOpen(kind string) bool {
 		return r.lookOpen
 	case "快捷切换":
 		return r.quickSwitchOpen
+	case "场景出口选择":
+		return r.scenePickerOpen
 	case "节点操作":
 		return r.nodeMore
 	case "编辑节点":
@@ -51,8 +55,6 @@ func (r *Root) popupIsOpen(kind string) bool {
 		return r.sourceDeleting != ""
 	case "软件更新":
 		return r.updateOpen
-	case "关于 vRay":
-		return r.aboutOpen
 	case "免责声明与使用协议":
 		return r.legalOpen || r.consentOpen
 	}
@@ -66,9 +68,12 @@ func (r *Root) dismissPopup(kind string) {
 	case "语言设置":
 		r.languageOpen = false
 	case "外观设置":
+		r.flushLookSaveImmediate()
 		r.lookOpen = false
 	case "快捷切换":
 		r.quickSwitchOpen = false
+	case "场景出口选择":
+		r.scenePickerOpen = false
 	case "节点操作":
 		r.nodeMore = false
 	case "编辑节点":
@@ -86,8 +91,6 @@ func (r *Root) dismissPopup(kind string) {
 		r.sourceDeleting = ""
 	case "软件更新":
 		r.updateOpen = false
-	case "关于 vRay":
-		r.aboutOpen = false
 	case "免责声明与使用协议":
 		r.legalOpen = false
 		r.consentOpen = r.svc.State().Snapshot().ConsentRequired
@@ -156,20 +159,25 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 			height = 560
 		case "软件更新":
 			width, height = 520, 560
-		case "关于 vRay":
-			width, height = 500, 400
 		case "免责声明与使用协议":
 			width, height = 620, 640
 		}
 	} else {
 		width, height = 288, 420
-		if kind == "节点操作" {
+		switch kind {
+		case "语言设置":
+			width, height = 216, 164
+		case "外观设置":
+			width, height = 304, 476
+		case "场景出口选择":
+			width, height = 336, 420
+		case "节点操作":
 			width, height = 192, 112
-		} else if kind == "快捷切换" {
+		case "快捷切换":
 			width, height = 310, 360
 		}
 	}
-	limit := max(240, int(parentHeight)-48)
+	limit := max(160, int(parentHeight)-48)
 	height = min(height, limit)
 	host := &nativePopup{kind: kind, modal: modal, material: r.material, anchor: rect, maxHeight: limit, height: height}
 	view := ui.View(func(popupContext *ui.Context) { r.nativePopupView(popupContext, host) })
@@ -186,7 +194,9 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 	} else {
 		host.window = mygo.NewFlyout(mygo.FlyoutOptions{
 			Parent: r.win, Anchor: rect, Placement: mygo.PlacementBottomEnd, Gap: 8,
-			Width: width, Height: height, Hidden: true, Focusable: true, Shadow: true,
+			Width: width, Height: height,
+			FitContent: true, MinWidth: width, MaxWidth: width, MaxHeight: limit,
+			Hidden: true, Focusable: true, Shadow: true,
 			CornerRadius: 14, Vibrancy: mygo.VibrancyMica, Content: view,
 		})
 	}
@@ -198,6 +208,8 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 	host.window.OnClosed(func() {
 		if r.popupHost == host {
 			r.popupHost = nil
+			r.popupClosedKind = host.kind
+			r.popupClosedAt = time.Now()
 			r.dismissPopup(host.kind)
 			r.win.Invalidate()
 		}
@@ -212,8 +224,8 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 	r.bindRootScrollWatcher(c)
 	host.fitContent()
 	snap := r.svc.State().Snapshot()
-	setUILanguage(c, snap.Settings.Language)
-	t, _, material := r.appearanceTheme(c, snap)
+	setUILanguage(c, r.activeLanguage(snap))
+	t, _, material, opacity, _ := r.appearanceTheme(c, snap)
 	if host.window != nil && host.material != material {
 		host.material = material
 		host.window.SetVibrancy(materialFor(material))
@@ -221,7 +233,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 	host.appearance.setEnabled(materialFor(material) != mygo.VibrancyNone)
 	showsMaterial := materialFor(material) != mygo.VibrancyNone && c.Vibrancy()
 	if showsMaterial {
-		t = materialTheme(t)
+		t = materialTheme(t, opacity)
 	}
 	c.SetTheme(&t)
 	// SetTheme 也会绘制根元素；若使用系统背景，随后清除其背景。
@@ -234,10 +246,14 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		select {
 		case <-r.lookSaving:
 			r.lookSaving = nil
+			if r.lookSaveDirty {
+				r.flushDueLookSave(c)
+			}
 		default:
 			c.Invalidate()
 		}
 	}
+	r.flushDueLookSave(c)
 	previous, previousHeight := r.renderingPopup, r.popupLayoutHeight
 	r.renderingPopup = true
 	r.popupLayoutHeight = float32(host.maxHeight)
@@ -248,6 +264,8 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 	padding := float32(16)
 	if host.modal {
 		padding = 20
+	} else if host.kind == "语言设置" {
+		padding = 12
 	}
 	ui.Column(c).FillWidth().Shrink(0).Padding(padding).Gap(8).Label("弹窗内容").Draw(func(_ *ui.Painter, bounds ui.Rect) {
 		// 在此记录完成的布局，然后在下一次构建前调整尺寸。
@@ -267,6 +285,8 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 			r.appearancePopover(c, snap)
 		case "快捷切换":
 			r.quickSwitchPopover(c, snap)
+		case "场景出口选择":
+			r.scenePickerPopover(c, snap)
 		case "编辑节点":
 			r.editDialog(c)
 		case "策略组编辑":
@@ -277,8 +297,6 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 			r.importDialog(c, snap)
 		case "软件更新":
 			r.updateDialog(c, snap)
-		case "关于 vRay":
-			r.aboutDialog(c, snap)
 		case "免责声明与使用协议":
 			r.legalDialog(c)
 			r.consentDialog(c, snap)
@@ -291,9 +309,16 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 	if host.kind != "免责声明与使用协议" && c.Shortcut(0, ui.KeyEscape) {
 		r.dismissPopup(host.kind)
 	}
-	if host.window != nil && !r.popupIsOpen(host.kind) {
-		host.window.Close()
-		r.win.Invalidate()
+	if host.window != nil && !r.popupIsOpen(host.kind) && !host.closing {
+		host.closing = true
+		popupWin := host.window
+		parentWin := r.win
+		mygo.RunOnMain(func() {
+			popupWin.Close()
+			if parentWin != nil {
+				parentWin.Invalidate()
+			}
+		})
 	}
 }
 
@@ -309,18 +334,13 @@ func (host *nativePopup) fitContent() {
 		return
 	}
 	host.height = target
-	if host.window == nil {
+	if host.window == nil || !host.modal {
 		return
 	}
-	if host.modal {
-		bounds := host.window.ContentBounds()
-		bounds.Y += (bounds.Height - target) / 2
-		bounds.Height = target
-		host.window.SetContentBounds(bounds)
-	} else {
-		width, _ := host.window.ContentSize()
-		host.window.SetContentSize(width, target)
-	}
+	bounds := host.window.ContentBounds()
+	bounds.Y += (bounds.Height - target) / 2
+	bounds.Height = target
+	host.window.SetContentBounds(bounds)
 }
 
 func (r *Root) nativeNodeMenu(c *ui.Context, snap app.Snapshot) {

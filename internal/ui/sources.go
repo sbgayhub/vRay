@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
 	"github.com/sbgayhub/vray/internal/app"
 )
@@ -44,7 +44,7 @@ func (r *Root) importCard(c *ui.Context, snap app.Snapshot) {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(40, 40).Shrink(0).Radius(13).Center().Background(t.Accent.Alpha(.10)).Children(func() {
-						ui.Icon(c, icon.Must("download")).Size(20, 20).TextColor(accentForeground(t))
+						ui.Icon(c, lucide.Download()).Size(20, 20).TextColor(accentForeground(t))
 					})
 					ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 						ui.Text(c, tr(c, "连接你的节点来源")).Bold().FontSize(14)
@@ -77,7 +77,7 @@ func (r *Root) importCard(c *ui.Context, snap app.Snapshot) {
 					if isURL {
 						label = "将保存订阅来源，后续可更新和编辑"
 					}
-					ui.Icon(c, icon.Must("shield")).Size(13, 13).TextColor(t.TextMuted)
+					ui.Icon(c, lucide.Shield()).Size(13, 13).TextColor(t.TextMuted)
 					ui.Text(c, tr(c, label)).FontSize(10).MaxLines(2).Grow(1).TextColor(t.TextMuted)
 				})
 				if snap.ImportBusy || r.importAttempted {
@@ -98,7 +98,7 @@ func (r *Root) importCard(c *ui.Context, snap app.Snapshot) {
 		})
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if textButton(c, "清空").Disabled(snap.ImportBusy).Clicked() {
+			if textButton(c, "清空", withIcon(lucide.Eraser())).Disabled(snap.ImportBusy).Clicked() {
 				r.importText, r.importName, r.importAttempted = "", "", false
 			}
 			ui.Spacer(c)
@@ -110,12 +110,14 @@ func (r *Root) importCard(c *ui.Context, snap app.Snapshot) {
 				r.importOpen = false
 			}
 			label := "导入"
+			impIcon := lucide.Download()
 			if snap.ImportBusy {
 				label = "导入中…"
 			} else if completed {
 				label = "完成"
+				impIcon = lucide.Check()
 			}
-			opts := []buttonOption{primary()}
+			opts := []buttonOption{primary(), withIcon(impIcon)}
 			if text == "" || snap.ImportBusy {
 				opts = append(opts, disabled())
 			}

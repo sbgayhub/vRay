@@ -96,7 +96,44 @@ func TestDisabledConfigProducesEmptyPlan(t *testing.T) {
 	}
 }
 
+func TestLoopbackUnifiedlyControlsLocalhostAndWildcardLoopbackDomains(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Loopback = false
+	planOff := Compile(cfg, nil)
+	for _, d := range []string{"full:localhost", "domain:nip.io", "domain:sslip.io", "domain:lvh.me"} {
+		if slices.Contains(planOff.XrayDomains, d) {
+			t.Fatalf("disabled Loopback still emitted %q", d)
+		}
+	}
+
+	cfg.Loopback = true
+	planOn := Compile(cfg, nil)
+	for _, d := range []string{"full:localhost", "domain:nip.io", "domain:sslip.io", "domain:lvh.me"} {
+		if !slices.Contains(planOn.XrayDomains, d) {
+			t.Fatalf("enabled Loopback missing %q", d)
+		}
+	}
+	if slices.Contains(planOn.LocalDNSDomain, "domain:nip.io") {
+		t.Fatal("public wildcard loopback domain nip.io must stay on upstream DNS, not localhost DNS")
+	}
+}
+
 func TestProbeLocalAndRouteTableRunCleanly(t *testing.T) {
+	for _, sample := range []struct {
+		name string
+		want string
+	}{
+		{"astral", "easytier"},
+		{"astral Tunnel", "easytier"},
+		{"easytier0", "easytier"},
+		{"Tailscale", "tailscale"},
+		{"ZeroTier One [8056c2e21c000001]", "zerotier"},
+		{"Wintun Userspace Tunnel", "vpn"},
+	} {
+		if got := classifyInterfaceName(sample.name); got != sample.want {
+			t.Fatalf("classifyInterfaceName(%q) = %q, want %q", sample.name, got, sample.want)
+		}
+	}
 	custom := CustomInterfacesFromExtras([]string{"iface:my-et0", ".lan"})
 	if len(custom) != 1 || custom[0] != "my-et0" {
 		t.Fatalf("CustomInterfacesFromExtras = %v", custom)
@@ -104,6 +141,7 @@ func TestProbeLocalAndRouteTableRunCleanly(t *testing.T) {
 	// 验证在本机真实网卡和 Windows/Linux 路由表上调用不会崩溃或产生非法 CIDR
 	detected := ProbeLocal(custom...)
 	for _, n := range detected {
+		t.Logf("detected: kind=%s iface=%q cidrs=%v routes=%v dns=%s", n.Kind, n.Interface, n.CIDRs, n.RouteCIDRs, n.DNS)
 		if n.Interface == "" || len(n.CIDRs) == 0 {
 			t.Fatalf("invalid detected network: %+v", n)
 		}

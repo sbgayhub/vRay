@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/form"
 	"github.com/egoist/mygo/ui"
 
@@ -139,34 +140,32 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 	hitRuleID, _, _ := r.simulateRouteTarget(c, snap)
 
 	ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
+		r.sceneRoutesPanel(c, snap)
 		r.geoRules(c, snap)
 
+		// 规则出口筛选胶囊（左） + 规则搜索框（右），与原型 1:1 对齐，高度统一 30 DIP
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			if textButton(c, "新建规则", primary()).Clicked() {
-				r.ruleF.blankRule()
-			}
-			for _, item := range []struct{ label, filter string }{
-				{"全部", ""},
-				{"代理", "proxy"},
-				{"直连", "direct"},
-				{"拦截", "block"},
+			for _, item := range []struct{ label, display, filter string }{
+				{"全部", "全部", ""},
+				{"代理", "代理 (PROXY)", "proxy"},
+				{"直连", "直连 (DIRECT)", "direct"},
+				{"拦截", "拦截 (BLOCK)", "block"},
 			} {
 				opts := []buttonOption{}
 				if r.ruleFilter == item.filter {
 					opts = append(opts, tinted())
 				}
-				if textButton(c, item.label, opts...).Label("筛选规则 " + item.label).Height(30).FontSize(11.5).Clicked() {
+				if textButton(c, item.display, opts...).Label("筛选规则 " + item.label).Height(30).FontSize(11.5).Clicked() {
 					r.ruleFilter = item.filter
 				}
 			}
 			ui.Spacer(c)
-			ui.Box(c).Width(230).Children(func() {
-				searchInput(c, "搜索规则", &r.ruleSearch, "搜索规则名称、域名、CIDR 或进程")
-			})
 			ui.Text(c, fmt.Sprintf(tr(c, "共 %d 条，从上到下依次匹配"), len(snap.Rules))).
 				TextColor(t.TextMuted).FontSize(11.5)
+			ui.Box(c).Width(264).Children(func() {
+				searchInput(c, "搜索规则", &r.ruleSearch, "搜索名称、域名、IP 或进程").Height(30)
+			})
 		})
-		ui.Text(c, tr(c, "修改规则后重新连接生效；从上到下匹配，自定义规则优先于内置国内域名直连。")).FontSize(11).TextColor(t.TextMuted)
 
 		if len(snap.Rules) == 0 {
 			r.emptyState(c, "还没有规则",
@@ -181,7 +180,14 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 		}
 		visible := make([]indexedRule, 0, len(snap.Rules))
 		for i, rule := range snap.Rules {
-			if r.ruleFilter != "" && rule.Outbound != r.ruleFilter {
+			if r.ruleFilter == "proxy" {
+				isProxy := rule.Outbound == configgen.TagProxy ||
+					strings.HasPrefix(rule.Outbound, configgen.PolicyTargetPrefix) ||
+					strings.HasPrefix(rule.Outbound, configgen.NodeTargetPrefix)
+				if !isProxy {
+					continue
+				}
+			} else if r.ruleFilter != "" && rule.Outbound != r.ruleFilter {
 				continue
 			}
 			if q != "" {
@@ -207,7 +213,7 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 			Children(func() {
 				for i, item := range visible {
 					c.Key(item.rule.ID)
-					r.ruleRow(c, item.idx, len(snap.Rules), item.rule, snap.GeoReady, hitRuleID == item.rule.ID)
+					r.ruleRow(c, snap, item.idx, len(snap.Rules), item.rule, snap.GeoReady, hitRuleID == item.rule.ID)
 					if i < len(visible)-1 {
 						ui.Divider(c)
 					}
@@ -217,7 +223,7 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 }
 
 // ruleRow 表示一条规则：顺序、状态、匹配条件及其操作。
-func (r *Root) ruleRow(c *ui.Context, idx, total int, rule app.RuleView, geoReady bool, matched bool) {
+func (r *Root) ruleRow(c *ui.Context, snap app.Snapshot, idx, total int, rule app.RuleView, geoReady bool, matched bool) {
 	t := c.Theme()
 	rowBg := ui.Transparent
 	if matched {
@@ -250,30 +256,38 @@ func (r *Root) ruleRow(c *ui.Context, idx, total int, rule app.RuleView, geoRead
 		}
 
 		obInk := accentForeground(t)
+		obText := "代理 PROXY"
 		if rule.Outbound == configgen.TagDirect {
 			obInk = t.Success
+			obText = "直连 DIRECT"
 		} else if rule.Outbound == configgen.TagBlock {
 			obInk = t.Danger
+			obText = "拦截 BLOCK"
+		} else if strings.HasPrefix(rule.Outbound, configgen.PolicyTargetPrefix) || strings.HasPrefix(rule.Outbound, configgen.NodeTargetPrefix) {
+			res := resolveOutboundSummary(c, snap, rule.Outbound, false)
+			obInk = res.Ink
+			obText = res.Text
 		}
-		pillBadge(c, outboundLabel(rule.Outbound), obInk)
+		pillBadge(c, obText, obInk)
 
-		upOptions, downOptions := []buttonOption{}, []buttonOption{}
+		upOptions := []buttonOption{withIcon(lucide.ArrowUp())}
+		downOptions := []buttonOption{withIcon(lucide.ArrowDown())}
 		if idx == 0 {
 			upOptions = append(upOptions, disabled())
 		}
 		if idx == total-1 {
 			downOptions = append(downOptions, disabled())
 		}
-		if textButton(c, "↑", upOptions...).Height(28).FontSize(11).Clicked() {
+		if textButton(c, "", upOptions...).Label("↑").Tooltip(tr(c, "上移优先级")).Size(28, 28).Padding(0).Clicked() {
 			r.svc.MoveRule(rule.ID, true)
 		}
-		if textButton(c, "↓", downOptions...).Height(28).FontSize(11).Clicked() {
+		if textButton(c, "", downOptions...).Label("↓").Tooltip(tr(c, "下移优先级")).Size(28, 28).Padding(0).Clicked() {
 			r.svc.MoveRule(rule.ID, false)
 		}
-		if textButton(c, "编辑").Height(28).FontSize(11).Clicked() {
+		if textButton(c, "编辑", withIcon(lucide.SquarePen())).Height(28).Padding(0, 10).FontSize(11).Clicked() {
 			r.editRule(rule)
 		}
-		if textButton(c, "删除", dangerous()).Height(28).FontSize(11).Clicked() {
+		if textButton(c, "删除", dangerous(), withIcon(lucide.Trash2())).Height(28).Padding(0, 10).FontSize(11).Clicked() {
 			r.svc.DeleteRule(rule.ID)
 		}
 	})
@@ -456,10 +470,29 @@ func (r *Root) ruleDialog(c *ui.Context) {
 					})
 
 					form.FieldGroup(c, tr(c, "出口"), form.FieldGroupOptions{}, func() {
-						ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							r.outboundChoice(c, &f.outbound, configgen.TagProxy, "代理")
-							r.outboundChoice(c, &f.outbound, configgen.TagDirect, "直连")
-							r.outboundChoice(c, &f.outbound, configgen.TagBlock, "拦截")
+						snapNow := r.svc.State().Snapshot()
+						ui.Column(c).FillWidth().Gap(6).Children(func() {
+							ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Wrap().Children(func() {
+								r.outboundChoice(c, &f.outbound, configgen.TagProxy, "代理")
+								r.outboundChoice(c, &f.outbound, configgen.TagDirect, "直连")
+								r.outboundChoice(c, &f.outbound, configgen.TagBlock, "拦截")
+							})
+							if len(snapNow.Groups) > 0 {
+								ui.Text(c, tr(c, "或指定策略组：")).FontSize(11).TextColor(t.TextMuted)
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+									for _, g := range snapNow.Groups {
+										r.outboundChoice(c, &f.outbound, configgen.PolicyTargetPrefix+g.ID, g.Name)
+									}
+								})
+							}
+							if len(snapNow.Profiles) > 0 && len(snapNow.Profiles) <= 16 {
+								ui.Text(c, tr(c, "或固定到单个节点：")).FontSize(11).TextColor(t.TextMuted)
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+									for _, p := range snapNow.Profiles {
+										r.outboundChoice(c, &f.outbound, configgen.NodeTargetPrefix+p.ID, p.Name)
+									}
+								})
+							}
 						})
 					})
 				})
@@ -473,8 +506,8 @@ func (r *Root) ruleDialog(c *ui.Context) {
 			// 始终显示在屏幕上：位于滚动区外，固定在对话框底部。
 			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 				if !canSave {
-					textButton(c, "保存", disabled())
-				} else if textButton(c, "保存", primary()).Clicked() {
+					textButton(c, "保存", disabled(), withIcon(lucide.Save()))
+				} else if textButton(c, "保存", primary(), withIcon(lucide.Save())).Clicked() {
 					rule := f.rule()
 					if rule.ID == "" {
 						rule.ID = nextRuleID(r.svc.State().Snapshot().Rules)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
@@ -48,6 +49,13 @@ func (r *Root) refreshConnections(c *ui.Context) {
 func connectionOutbound(row xcore.Connection, snap app.Snapshot) string {
 	if row.NodeName != "" {
 		return row.NodeName
+	}
+	if nid, ok := strings.CutPrefix(row.Outbound, configgen.PolicyNodePrefix); ok {
+		for _, p := range snap.Profiles {
+			if p.ID == nid {
+				return p.Name
+			}
+		}
 	}
 	switch row.Outbound {
 	case configgen.TagDirect:
@@ -124,7 +132,7 @@ func (r *Root) connectionsPage(c *ui.Context, snap app.Snapshot) {
 				ui.Box(c).Size(7, 7).Shrink(0).Radius(3.5).Background(t.Success)
 				ui.Text(c, tr(c, "应用 / 进程追踪已开启：实时解析本机连接所属进程名、PID 与路径")).
 					FontSize(11.5).Grow(1).Basis(0).SingleLine().TextColor(t.Text)
-				if textButton(c, "关闭进程追踪").Height(25).FontSize(10.5).Clicked() {
+				if textButton(c, "关闭进程追踪", withIcon(lucide.Power())).Height(26).FontSize(11).Clicked() {
 					r.svc.SetTrackProcesses(false)
 					if r.settingsF.loaded {
 						r.settingsF.trackProcesses = false
@@ -134,7 +142,7 @@ func (r *Root) connectionsPage(c *ui.Context, snap app.Snapshot) {
 				ui.Box(c).Size(7, 7).Shrink(0).Radius(3.5).Background(t.TextMuted)
 				ui.Text(c, tr(c, "应用 / 进程追踪当前未开启（默认关闭以零开销运行，可在此处或设置中开启）")).
 					FontSize(11.5).Grow(1).Basis(0).SingleLine().TextColor(t.TextMuted)
-				if textButton(c, "开启进程追踪", tinted()).Height(25).FontSize(10.5).Clicked() {
+				if textButton(c, "开启进程追踪", tinted(), withIcon(lucide.CPU())).Height(26).FontSize(11).Clicked() {
 					r.svc.SetTrackProcesses(true)
 					if r.settingsF.loaded {
 						r.settingsF.trackProcesses = true
@@ -297,7 +305,8 @@ func (r *Root) connectionsPage(c *ui.Context, snap app.Snapshot) {
 						ui.Divider(c)
 						ui.Column(c).FillWidth().Gap(6).Children(func() {
 							if snap.Settings.TrackProcesses && row.Process != "" {
-								if textButton(c, "+ 为该进程创建规则").FillWidth().Height(28).FontSize(11).Clicked() {
+								if textButton(c, "为该进程创建规则", withIcon(lucide.Plus())).
+									Label("+ 为该进程创建规则").FillWidth().Height(28).FontSize(11).Clicked() {
 									r.ruleF.loadRule(store.Rule{
 										Name:     row.Process + " 分流规则",
 										Enabled:  true,
@@ -307,7 +316,8 @@ func (r *Root) connectionsPage(c *ui.Context, snap app.Snapshot) {
 								}
 							}
 							if host != "" {
-								if textButton(c, "+ 为该目标创建规则").FillWidth().Height(28).FontSize(11).Clicked() {
+								if textButton(c, "为该目标创建规则", withIcon(lucide.Plus())).
+									Label("+ 为该目标创建规则").FillWidth().Height(28).FontSize(11).Clicked() {
 									preset := store.Rule{
 										Name:     host + " 分流规则",
 										Enabled:  true,

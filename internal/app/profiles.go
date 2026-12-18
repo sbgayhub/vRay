@@ -7,6 +7,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/suburl"
 )
 
 // ProfileEdit 是节点可编辑的部分，由编辑对话框收集。
@@ -125,6 +126,31 @@ func (s *Service) SetProfileFavorite(id string, favorite bool) <-chan struct{} {
 	})
 }
 
+// ProfileShareLink 读取节点凭据并导出通用分享链接。仅在用户点击复制分享链接时后台调用，不进入快照。
+func (s *Service) ProfileShareLink(id string) <-chan string {
+	out := make(chan string, 1)
+	go func() {
+		defer close(out)
+		p, err := s.store.GetProfile(id)
+		if err != nil {
+			s.setProblem("NO_PROFILE", "找不到该节点", err)
+			return
+		}
+		secret, err := s.secretOf(p)
+		if err != nil {
+			s.setProblem("SECRET_ERROR", "无法读取节点凭据", err)
+			return
+		}
+		link, err := suburl.EncodeOutbound(outboundOf(p, secret))
+		if err != nil {
+			s.setProblem("SHARE_ERROR", err.Error(), nil)
+			return
+		}
+		out <- link
+	}()
+	return out
+}
+
 // DeleteProfiles 删除节点及其凭据。
 func (s *Service) DeleteProfiles(ids []string) {
 	go func() {
@@ -159,6 +185,16 @@ func (s *Service) DeleteProfiles(ids []string) {
 		d.Profiles = kept
 		if drop[d.Settings.ActiveProfile] {
 			d.Settings.ActiveProfile = ""
+		}
+		for k, ob := range d.Settings.SceneRoutes {
+			if nid, ok := strings.CutPrefix(ob, configgen.NodeTargetPrefix); ok && drop[nid] {
+				delete(d.Settings.SceneRoutes, k)
+			}
+		}
+		for i := range d.Rules {
+			if nid, ok := strings.CutPrefix(d.Rules[i].Outbound, configgen.NodeTargetPrefix); ok && drop[nid] {
+				d.Rules[i].Outbound = configgen.TagProxy
+			}
 		}
 		// 先提交列表与选中项，再移除凭据。
 		if err := s.store.Save(d); err != nil {

@@ -788,7 +788,7 @@
   .node-thead,
   .node-trow {
     display: grid;
-    grid-template-columns: 24px minmax(170px, 2fr) 98px 98px minmax(185px, 1.7fr) 74px 88px;
+    grid-template-columns: 24px minmax(200px, 2.2fr) 104px minmax(210px, 1.8fr) 78px 94px;
     align-items: center;
     gap: 10px;
     padding: 0 16px;
@@ -1847,7 +1847,6 @@
                 <span></span>
                 <span>节点名称</span>
                 <span>协议</span>
-                <span>所属订阅</span>
                 <span>出口地址 / 国家地区</span>
                 <span>延迟</span>
                 <span>下载速度</span>
@@ -3353,7 +3352,6 @@
                 ${isCur ? '<span class="badge badge-emerald" style="height:18px;font-size:10px">当前</span>' : ''}
               </div>
               <span class="num" style="font-size:11px;color:var(--accent);font-weight:600">${n.proto}</span>
-              <span style="font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${n.sub}</span>
               ${exitHtml}
               ${pingHtml}
               <span class="num" style="font-size:12px;color:${state.speedTestingId === n.id ? 'var(--accent)' : (n.speed === '未测速' ? 'var(--ink-3)' : 'var(--ink-2)')};font-weight:${state.speedTestingId === n.id ? '600' : '400'}">${n.speed}</span>

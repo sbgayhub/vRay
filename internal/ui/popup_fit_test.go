@@ -23,7 +23,8 @@ func TestNativePopupsFitTheirContent(t *testing.T) {
 		kind, footer            string
 		width, initial, padding int
 	}{
-		{"外观设置", "即时生效，自动保存", 288, 420, 16},
+		{"语言设置", "English", 216, 164, 12},
+		{"外观设置", "外观强调色板", 304, 476, 16},
 		{"添加订阅", "清空", 440, 360, 20},
 		{"编辑订阅", "取消", 440, 440, 20},
 		{"删除订阅", "取消", 440, 240, 20},
@@ -34,6 +35,8 @@ func TestNativePopupsFitTheirContent(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			r, _ := newRoot(t)
 			switch tc.kind {
+			case "语言设置":
+				r.languageOpen = true
 			case "外观设置":
 				r.lookOpen, r.lookTheme, r.lookMaterial, r.lookAccent = true, "light", "none", "system"
 			case "添加订阅":

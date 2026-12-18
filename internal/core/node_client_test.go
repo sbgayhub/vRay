@@ -14,7 +14,6 @@ import (
 
 	xlog "github.com/xtls/xray-core/common/log"
 	xray "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 )
@@ -102,7 +101,7 @@ func TestNodeHTTPClientUsesRealSelectedProxyAndPreservesEngine(t *testing.T) {
 				t.Fatal("inspection changed the main engine or its running state")
 			}
 			if connected {
-				manager := e.inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
+				manager := e.inst.Outbound
 				if manager.GetDefaultHandler().Tag() != "blocked" || len(manager.ListHandlers(context.Background())) != 1 {
 					t.Fatal("inspection replaced the default route or left an outbound behind")
 				}

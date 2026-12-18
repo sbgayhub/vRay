@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
@@ -403,13 +403,15 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 							f.exitCountry = ""
 							f.problem = ""
 						}
-						for _, opt := range exitCountryOptions {
-							chosen := strings.EqualFold(strings.TrimSpace(f.exitCountry), opt.Code)
+						countryOpts := availableExitCountries(snap, f.exitCountry)
+						for _, opt := range countryOpts {
+							chosen := app.MatchExitCountry(f.exitCountry, opt.Code)
 							bg, border, ink := t.Surface, t.Border, t.Text
 							if chosen {
 								bg, border, ink = t.Accent.Alpha(0.14), t.Accent, accentForeground(t)
 							}
 							pill := ui.ButtonBase(c).Label("锁定出口国家 "+opt.Code).Height(26).Padding(0, 9).
+								Tooltip(fmt.Sprintf(tr(c, "%s · %d 个节点"), countryDisplayName(c, opt.Code), opt.Count)).
 								Radius(7).Background(bg).Border(1, border)
 							if pill.Hovered() && !chosen {
 								pill.Background(t.SurfaceHover)
@@ -417,7 +419,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 							pill.Children(func() {
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 									countryFlag(c, opt.Code, 15, 10)
-									txt := ui.Text(c, tr(c, opt.Name)).FontSize(10.5).SingleLine().TextColor(ink)
+									txt := ui.Text(c, countryDisplayName(c, opt.Code)).FontSize(10.5).SingleLine().TextColor(ink)
 									if chosen {
 										txt.Bold()
 									}
@@ -454,7 +456,10 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 							if selected == "成员已移除" {
 								selected = tr(c, "尚未选择")
 							}
-							ui.Text(c, selected).Bold().FontSize(12).SingleLine().Tooltip(selected)
+							ui.Row(c).FillWidth().Height(34).Padding(0, 10).Radius(t.Radius).
+								Background(t.Background.Alpha(0.45)).Border(1, t.Border).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, selected).Bold().FontSize(12).SingleLine().Tooltip(selected)
+							})
 						})
 					}
 				})
@@ -462,7 +467,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 				ids := f.options(snap, index)
 				ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Grow(1).Basis(0).Children(func() {
-						searchInput(c, "搜索可选成员", &f.query, "名称、协议、订阅、出口 IP 或地区")
+						searchInput(c, "搜索可选成员", &f.query, "名称、协议、订阅、出口 IP 或地区").Height(30)
 					})
 					for _, filter := range []struct{ label, kind string }{
 						{label: "全部", kind: ""}, {label: "节点", kind: "nodes"}, {label: "分组", kind: "groups"},
@@ -511,7 +516,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 				filters := policyExitFilters(snap)
 				if len(filters) > 0 {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon.Must("globe")).Size(13, 13).TextColor(t.TextMuted)
+						ui.Icon(c, lucide.Globe()).Size(13, 13).TextColor(t.TextMuted)
 						ui.Text(c, tr(c, "按持久化出口筛选")).FontSize(10).TextColor(t.TextMuted)
 						for _, filter := range filters {
 							opts := []buttonOption{}
@@ -528,7 +533,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 							}
 						}
 						ui.Spacer(c)
-						ui.Icon(c, icon.Must("shield")).Size(12, 12).TextColor(t.TextMuted).
+						ui.Icon(c, lucide.Shield()).Size(12, 12).TextColor(t.TextMuted).
 							Tooltip(tr(c, "出口来自节点页最近一次持久化查询"))
 					})
 				}
@@ -559,7 +564,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if f.id != "" {
-				if textButton(c, "删除策略组", dangerous()).Disabled(f.saving != nil || snap.GroupBusy).Clicked() {
+				if textButton(c, "删除策略组", dangerous(), withIcon(lucide.Trash2())).Disabled(f.saving != nil || snap.GroupBusy).Clicked() {
 					f.confirmDelete, f.problem = true, ""
 				}
 			}
@@ -573,7 +578,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 			if f.saving != nil {
 				label = "正在保存…"
 			}
-			opts := []buttonOption{primary()}
+			opts := []buttonOption{primary(), withIcon(lucide.Save())}
 			if problem != "" || f.saving != nil {
 				opts = append(opts, disabled())
 			}
@@ -599,14 +604,14 @@ func (r *Root) policyGroupTypeCard(c *ui.Context, kind string) {
 			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(27, 27).Shrink(0).Center().Radius(8).Background(t.Accent.Alpha(.09)).
 					Children(func() {
-						ui.Icon(c, icon.Must(policyGlyph(kind))).Size(14, 14).TextColor(accentForeground(t))
+						ui.Icon(c, lucideSVG(policyGlyph(kind))).Size(14, 14).TextColor(accentForeground(t))
 					})
 				ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 					ui.Text(c, policyType(c, kind)).Bold().FontSize(10).SingleLine().TextColor(ink)
 					ui.Text(c, tr(c, policyEditorTypeHint(kind))).FontSize(8).SingleLine().TextColor(t.TextMuted)
 				})
 				if chosen {
-					ui.Icon(c, icon.Must("check")).Size(13, 13).TextColor(accentForeground(t))
+					ui.Icon(c, lucide.Check()).Size(13, 13).TextColor(accentForeground(t))
 				}
 			})
 		})
@@ -668,7 +673,7 @@ func (r *Root) policyGroupEditorMemberRow(c *ui.Context, snap app.Snapshot, inde
 				}
 				ui.Box(c).Size(30, 30).Shrink(0).Center().Radius(9).Background(t.SurfaceHover).
 					Children(func() {
-						ui.Icon(c, icon.Must(glyph)).Size(15, 15).TextColor(accentForeground(t))
+						ui.Icon(c, lucideSVG(glyph)).Size(15, 15).TextColor(accentForeground(t))
 					})
 				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 					ui.Text(c, name).Bold().FontSize(11).SingleLine().Tooltip(name)

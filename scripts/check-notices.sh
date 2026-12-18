@@ -42,7 +42,7 @@ trap 'rm -rf "$tmp"' EXIT
 # 重要的模块。
 #
 # deps 提供主模块间接导入的包所属的模块。
-go list -deps -f '{{if .Module}}{{.Module.Path}} {{.Module.Version}}{{end}}' . |
+go list -deps -f '{{if .Module}}{{.Module.Path}} {{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}{{end}}' . |
 	grep -v '^$' |
 	grep -v '^github.com/sbgayhub/vray ' |
 	sort -u >"$tmp/want"

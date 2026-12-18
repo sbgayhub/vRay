@@ -6,10 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 func (r *Root) visibleProfilesForNodes(snap app.Snapshot) []app.ProfileView {
@@ -83,6 +84,8 @@ func (r *Root) nodes(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	w, _ := c.Size()
 	latencies := r.svc.Latencies()
+	history := r.svc.LatencyHistory()
+	usages := r.nodeUsages(c, snap)
 	filteredAll := filterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.search)
 	profiles := r.sortNodeProfiles(r.visibleProfilesForNodes(snap), snap, latencies)
 	sourceScope := r.nodeSource
@@ -137,9 +140,9 @@ func (r *Root) nodes(c *ui.Context, snap app.Snapshot) {
 			return
 		}
 
-		drawerWidth := float32(336)
+		drawerWidth := float32(364)
 		if w < 1020 {
-			drawerWidth = 288
+			drawerWidth = 304
 		}
 
 		// 全宽节点表格舞台 + 右侧按需滑出的详情抽屉（默认隐藏，点击节点展开，双击直接切换连接）。
@@ -169,12 +172,12 @@ func (r *Root) nodes(c *ui.Context, snap app.Snapshot) {
 						return
 					}
 					p := *entry.profile
-					r.nodeRow(c, snap, p, latencies[p.ID])
+					r.nodeRow(c, snap, p, latencies[p.ID], history[p.ID], usages[p.ID])
 				}).Label("节点列表").Grow(1).Basis(0).Padding(6, 8)
 			})
 
 			if r.nodeDrawerOpen && r.selectedNode != "" {
-				r.nodeDetailDrawer(c, snap, latencies, drawerWidth)
+				r.nodeDetailDrawer(c, snap, latencies, usages[r.selectedNode], drawerWidth)
 			}
 		})
 	})
@@ -199,17 +202,17 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 			allOpts = append(allOpts, tinted())
 		}
 		if textButton(c, fmt.Sprintf(tr(c, "全部 (%d)"), len(filteredAll)), allOpts...).
-			Label("筛选来源 全部").Height(26).FontSize(11).Clicked() {
+			Label("筛选来源 全部").Height(28).FontSize(11).Clicked() {
 			r.nodeSource = ""
 			r.nodeListState.ScrollTo(0, ui.Start)
 		}
 
-		favOpts := []buttonOption{}
+		favOpts := []buttonOption{withIcon(lucide.Star())}
 		if r.nodeSource == "fav" {
 			favOpts = append(favOpts, tinted())
 		}
-		if textButton(c, fmt.Sprintf(tr(c, "★ 收藏 (%d)"), favCount), favOpts...).
-			Label("筛选来源 收藏").Height(26).FontSize(11).Clicked() {
+		if textButton(c, fmt.Sprintf(tr(c, "收藏 (%d)"), favCount), favOpts...).
+			Label("筛选来源 收藏").Height(28).FontSize(11).Clicked() {
 			r.nodeSource = "fav"
 			r.nodeListState.ScrollTo(0, ui.Start)
 		}
@@ -220,7 +223,7 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 				opts = append(opts, tinted())
 			}
 			if textButton(c, fmt.Sprintf("%s (%d)", src.Name, src.NodeCount), opts...).
-				Label("筛选来源 " + src.Name).Height(26).FontSize(11).Clicked() {
+				Label("筛选来源 " + src.Name).Height(28).FontSize(11).Clicked() {
 				r.nodeSource = src.ID
 				r.nodeListState.ScrollTo(0, ui.Start)
 			}
@@ -232,14 +235,15 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 				opts = append(opts, tinted())
 			}
 			if textButton(c, fmt.Sprintf("%s (%d)", tr(c, "手动导入"), manualCount), opts...).
-				Label("筛选来源 " + tr(c, "手动导入")).Height(26).FontSize(11).Clicked() {
+				Label("筛选来源 " + tr(c, "手动导入")).Height(28).FontSize(11).Clicked() {
 				r.nodeSource = "manual"
 				r.nodeListState.ScrollTo(0, ui.Start)
 			}
 		}
 
 		ui.Spacer(c)
-		ui.Row(c).Gap(2).Padding(2).Radius(8).Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
+		ui.Row(c).Height(28).Gap(2).Padding(2).Radius(8).AlignItems(ui.Center).
+			Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
 			for _, item := range []struct{ label, mode string }{
 				{"默认顺序", ""},
 				{"按延迟 ↑", "ping"},
@@ -250,7 +254,7 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 				if active {
 					bg, ink = t.Surface, t.Text
 				}
-				seg := ui.ButtonBase(c).Label("节点排序 "+item.label).Height(24).Padding(0, 9).
+				seg := ui.ButtonBase(c).Label("节点排序 "+item.label).Height(22).Padding(0, 9).
 					Radius(6).Background(bg)
 				if seg.Hovered() && !active {
 					seg.Background(t.SurfaceHover)
@@ -345,7 +349,7 @@ func (r *Root) nodeGroupRow(c *ui.Context, group nodeGroup, collapsed bool) {
 		Margin(2, 0).Padding(0, 10).Radius(8).Background(t.SurfaceHover.Alpha(0.75)).TextColor(t.Text)
 	button.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon.Must(glyph)).Size(14, 14).TextColor(t.TextMuted)
+			ui.Icon(c, lucideSVG(glyph)).Size(14, 14).TextColor(t.TextMuted)
 			ui.Text(c, name).Bold().FontSize(12).SingleLine().Grow(1).Basis(0)
 			count := fmt.Sprintf("%d 个", group.total)
 			if group.total != len(group.profiles) {
@@ -366,15 +370,16 @@ func (r *Root) nodeGroupRow(c *ui.Context, group nodeGroup, collapsed bool) {
 
 func nodeTableHeader(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Height(36).Padding(0, 18).Gap(10).AlignItems(ui.Center).
+	ui.Row(c).FillWidth().Height(36).Padding(0, 20, 0, 18).Gap(10).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
 		ui.Box(c).Width(24).Shrink(0)
 		ui.Text(c, tr(c, "节点名称")).Grow(1).Basis(0).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, tr(c, "协议")).Width(76).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, tr(c, "所属订阅")).Width(96).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, tr(c, "出口地址 / 国家地区")).Width(186).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, "协议")).Width(88).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, "出口地址 / 国家地区")).Width(188).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, "最近 10 次")).Width(72).FontSize(11).TextColor(t.TextMuted)
 		ui.Text(c, tr(c, "延迟")).Width(64).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, tr(c, "下载速度")).Width(86).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, "下载速度")).Width(78).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, "正在用")).Width(92).FontSize(11).TextColor(t.TextMuted)
 	})
 }
 
@@ -390,7 +395,14 @@ func nodeSourceName(c *ui.Context, snap app.Snapshot, p app.ProfileView) string 
 	return tr(c, "手动导入")
 }
 
-func (r *Root) nodeRow(c *ui.Context, snap app.Snapshot, p app.ProfileView, latency app.Latency) {
+func (r *Root) nodeRow(
+	c *ui.Context,
+	snap app.Snapshot,
+	p app.ProfileView,
+	latency app.Latency,
+	hist []int64,
+	usedBy []nodeUsageTag,
+) {
 	t := c.Theme()
 	w, _ := c.Size()
 	isActive := snap.Phase == app.PhaseConnected && snap.Settings.ActiveGroup == "" && snap.Active == p.ID
@@ -403,7 +415,6 @@ func (r *Root) nodeRow(c *ui.Context, snap app.Snapshot, p app.ProfileView, late
 	}
 	info := snap.NodeDetails[p.ID]
 	exitText := tr(c, nodeExitLabel(info))
-	source := nodeSourceName(c, snap, p)
 	label := app.LatencyLabel(latency)
 	speedResult := snap.NodeSpeeds[p.ID]
 	speed := tr(c, nodeDownloadLabel(speedResult))
@@ -456,9 +467,8 @@ func (r *Root) nodeRow(c *ui.Context, snap app.Snapshot, p app.ProfileView, late
 							pillBadge(c, "当前", t.Success)
 						}
 					})
-					ui.Text(c, strings.ToUpper(p.Protocol)).Width(76).FontSize(10.5).Bold().FontFeatures("tnum").SingleLine().TextColor(accentForeground(t))
-					ui.Text(c, source).Width(96).FontSize(11.5).SingleLine().TextColor(t.TextMuted).Tooltip(source)
-					ui.Row(c).Width(186).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, strings.ToUpper(p.Protocol)).Width(88).FontSize(10.5).Bold().FontFeatures("tnum").SingleLine().TextColor(accentForeground(t))
+					ui.Row(c).Width(188).Gap(7).AlignItems(ui.Center).Children(func() {
 						if info.IP != "" {
 							countryFlag(c, info.Country, 18, 12)
 							if info.Country != "" {
@@ -470,6 +480,10 @@ func (r *Root) nodeRow(c *ui.Context, snap app.Snapshot, p app.ProfileView, late
 							ui.Text(c, exitText).FontSize(11.5).SingleLine().TextColor(t.TextMuted)
 						}
 					})
+					ui.Box(c).Width(72).Shrink(0).Children(func() {
+						isQUIC := strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria")
+						nodeLatencyMiniBars(c, hist, isQUIC)
+					})
 					ui.Text(c, tr(c, label)).Width(64).FontSize(11.5).FontFeatures("tnum").SingleLine().TextColor(latencyColor(t, latency))
 					speedColor := t.TextMuted
 					if speedResult.Running {
@@ -477,7 +491,10 @@ func (r *Root) nodeRow(c *ui.Context, snap app.Snapshot, p app.ProfileView, late
 					} else if !speedResult.CheckedAt.IsZero() {
 						speedColor = t.Text
 					}
-					ui.Text(c, speed).Width(86).FontSize(11.5).FontFeatures("tnum").SingleLine().TextColor(speedColor)
+					ui.Text(c, speed).Width(78).FontSize(11.5).FontFeatures("tnum").SingleLine().TextColor(speedColor)
+					ui.Box(c).Width(92).Shrink(0).Children(func() {
+						nodeUsedByCell(c, usedBy)
+					})
 				})
 			} else {
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
@@ -500,8 +517,10 @@ func (r *Root) nodeRow(c *ui.Context, snap app.Snapshot, p app.ProfileView, late
 							countryFlag(c, "UN", 16, 11)
 							ui.Text(c, exitText).FontSize(11).SingleLine().Grow(1).Basis(0).TextColor(t.TextMuted)
 						}
-						ui.Text(c, source).FontSize(11).SingleLine().TextColor(t.TextMuted)
 						ui.Text(c, speed).FontSize(11).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+						if len(hist) > 0 {
+							nodeLatencyMiniBars(c, hist, false)
+						}
 					})
 				})
 			}
@@ -556,6 +575,12 @@ func nodeExitLabel(info app.IPDetails) string {
 
 func latencyColor(t *ui.Theme, latency app.Latency) ui.Color {
 	if latency.State == app.LatencyOK {
+		if latency.MS >= 600 {
+			return t.Danger
+		}
+		if latency.MS >= 220 {
+			return t.Warning
+		}
 		return t.Success
 	}
 	if latency.State == app.LatencyFailed {
@@ -564,7 +589,107 @@ func latencyColor(t *ui.Theme, latency app.Latency) ui.Color {
 	return t.TextMuted
 }
 
-func (r *Root) nodeDetailDrawer(c *ui.Context, snap app.Snapshot, latencies map[string]app.Latency, width float32) {
+// nodeLatencyMiniBars 绘制参考 Bowel 的最近 10 次延迟测试迷你柱状图：
+// 左侧淡色短横表示尚未填满的槽位，低延迟呈平稳短圆点/短柱，高延迟渐变为琥珀长柱，超时/失败呈红色满高警示柱。
+func nodeLatencyMiniBars(c *ui.Context, hist []int64, isQUIC bool) {
+	t := c.Theme()
+	if isQUIC && len(hist) == 0 {
+		ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted.Alpha(0.55)).
+			Tooltip(tr(c, "QUIC 节点跳过 TCP 握手测速"))
+		return
+	}
+	if len(hist) > store.MaxLatencyHistory {
+		hist = hist[len(hist)-store.MaxLatencyHistory:]
+	}
+	tip := latencyHistorySummary(c, hist)
+	ui.Row(c).Label("最近10次延迟图").Height(14).Gap(2).AlignItems(ui.End).Tooltip(tip).Children(func() {
+		untested := store.MaxLatencyHistory - len(hist)
+		for range untested {
+			ui.Box(c).Size(3.5, 2).Radius(1).Background(t.TextMuted.Alpha(0.22))
+		}
+		for _, ms := range hist {
+			h, col := latencyBarVisual(t, ms)
+			ui.Box(c).Size(3.5, h).Radius(1.75).Background(col)
+		}
+	})
+}
+
+func latencyBarVisual(t *ui.Theme, ms int64) (float32, ui.Color) {
+	if ms < 0 {
+		return 14, t.Danger
+	}
+	// 低延迟（<= 90ms）呈低矮紧凑圆点，延迟越高柱体越长并过渡为琥珀/红色。
+	switch {
+	case ms < 90:
+		return 3.5 + float32(ms)/90.0*2.0, t.Success.Alpha(0.88)
+	case ms < 220:
+		return 5.5 + float32(ms-90)/130.0*3.5, t.Success.Alpha(0.88)
+	case ms < 500:
+		return 9.0 + float32(ms-220)/280.0*3.5, t.Warning.Alpha(0.92)
+	default:
+		extra := min(float32(1.5), float32(ms-500)/500.0*1.5)
+		return 12.5 + extra, t.Danger.Alpha(0.92)
+	}
+}
+
+func latencyHistorySummary(c *ui.Context, hist []int64) string {
+	if len(hist) == 0 {
+		return tr(c, "最近 10 次：尚未测速")
+	}
+	var okCount, failCount int
+	var sum, best int64
+	for _, ms := range hist {
+		if ms < 0 {
+			failCount++
+			continue
+		}
+		okCount++
+		sum += ms
+		if okCount == 1 || ms < best {
+			best = ms
+		}
+	}
+	if failCount == 0 {
+		avg := sum / int64(max(1, okCount))
+		return fmt.Sprintf(tr(c, "最近 %d 次：全部连通 · 平均 %d ms · 最快 %d ms"), len(hist), avg, best)
+	}
+	if okCount == 0 {
+		return fmt.Sprintf(tr(c, "最近 %d 次：全部超时失败"), len(hist))
+	}
+	avg := sum / int64(okCount)
+	return fmt.Sprintf(tr(c, "最近 %d 次：失败 %d 次 · 平均 %d ms"), len(hist), failCount, avg)
+}
+
+func nodeUsedByCell(c *ui.Context, tags []nodeUsageTag) {
+	t := c.Theme()
+	if len(tags) == 0 {
+		ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted.Alpha(0.5))
+		return
+	}
+	names := make([]string, len(tags))
+	for i, tag := range tags {
+		names[i] = tag.Name
+	}
+	fullTip := strings.Join(names, "、")
+	first := tags[0]
+	ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Tooltip(fullTip).Children(func() {
+		ui.Box(c).Size(7, 7).Radius(2).Shrink(0).Background(first.Color)
+		ui.Text(c, first.Name).FontSize(11).SingleLine().Grow(1).Basis(0).TextColor(t.Text)
+		if rest := len(tags) - 1; rest > 0 {
+			ui.Box(c).Padding(1, 5).Radius(5).Shrink(0).Background(t.SurfaceHover).Children(func() {
+				ui.Text(c, fmt.Sprintf("+%d", rest)).FontSize(10).Bold().FontFeatures("tnum").TextColor(t.TextMuted)
+			})
+		}
+	})
+}
+
+func (r *Root) nodeDetailDrawer(
+	c *ui.Context,
+	snap app.Snapshot,
+	latencies map[string]app.Latency,
+	usedBy []nodeUsageTag,
+	width float32,
+) {
 	t := c.Theme()
 	var selected *app.ProfileView
 	for i := range snap.Profiles {
@@ -581,26 +706,39 @@ func (r *Root) nodeDetailDrawer(c *ui.Context, snap app.Snapshot, latencies map[
 	info := snap.NodeDetails[p.ID]
 	connected := snap.Phase == app.PhaseConnected && snap.Settings.ActiveGroup == "" && snap.Active == p.ID
 	busy := snap.Phase == app.PhaseConnecting || snap.Phase == app.PhaseDisconnecting
+	protoBadge := p.ProtocolDetail
+	if protoBadge == "" {
+		protoBadge = strings.ToUpper(p.Protocol)
+	}
 
 	drawerBg := t.Surface.Over(t.Background)
 	drawer := ui.Column(c).Label("节点详情抽屉").Absolute().Top(0).Right(0).Bottom(0).
 		Width(width).Background(drawerBg).
 		BorderWidth(0, 0, 0, 1).BorderColor(t.Border).
-		Shadow(-12, 0, 32, 0, ui.RGB(0, 0, 0).Alpha(0.28))
+		Shadow(-16, 0, 40, 0, ui.RGB(0, 0, 0).Alpha(0.36))
 
 	drawer.Children(func() {
-		ui.Row(c).FillWidth().Padding(14, 16, 12, 16).Gap(10).AlignItems(ui.Start).
+		ui.Row(c).FillWidth().Padding(12, 16, 10, 16).Gap(8).AlignItems(ui.Start).
 			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 					countryFlag(c, info.Country, 20, 13)
-					pillBadge(c, strings.ToUpper(p.Protocol), accentForeground(t))
+					pillBadge(c, protoBadge, accentForeground(t))
 					if connected {
 						pillBadge(c, "当前连接", t.Success)
 					}
 				})
 				ui.Text(c, p.Name).Bold().FontSize(15.5).MaxLines(2).Tooltip(p.Name)
 			})
+			starGlyph, starHint := "star", "收藏此节点"
+			if p.Favorite {
+				starHint = "取消收藏此节点"
+			}
+			if homeIconButton(c, homeActionOptions{
+				label: "抽屉收藏节点", glyph: starGlyph, hint: starHint, active: p.Favorite,
+			}) {
+				r.svc.SetProfileFavorite(p.ID, !p.Favorite)
+			}
 			if homeIconButton(c, homeActionOptions{
 				label: "收起节点详情", glyph: "x", hint: "收起节点详情抽屉 (Esc)",
 			}) {
@@ -609,37 +747,53 @@ func (r *Root) nodeDetailDrawer(c *ui.Context, snap app.Snapshot, latencies map[
 			}
 		})
 
-		r.vScroll(c).Grow(1).Basis(0).FillWidth().Padding(14, 16).Children(func() {
-			ui.Column(c).FillWidth().Gap(12).Children(func() {
-				ui.Column(c).FillWidth().Gap(7).Children(func() {
+		r.vScroll(c).Grow(1).Basis(0).FillWidth().Padding(11, 16).Children(func() {
+			ui.Column(c).FillWidth().Gap(9).Children(func() {
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "出口 IP 信息")).Bold().FontSize(12).TextColor(t.TextMuted)
+						ui.Text(c, tr(c, "出口 IP 信息")).Bold().FontSize(11.5).SingleLine().TextColor(t.TextMuted)
 						ui.Spacer(c)
 						if info.Loading {
-							textButton(c, "查询中…", disabled()).Height(24).FontSize(10.5)
+							textButton(c, "查询中…", disabled(), withIcon(lucide.RefreshCw())).Height(23).FontSize(10.5)
 						} else {
 							btnLabel := "查询出口 IP"
 							if info.IP != "" {
 								btnLabel = "更新出口 IP 信息"
 							}
-							if textButton(c, btnLabel).Height(24).FontSize(10.5).Clicked() {
+							if textButton(c, btnLabel, withIcon(lucide.RefreshCw())).Height(23).FontSize(10.5).Clicked() {
 								r.svc.InspectNode(p.ID)
 							}
 						}
 					})
-					infoPair(c, "出口 IP", info.IP)
-					infoPair(c, "国家 / 地区", strings.TrimSpace(info.Country+" "+info.Region))
-					infoPair(c, "城市", info.City)
-					infoPair(c, "ASN", info.ASN)
-					infoPair(c, "提供商", info.Provider)
-					infoPair(c, "网络类型", info.Type)
-					score := info.Score
-					if score == "" {
-						score = "数据源未提供"
+					exitVal := info.IP
+					if exitVal == "" {
+						exitVal = tr(c, "未查询")
 					}
-					infoPair(c, "风险评分", tr(c, score))
+					drawerKV(c, "出口地址", exitVal, t.Text, true)
+
+					var regionParts []string
+					if info.Country != "" {
+						regionParts = append(regionParts, countryDisplayName(c, info.Country))
+					}
+					if info.City != "" {
+						regionParts = append(regionParts, info.City)
+					} else if info.Region != "" && info.Region != info.Country {
+						regionParts = append(regionParts, info.Region)
+					}
+					drawerKV(c, "国家 / 地区", strings.Join(regionParts, " · "), t.Text, false)
+
+					asnProvider := strings.TrimSpace(strings.Join(nonEmptySlice(info.ASN, info.Provider), " · "))
+					drawerKV(c, "ASN / 运营商", asnProvider, t.Text, false)
+
+					riskParts := nonEmptySlice(info.Type, info.Score)
+					riskText := strings.Join(riskParts, " · ")
+					if riskText == "" && info.IP != "" {
+						riskText = tr(c, "数据源未提供")
+					}
+					drawerKV(c, "网络类型与评分", riskText, t.Text, false)
+
 					if !info.CheckedAt.IsZero() {
-						infoPair(c, "上次更新", info.CheckedAt.Local().Format("2006-01-02 15:04"))
+						drawerKV(c, "上次更新", info.CheckedAt.Local().Format("01-02 15:04"), t.TextMuted, true)
 					}
 					if info.Error != "" {
 						ui.Text(c, info.Error).FontSize(11).TextColor(t.Warning).MaxLines(3)
@@ -651,21 +805,41 @@ func (r *Root) nodeDetailDrawer(c *ui.Context, snap app.Snapshot, latencies map[
 
 				ui.Divider(c)
 
-				r.nodeDownloadDetails(c, snap, p.ID, latencies[p.ID])
+				r.nodeDownloadDetails(c, snap, p, latencies[p.ID])
 
 				ui.Divider(c)
 
-				ui.Column(c).FillWidth().Gap(7).Children(func() {
-					ui.Text(c, tr(c, "连接参数与流量")).Bold().FontSize(12).TextColor(t.TextMuted)
-					infoPair(c, "服务器地址", p.Address)
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, tr(c, "连接参数与流量累计")).Bold().FontSize(11.5).SingleLine().TextColor(t.TextMuted)
+					hostEntry := fmt.Sprintf("%s:%d", p.Address, p.Port)
+					drawerKV(c, "服务器入口", hostEntry, t.Text, true)
 					if p.IP != "" {
-						infoPair(c, "服务器 IP", p.IP)
+						drawerKV(c, "服务器 IP", p.IP, t.TextMuted, true)
 					}
-					infoPair(c, "端口", fmt.Sprint(p.Port))
-					infoPair(c, "所属订阅", nodeSourceName(c, snap, p))
+					secText := p.SecuritySummary
+					if secText == "" {
+						secText = strings.ToUpper(p.Protocol)
+					}
+					drawerKV(c, "安全传输", secText, t.Text, true)
+					drawerKV(c, "所属订阅", nodeSourceName(c, snap, p), t.Text, false)
 					usage := snap.Usage[p.ID]
-					infoPair(c, "上传", transferLabel(usage.Upload))
-					infoPair(c, "下载", transferLabel(usage.Download))
+					usageText := fmt.Sprintf("↑ %s / ↓ %s", transferLabel(usage.Upload), transferLabel(usage.Download))
+					drawerKV(c, "累计消耗", usageText, t.Text, true)
+					if len(usedBy) > 0 {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, tr(c, "正在用")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+							ui.Spacer(c)
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+								for _, tag := range usedBy {
+									ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
+										Background(tag.Color.Alpha(0.12)).Children(func() {
+										ui.Box(c).Size(6, 6).Radius(2).Background(tag.Color)
+										ui.Text(c, tag.Name).FontSize(10.5).Bold().SingleLine().TextColor(tag.Color)
+									})
+								}
+							})
+						})
+					}
 				})
 
 				if r.deleting == p.ID {
@@ -673,7 +847,7 @@ func (r *Root) nodeDetailDrawer(c *ui.Context, snap app.Snapshot, latencies map[
 						Border(1, t.Danger.Alpha(0.3)).Gap(8).Children(func() {
 						ui.Text(c, tr(c, "确定删除此节点？")).Bold().TextColor(t.Danger).FontSize(12)
 						ui.Row(c).Gap(8).Children(func() {
-							if textButton(c, "确认删除", dangerous()).Height(28).FontSize(11).Clicked() {
+							if textButton(c, "确认删除", dangerous(), withIcon(lucide.Trash2())).Height(28).FontSize(11).Clicked() {
 								r.svc.DeleteProfiles([]string{p.ID})
 								r.deleting = ""
 								r.selectedNode = ""
@@ -688,44 +862,101 @@ func (r *Root) nodeDetailDrawer(c *ui.Context, snap app.Snapshot, latencies map[
 			})
 		})
 
-		ui.Row(c).FillWidth().Padding(11, 16, 13, 16).Gap(8).AlignItems(ui.Center).
+		shareCopied := r.shareLinkNodeID == p.ID && c.Now().Before(r.shareCopiedUntil)
+		ui.Row(c).FillWidth().Padding(11, 14, 13, 14).Gap(6).AlignItems(ui.Center).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
 			if connected {
-				if textButton(c, "断开连接").Grow(1).Height(32).Clicked() {
+				if textButton(c, "断开连接", withIcon(lucide.Power())).Grow(1).Height(32).FontSize(11.5).Clicked() {
 					r.svc.Disconnect()
 				}
 			} else if busy {
-				textButton(c, "连接处理中…", disabled()).Grow(1).Height(32)
-			} else if textButton(c, "连接此节点", primary()).Grow(1).Height(32).Clicked() {
+				textButton(c, "连接处理中…", disabled(), withIcon(lucide.Power())).Grow(1).Height(32).FontSize(11.5)
+			} else if textButton(c, "连接此节点", primary(), withIcon(lucide.Power())).Grow(1).Height(32).FontSize(11.5).Clicked() {
 				if snap.Settings.ActiveGroup != "" {
 					r.svc.SetPolicy("", "", false)
 				}
 				r.svc.UseProfile(p.ID)
 			}
-			if textButton(c, "编辑").Label("编辑当前节点").Height(32).FontSize(11.5).Clicked() {
+			shareLabel := "分享链接"
+			shareIcon := lucide.Share2()
+			shareOpts := []buttonOption{}
+			if shareCopied {
+				shareLabel = "已复制"
+				shareIcon = lucide.Check()
+				shareOpts = append(shareOpts, tinted())
+			}
+			shareOpts = append(shareOpts, withIcon(shareIcon))
+			if textButton(c, shareLabel, shareOpts...).Label("复制节点分享链接").
+				Tooltip(tr(c, "复制节点通用分享链接到剪贴板")).Height(32).Padding(0, 10).FontSize(11).Clicked() {
+				r.shareLinkNodeID = p.ID
+				r.shareLinkCh = r.svc.ProfileShareLink(p.ID)
+			}
+			if textButton(c, "", withIcon(lucide.SquarePen())).Label("编辑当前节点").
+				Tooltip(tr(c, "编辑")).Size(32, 32).Padding(0).Clicked() {
 				r.openEdit(p.ID)
 			}
-			delOpts := []buttonOption{dangerous()}
+			delOpts := []buttonOption{dangerous(), withIcon(lucide.Trash2())}
 			if connected {
 				delOpts = append(delOpts, disabled())
 			}
-			if textButton(c, "删除", delOpts...).Label("删除当前节点").Height(32).FontSize(11.5).
-				Tooltip(tr(c, "正在使用的节点需先断开")).Clicked() {
+			delTip := tr(c, "删除")
+			if connected {
+				delTip = tr(c, "正在使用的节点需先断开")
+			}
+			if textButton(c, "", delOpts...).Label("删除当前节点").Size(32, 32).Padding(0).
+				Tooltip(delTip).Clicked() {
 				r.deleting = p.ID
 			}
 		})
 	})
 }
 
-func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, id string, lat app.Latency) {
+func drawerKV(c *ui.Context, key, val string, valInk ui.Color, tabular bool) {
 	t := c.Theme()
+	if strings.TrimSpace(val) == "" {
+		val = "—"
+		valInk = t.TextMuted
+	}
+	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr(c, key)).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+		ui.Spacer(c)
+		txt := ui.Text(c, val).FontSize(12).SingleLine().TextColor(valInk).Tooltip(val)
+		if tabular {
+			txt.FontFeatures("tnum")
+		}
+	})
+}
+
+func nonEmptySlice(items ...string) []string {
+	var out []string
+	for _, item := range items {
+		if s := strings.TrimSpace(item); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.ProfileView, lat app.Latency) {
+	t := c.Theme()
+	id := p.ID
 	result := snap.NodeSpeeds[id]
-	ui.Column(c).FillWidth().Gap(7).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr(c, "下载测速")).Bold().FontSize(12).TextColor(t.TextMuted)
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr(c, "节点延迟与下载测速")).Bold().FontSize(11.5).SingleLine().TextColor(t.TextMuted)
 			ui.Spacer(c)
+			isQUIC := strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria")
+			if !isQUIC {
+				pingOpts := []buttonOption{withIcon(lucide.Zap())}
+				if lat.State == app.LatencyPending {
+					pingOpts = append(pingOpts, disabled())
+				}
+				if textButton(c, "测延迟", pingOpts...).Height(23).Padding(0, 7).FontSize(10.5).Clicked() {
+					r.svc.TestNode(id)
+				}
+			}
 			if result.Running {
-				if textButton(c, "停止本次测速", warningTone()).Height(24).FontSize(10.5).Clicked() {
+				if textButton(c, "停止本次测速", warningTone(), withIcon(lucide.Square())).Height(23).FontSize(10.5).Clicked() {
 					r.svc.CancelDownload()
 				}
 			} else {
@@ -733,28 +964,44 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, id string, 
 				if !result.CheckedAt.IsZero() {
 					label = "重新测试下载速度"
 				}
-				if textButton(c, label).Height(24).FontSize(10.5).Clicked() {
+				if textButton(c, label, withIcon(lucide.Download())).Height(23).FontSize(10.5).Clicked() {
 					r.svc.TestDownload(id)
 				}
 			}
 		})
 		latencyText := app.LatencyLabel(lat)
+		latInk := latencyColor(t, lat)
 		if latencyText == "" {
-			latencyText = "未测速"
+			if strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria") {
+				latencyText = tr(c, "QUIC (跳过 TCP 测速)")
+			} else {
+				latencyText = tr(c, "未测速")
+			}
 		}
-		infoPair(c, "延迟时间", tr(c, latencyText))
-		infoPair(c, "下载速度", tr(c, nodeDownloadLabel(result)))
+		drawerKV(c, "建连延迟", tr(c, latencyText), latInk, true)
+		if hist := r.svc.LatencyHistoryOf(id); len(hist) > 0 {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr(c, "最近 10 次")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+				ui.Spacer(c)
+				nodeLatencyMiniBars(c, hist, false)
+			})
+		}
+
+		speedVal := tr(c, nodeDownloadLabel(result))
+		speedInk := t.TextMuted
+		if result.Running {
+			speedInk = accentForeground(t)
+		} else if !result.CheckedAt.IsZero() {
+			mbps := float64(result.BytesPerSecond) * 8 / 1e6
+			speedVal = fmt.Sprintf("%s (%.0f Mbps)", rateLabel(result.BytesPerSecond), mbps)
+			speedInk = accentForeground(t)
+		}
+		drawerKV(c, "下载速度", speedVal, speedInk, true)
+
 		if result.Running {
 			ui.Progress(c, min(1, float64(result.CurrentBytes)/float64(app.DownloadTestMaxBytes))).FillWidth().Height(5)
-			infoPair(c, "已下载", transferLabel(result.CurrentBytes))
+			drawerKV(c, "已下载", transferLabel(result.CurrentBytes), t.TextMuted, true)
 		}
-		if !result.CheckedAt.IsZero() {
-			infoPair(c, "上次平均", rateLabel(result.BytesPerSecond))
-			infoPair(c, "带宽换算", fmt.Sprintf("%.2f Mbps", float64(result.BytesPerSecond)*8/1e6))
-			infoPair(c, "测试下载量", transferLabel(result.Bytes))
-			infoPair(c, "测试时间", result.CheckedAt.Local().Format("2006-01-02 15:04"))
-		}
-		ui.Text(c, tr(c, "单连接测量，下载阶段最长 8 秒 / 最多 32 MiB；结果保存在本地，仅手动重测时更新。")).FontSize(10).TextColor(t.TextMuted).MaxLines(4)
 		if result.Error != "" {
 			ui.Text(c, result.Error).FontSize(11).TextColor(t.Warning).MaxLines(3)
 			if !result.CheckedAt.IsZero() {
@@ -765,7 +1012,7 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, id string, 
 }
 
 func (r *Root) nodeActions(c *ui.Context, snap app.Snapshot, p app.ProfileView) {
-	if textButton(c, "编辑节点").Clicked() {
+	if textButton(c, "编辑节点").FillWidth().Clicked() {
 		r.openEdit(p.ID)
 		r.nodeMore = false
 	}
@@ -773,7 +1020,7 @@ func (r *Root) nodeActions(c *ui.Context, snap app.Snapshot, p app.ProfileView) 
 	if snap.Phase == app.PhaseConnected && snap.Active == p.ID {
 		opts = append(opts, disabled())
 	}
-	if textButton(c, "删除节点", opts...).Tooltip(tr(c, "正在使用的节点需先断开")).Clicked() {
+	if textButton(c, "删除节点", opts...).FillWidth().Tooltip(tr(c, "正在使用的节点需先断开")).Clicked() {
 		r.deleting = p.ID
 		r.nodeMore = false
 	}

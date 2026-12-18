@@ -20,9 +20,9 @@
 set -eu
 
 # 预算。未裁剪数值预留了使用不同 Go 版本构建的余量，而裁剪
-# 数值是发布时承诺的上限。
-BUDGET_UNTRIMMED_MB=${VRAY_SIZE_BUDGET_MB:-56}
-BUDGET_TRIMMED_MB=${VRAY_SIZE_TRIMMED_MB:-40}
+# 数值是发布时承诺的上限（含新版 xray-core、mygo v0.11.1 与嵌入式 flagicons/lucide 资源）。
+BUDGET_UNTRIMMED_MB=${VRAY_SIZE_BUDGET_MB:-72}
+BUDGET_TRIMMED_MB=${VRAY_SIZE_TRIMMED_MB:-50}
 
 REPORT=0
 for arg in "$@"; do

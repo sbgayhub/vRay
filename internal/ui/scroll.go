@@ -89,6 +89,15 @@ func (r *Root) vScroll(c *ui.Context) ui.Element {
 	return r.trackScroll(c, ui.Scroll(c))
 }
 
+// vScrollKeyed 创建按 key 独立维护滚动偏移的纵向滚动容器，切换页签或路由时互不串位。
+func (r *Root) vScrollKeyed(c *ui.Context, key any) ui.Element {
+	s := ui.Scroll(c)
+	if key != nil {
+		s.Key(key)
+	}
+	return r.trackScroll(c, s)
+}
+
 // vList 创建带自动高度收缩保护与浮动细滚动条跟踪的虚拟列表。
 // 注意：mygo 的 ui.List 通过 ListState 管理行锚点，对其调用 TrackScroll 会重置滚轮滑行状态，
 // 因此这里通过 ListState.Visible() 结合根级 InputScroll 观察滚动，不挂载 TrackScroll。

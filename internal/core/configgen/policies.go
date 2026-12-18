@@ -1,8 +1,13 @@
 package configgen
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const PolicyNodePrefix = "policy-node:"
+const PolicyTargetPrefix = "policy:"
+const NodeTargetPrefix = "node:"
 
 type PolicyNode struct {
 	ID       string
@@ -44,7 +49,17 @@ type policyTarget struct {
 }
 
 func applyPolicies(cfg *config, in Input) error {
-	if in.ActivePolicy == "" || in.Settings.RoutingMode == "direct" {
+	if in.Settings.RoutingMode == "direct" {
+		return nil
+	}
+	hasCustomRuleTargets := false
+	for _, r := range cfg.Routing.Rules {
+		if strings.HasPrefix(r.OutboundTag, PolicyTargetPrefix) || strings.HasPrefix(r.OutboundTag, NodeTargetPrefix) {
+			hasCustomRuleTargets = true
+			break
+		}
+	}
+	if in.ActivePolicy == "" && !hasCustomRuleTargets {
 		return nil
 	}
 	cfg.Policies = &PolicyMetadata{}
@@ -137,38 +152,66 @@ func applyPolicies(cfg *config, in Input) error {
 		resolved[id] = target
 		return target, nil
 	}
-	target, err := visit(in.ActivePolicy)
-	if err != nil {
-		return err
+
+	var defaultTarget policyTarget
+	hasDefaultPolicy := in.ActivePolicy != ""
+	if hasDefaultPolicy {
+		var err error
+		defaultTarget, err = visit(in.ActivePolicy)
+		if err != nil {
+			return err
+		}
+		cfg.Policies.Default = PolicyRoute{GroupID: in.ActivePolicy, Tag: defaultTarget.tag, Kind: defaultTarget.kind, Balanced: defaultTarget.balanced}
+		if len(defaultTarget.leaves) > 0 {
+			cfg.Policies.Default.Fallback = defaultTarget.leaves[0]
+		}
 	}
-	cfg.Policies.Default = PolicyRoute{GroupID: in.ActivePolicy, Tag: target.tag, Kind: target.kind, Balanced: target.balanced}
-	if len(target.leaves) > 0 {
-		cfg.Policies.Default.Fallback = target.leaves[0]
+
+	applyTargetToRule := func(r *routingRule, t policyTarget) {
+		r.OutboundTag = ""
+		r.BalancerTag = ""
+		if t.balanced {
+			r.BalancerTag = t.tag
+		} else {
+			r.OutboundTag = t.tag
+		}
 	}
-	rule := routingRule{Type: "field", RuleTag: "policy-default", Network: "tcp,udp"}
-	if target.balanced {
-		rule.BalancerTag = target.tag
-	} else {
-		rule.OutboundTag = target.tag
-	}
-	replaced := false
+
 	for i := range cfg.Routing.Rules {
-		if cfg.Routing.Rules[i].OutboundTag == TagProxy {
-			cfg.Routing.Rules[i].OutboundTag = ""
-			cfg.Routing.Rules[i].BalancerTag = ""
-			if target.balanced {
-				cfg.Routing.Rules[i].BalancerTag = target.tag
-			} else {
-				cfg.Routing.Rules[i].OutboundTag = target.tag
+		ob := cfg.Routing.Rules[i].OutboundTag
+		switch {
+		case strings.HasPrefix(ob, PolicyTargetPrefix):
+			gid := strings.TrimPrefix(ob, PolicyTargetPrefix)
+			t, err := visit(gid)
+			if err != nil {
+				return err
+			}
+			applyTargetToRule(&cfg.Routing.Rules[i], t)
+		case strings.HasPrefix(ob, NodeTargetPrefix):
+			nid := strings.TrimPrefix(ob, NodeTargetPrefix)
+			t, err := visit(nid)
+			if err != nil {
+				return err
+			}
+			applyTargetToRule(&cfg.Routing.Rules[i], t)
+		case ob == TagProxy && hasDefaultPolicy:
+			applyTargetToRule(&cfg.Routing.Rules[i], defaultTarget)
+		}
+	}
+
+	if hasDefaultPolicy {
+		rule := routingRule{Type: "field", RuleTag: "policy-default", Network: "tcp,udp"}
+		applyTargetToRule(&rule, defaultTarget)
+		replaced := false
+		for i := range cfg.Routing.Rules {
+			if cfg.Routing.Rules[i].RuleTag == "mode-global" {
+				cfg.Routing.Rules[i] = rule
+				replaced = true
 			}
 		}
-		if cfg.Routing.Rules[i].RuleTag == "mode-global" {
-			cfg.Routing.Rules[i] = rule
-			replaced = true
+		if !replaced {
+			cfg.Routing.Rules = append(cfg.Routing.Rules, rule)
 		}
-	}
-	if !replaced {
-		cfg.Routing.Rules = append(cfg.Routing.Rules, rule)
 	}
 	return nil
 }

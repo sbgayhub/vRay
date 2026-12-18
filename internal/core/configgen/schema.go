@@ -79,14 +79,6 @@ type outbound struct {
 	Protocol       string          `json:"protocol"`
 	Settings       json.RawMessage `json:"settings"`
 	StreamSettings *streamSettings `json:"streamSettings,omitempty"`
-	Mux            *muxConfig      `json:"mux,omitempty"`
-}
-
-type muxConfig struct {
-	Enabled         bool   `json:"enabled"`
-	Concurrency     int    `json:"concurrency,omitempty"`
-	XUDPConcurrency int    `json:"xudpConcurrency,omitempty"`
-	XUDPProxyUDP443 string `json:"xudpProxyUDP443,omitempty"`
 }
 
 // streamSettings 是出站的传输与安全层。

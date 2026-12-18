@@ -32,11 +32,12 @@ func TestNativePopupContentLeavesSystemMaterialVisible(t *testing.T) {
 						t.Fatalf("fallback is not opaque: alpha=%d", alpha)
 					}
 					if kind == "外观设置" {
-						if err := tr.Click("完成"); err != nil {
-							t.Fatal(err)
+						if tr.HasText("完成") {
+							t.Fatal("appearance popup should not display a redundant completion button")
 						}
+						tr.Key(0, ui.KeyEscape)
 						if r.lookOpen {
-							t.Fatal("appearance completion did not dismiss the popup")
+							t.Fatal("Escape did not dismiss the appearance popup")
 						}
 					} else {
 						if !tr.HasText("订阅链接") {

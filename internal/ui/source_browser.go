@@ -5,8 +5,8 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/form"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
@@ -100,7 +100,7 @@ func (r *Root) sourceCard(c *ui.Context, src app.SourceView) {
 		// 卡片头部：订阅名称、域名与更新计划、启用/停用徽章及开关
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
 			ui.Box(c).Size(36, 36).Shrink(0).Radius(11).Center().Background(t.Accent.Alpha(0.11)).Children(func() {
-				ui.Icon(c, icon.Must("download")).Size(18, 18).TextColor(accentForeground(t))
+				ui.Icon(c, lucide.Download()).Size(18, 18).TextColor(accentForeground(t))
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 				ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
@@ -201,7 +201,7 @@ func (r *Root) sourceCard(c *ui.Context, src app.SourceView) {
 		// 卡片底部操作栏：查看节点 / 更新 / 编辑 / 删除
 		ui.Row(c).FillWidth().Padding(10, 0, 0, 0).Gap(7).AlignItems(ui.Center).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.75)).Children(func() {
-			if textButton(c, "查看节点").Label("查看订阅节点 " + src.Name).Height(28).FontSize(11.5).Clicked() {
+			if textButton(c, "查看节点", withIcon(lucide.Server())).Label("查看订阅节点 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
 				r.nodeSource = src.ID
 				r.nodeSel = -1
@@ -210,16 +210,16 @@ func (r *Root) sourceCard(c *ui.Context, src app.SourceView) {
 				}
 			}
 			if src.Updating {
-				textButton(c, "更新中…", disabled()).Height(28).FontSize(11.5)
-			} else if textButton(c, "更新").Label("更新订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
+				textButton(c, "更新中…", disabled(), withIcon(lucide.RefreshCw())).Height(28).FontSize(11.5)
+			} else if textButton(c, "更新", withIcon(lucide.RefreshCw())).Label("更新订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.svc.RefreshSource(src.ID)
 			}
-			if textButton(c, "编辑").Label("编辑订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
+			if textButton(c, "编辑", withIcon(lucide.SquarePen())).Label("编辑订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.sourceF = sourceForm{open: true, waiting: src.ID}
 				r.svc.EditSource(src.ID)
 			}
 			ui.Spacer(c)
-			if textButton(c, "删除", dangerous()).Label("删除订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
+			if textButton(c, "删除", dangerous(), withIcon(lucide.Trash2())).Label("删除订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.sourceDeleting = src.ID
 				r.sourceRemoveNodes = false
 			}
@@ -269,8 +269,8 @@ func (r *Root) sourceDialog(c *ui.Context, snap app.Snapshot) {
 				}
 				ui.Row(c).Gap(8).Children(func() {
 					if f.saving {
-						textButton(c, "保存中…", disabled())
-					} else if textButton(c, "保存订阅", primary()).Clicked() {
+						textButton(c, "保存中…", disabled(), withIcon(lucide.Save()))
+					} else if textButton(c, "保存订阅", primary(), withIcon(lucide.Save())).Clicked() {
 						interval, err := strconv.Atoi(f.interval)
 						if err != nil {
 							f.draft.IntervalMinutes = -1
@@ -299,7 +299,7 @@ func (r *Root) sourceDialog(c *ui.Context, snap app.Snapshot) {
 					ui.Text(c, snap.SourceResult).FontSize(11).TextColor(t.Warning).MaxLines(2)
 				}
 				ui.Row(c).Gap(8).Children(func() {
-					if textButton(c, "确认删除订阅", dangerous()).Clicked() {
+					if textButton(c, "确认删除订阅", dangerous(), withIcon(lucide.Trash2())).Clicked() {
 						r.svc.DeleteSource(r.sourceDeleting, r.sourceRemoveNodes)
 						r.sourceDeleting = ""
 					}

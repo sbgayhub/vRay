@@ -58,16 +58,19 @@ func TestAppearancePopoverFitsMinimumWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Advance(time.Second)
-	finish, ok := tr.Find("完成")
-	if !ok || finish.Y < captionHeight || finish.Y+finish.H > 520 {
-		t.Fatalf("popover misplaced: %+v", finish)
+	if tr.HasText("完成") {
+		t.Fatal("appearance popover still renders removed 完成 button")
+	}
+	header, ok := tr.Find("个性化外观")
+	if !ok || header.Y < captionHeight || header.Y+header.H > 520 {
+		t.Fatalf("popover misplaced: %+v", header)
 	}
 	green, ok := tr.Find("绿色")
 	if !ok {
 		t.Fatal("appearance color choices are missing")
 	}
 	if green.Y+green.H > 510 {
-		tr.Scroll(finish.X, finish.Y+180, 0, 160)
+		tr.Scroll(header.X, header.Y+180, 0, 160)
 		tr.Frame()
 	}
 	if err := tr.Click("绿色"); err != nil {

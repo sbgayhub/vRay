@@ -2,14 +2,22 @@ package ui
 
 import (
 	"testing"
-
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 )
 
-// 节点页和订阅页使用的图标必须存在；否则 Must 会 panic，并导致帧崩溃。
+// 全应用使用的 Cyenoch/mygoicons/lucide 图标必须全部非空并可解析。
 func TestUsedIconsExist(t *testing.T) {
-	for _, name := range []string{"check", "download", "search", "server", "shield", "house", "git-branch", "settings", "scroll-text"} {
-		if icon.Must(name) == nil {
+	for _, name := range []string{
+		"activity", "arrow-down", "arrow-down-up", "arrow-left", "arrow-up", "arrow-up-right",
+		"ban", "bot", "check", "chevron-down", "chevron-right", "clipboard", "copy", "cpu",
+		"download", "eraser", "external-link", "file-archive", "file-text", "film", "folder-open",
+		"gauge", "git-branch", "github", "globe", "house", "info", "languages", "laptop", "layers",
+		"lock", "lock-open", "memory-stick", "mouse-pointer-2", "network", "palette",
+		"panel-left-close", "panel-left-open", "pause", "play", "plus", "power", "refresh-cw",
+		"rotate-ccw", "save", "scale", "scroll-text", "search", "server", "settings", "share-2",
+		"shield", "shield-ban", "sliders-horizontal", "square", "square-pen", "star", "trash-2",
+		"wifi", "x", "zap",
+	} {
+		if lucideSVG(name) == nil {
 			t.Fatalf("icon %q is nil", name)
 		}
 	}

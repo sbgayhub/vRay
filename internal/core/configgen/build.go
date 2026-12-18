@@ -57,59 +57,70 @@ func buildProxy(tag string, o Outbound) outbound {
 	if ss := streamSettingsFor(o); ss != nil {
 		out.StreamSettings = ss
 	}
-	if o.Mux != nil && o.Mux.Enabled {
-		out.Mux = &muxConfig{
-			Enabled:         true,
-			Concurrency:     o.Mux.Concurrency,
-			XUDPConcurrency: o.Mux.XUDP,
-			XUDPProxyUDP443: o.Mux.UDP443,
-		}
-	}
 	return out
+}
+
+func multiplexSettings(m *Mux) map[string]any {
+	if m == nil || !m.Enabled {
+		return nil
+	}
+	maxConns := m.Concurrency
+	if maxConns <= 0 && m.XUDP <= 0 {
+		maxConns = 8
+	}
+	cfg := map[string]any{}
+	if maxConns > 0 {
+		cfg["maxInnerConns"] = maxConns
+	}
+	if m.XUDP > 0 {
+		cfg["xudpMaxInnerConns"] = m.XUDP
+	}
+	if m.UDP443 != "" {
+		cfg["xudpProxyUDP443"] = m.UDP443
+	}
+	return cfg
 }
 
 // proxySettings 构建协议专属的 `settings` 对象。
 func proxySettings(o Outbound) json.RawMessage {
 	switch o.Protocol {
 	case "vless":
-		user := map[string]any{"id": o.Secret, "encryption": "none"}
-		if o.Flow != "" {
-			user["flow"] = o.Flow
+		cfg := map[string]any{
+			"address":    o.Address,
+			"port":       o.Port,
+			"id":         o.Secret,
+			"encryption": "none",
 		}
-		return mustJSON(map[string]any{
-			"vnext": []any{map[string]any{
-				"address": o.Address,
-				"port":    o.Port,
-				"users":   []any{user},
-			}},
-		})
+		if o.Flow != "" {
+			cfg["flow"] = o.Flow
+		}
+		if mux := multiplexSettings(o.Mux); mux != nil {
+			cfg["multiplex"] = mux
+		}
+		return mustJSON(cfg)
 	case "vmess":
-		return mustJSON(map[string]any{
-			"vnext": []any{map[string]any{
-				"address": o.Address,
-				"port":    o.Port,
-				"users": []any{map[string]any{
-					"id":       o.Secret,
-					"security": "auto",
-				}},
-			}},
-		})
+		cfg := map[string]any{
+			"address":  o.Address,
+			"port":     o.Port,
+			"id":       o.Secret,
+			"security": "auto",
+		}
+		if mux := multiplexSettings(o.Mux); mux != nil {
+			cfg["multiplex"] = mux
+		}
+		return mustJSON(cfg)
 	case "trojan":
 		return mustJSON(map[string]any{
-			"servers": []any{map[string]any{
-				"address":  o.Address,
-				"port":     o.Port,
-				"password": o.Secret,
-			}},
+			"address":  o.Address,
+			"port":     o.Port,
+			"password": o.Secret,
 		})
 	case "shadowsocks":
 		return mustJSON(map[string]any{
-			"servers": []any{map[string]any{
-				"address":  o.Address,
-				"port":     o.Port,
-				"method":   orDefault(o.Method, "aes-256-gcm"),
-				"password": o.Secret,
-			}},
+			"address":  o.Address,
+			"port":     o.Port,
+			"method":   orDefault(o.Method, "aes-256-gcm"),
+			"password": o.Secret,
 		})
 	case "hysteria2", "hysteria":
 		// Xray 把 hysteria2 命名为 "hysteria" 并要求版本 2。密码不在这里：

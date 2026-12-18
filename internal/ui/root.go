@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/data"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -56,7 +56,10 @@ type Root struct {
 	languageOpen                        bool
 	languageAnchor                      ui.Element
 	languageSaving                      <-chan struct{}
+	pendingLanguage                     string
 	appliedLanguage                     string
+	popupClosedKind                     string
+	popupClosedAt                       time.Time
 	scrollActiveUntil                   time.Time
 	statusCopiedUntil                   time.Time
 	quickSwitchOpen                     bool
@@ -68,14 +71,26 @@ type Root struct {
 	route                               string
 	appearance                          string
 	material                            string
+	windowTranslucency                  int
 	materialVisible                     bool
 	popupHost                           *nativePopup
 	renderingPopup                      bool
 	popupLayoutHeight                   float32
 	lookOpen                            bool
 	lookTheme, lookMaterial, lookAccent string
+	lookOpacity                         int
+	lookOpacityF                        float64
+	lookWinTranslucency                 int
+	lookWinTranslucencyF                float64
+	lookWinInit                         bool
+	lookSaveDirty                       bool
+	lookSaveAfter                       time.Time
 	lookAnchor                          ui.Element
 	lookSaving                          <-chan struct{}
+	scenePickerOpen                     bool
+	scenePickerID                       string
+	scenePickerQuery                    string
+	scenePickerAnchor                   ui.Element
 	selectedNode                        string
 	nodeDrawerOpen                      bool
 	nodeSort                            string
@@ -83,6 +98,9 @@ type Root struct {
 	nodeSource                          string
 	nodeCollapsed                       map[string]bool
 	nodeListState                       ui.ListState
+	shareLinkCh                         <-chan string
+	shareLinkNodeID                     string
+	shareCopiedUntil                    time.Time
 	chartIndex                          int
 	homeCopiedUntil                     time.Time
 	homeInspectionID                    string
@@ -111,7 +129,6 @@ type Root struct {
 	tunProblemOpen                           bool
 	tunProblemSeen                           time.Time
 	updateOpen                               bool
-	aboutOpen                                bool
 	legalOpen                                bool
 	consentOpen                              bool
 	consentSaving                            <-chan struct{}
@@ -162,13 +179,23 @@ type Root struct {
 // NewRoot 返回基于服务的根视图，初始位于首页。
 func NewRoot(svc *app.Service) *Root {
 	r := &Root{
-		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID, nodeSel: -1, chartIndex: -1,
+		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID, nodeSel: -1, chartIndex: -1, windowTranslucency: -1,
 		consentOpen:    svc.State().Snapshot().ConsentRequired,
 		dataRootResult: make(chan dataRootOutcome, 1),
 		pickDirectory:  openDataDirectory,
-		relaunch:       mygo.App.Relaunch,
+		relaunch:       func() { mygo.App.Relaunch() },
 	}
 	return r
+}
+
+// togglePopup 在切换原生 Flyout 开关时忽略刚刚因失焦自动关闭后的同按钮穿透点击，避免“点一下关掉立刻又弹开”。
+func (r *Root) togglePopup(kind string, open *bool) bool {
+	if !*open && r.popupClosedKind == kind && time.Since(r.popupClosedAt) < 180*time.Millisecond {
+		r.popupClosedKind = ""
+		return false
+	}
+	*open = !*open
+	return *open
 }
 
 // Attach 将视图要控制的窗口交给它，供标题栏按钮使用。
@@ -183,6 +210,18 @@ func (r *Root) View(c *ui.Context) {
 	if r.cur == PageHome {
 		c.After(time.Second)
 		r.svc.RefreshDashboard()
+	}
+	if r.shareLinkCh != nil {
+		select {
+		case link := <-r.shareLinkCh:
+			r.shareLinkCh = nil
+			if link != "" {
+				c.WriteClipboard(link)
+				r.shareCopiedUntil = c.Now().Add(2 * time.Second)
+			}
+		default:
+			c.After(30 * time.Millisecond)
+		}
 	}
 	snap := r.svc.State().Snapshot()
 	r.pollDataRootOutcome()
@@ -213,16 +252,24 @@ func (r *Root) View(c *ui.Context) {
 		select {
 		case <-r.lookSaving:
 			r.lookSaving = nil
+			if r.lookSaveDirty {
+				r.flushDueLookSave(c)
+			}
 		default:
+			c.Invalidate()
 		}
 	}
+	r.flushDueLookSave(c)
 	r.applyAppearance(c, snap)
 
 	ui.Column(c).Fill().Children(func() {
 		r.titlebar(c, snap)
 		ui.Row(c).Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			r.sidebar(c, snap)
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+			ui.Column(c).Key(int(r.cur)).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+				w, h := c.Size()
+				homeFitsViewport := r.cur == PageHome && w-r.sidebarWidth()-48 >= 830 && h >= 720 &&
+					snap.Problem == nil && snap.Recovered == 0 && (snap.GeoReady || snap.GeoState == "ready")
 				switch r.cur {
 				case PageNodes, PageConnections, PageGroups, PageLogs, PageSettings:
 					if r.cur == PageLogs {
@@ -243,6 +290,19 @@ func (r *Root) View(c *ui.Context) {
 							r.nodes(c, snap)
 						}
 					})
+				case PageHome:
+					if homeFitsViewport {
+						ui.Column(c).Fill().MinHeight(0).Padding(14, 24, 14, 24).Gap(12).Children(func() {
+							r.pageHeader(c, snap)
+							r.home(c, snap, true)
+						})
+					} else {
+						r.vScroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+							ui.Column(c).FillWidth().Padding(16, 24).Children(func() {
+								r.drawPage(c, snap)
+							})
+						})
+					}
 				default:
 					r.vScroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 						ui.Column(c).FillWidth().Padding(16, 24).Children(func() {
@@ -257,6 +317,7 @@ func (r *Root) View(c *ui.Context) {
 
 	// 最后绘制，使对话框覆盖页面而不是位于其下方。
 	r.quickSwitchPopover(c, snap)
+	r.scenePickerPopover(c, snap)
 	r.editDialog(c)
 	r.ruleDialog(c)
 	r.policyGroupEditorDialog(c, snap)
@@ -266,7 +327,6 @@ func (r *Root) View(c *ui.Context) {
 	r.languagePopover(c, snap)
 	r.tunProblemDialog(c, snap)
 	r.updateDialog(c, snap)
-	r.aboutDialog(c, snap)
 	r.legalDialog(c)
 	r.consentDialog(c, snap)
 	r.syncNativePopup(snap.Version)
@@ -289,7 +349,7 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 		Children(func() {
 			ui.Row(c).Padding(0, t.Space(3)).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(19, 19).Radius(5).Center().Background(t.Accent).Children(func() {
-					ui.Icon(c, icon.Must("shield")).Size(11, 11).TextColor(t.AccentText)
+					ui.Icon(c, lucide.Shield()).Size(11, 11).TextColor(t.AccentText)
 				})
 				ui.Text(c, "vRay").Bold()
 			})
@@ -301,25 +361,19 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 			r.languageButton(c)
 			r.lookAnchor = ui.ButtonBase(c).Label("外观设置").Tooltip(tr(c, "主题、材质与强调色")).Size(40, captionHeight).
 				Background(ui.Transparent).Center().Children(func() {
-				ui.Icon(c, icon.Must("palette")).Size(17, 17).TextColor(t.TextMuted)
+				ui.Icon(c, lucide.Palette()).Size(17, 17).TextColor(t.TextMuted)
 			})
 			if r.lookAnchor.Hovered() {
 				r.lookAnchor.Background(t.SurfaceHover)
 			}
 			if r.lookAnchor.Clicked() {
-				r.lookOpen = !r.lookOpen
-				if r.lookOpen {
-					settings := r.svc.State().Snapshot().Settings
-					r.lookTheme, r.lookMaterial, r.lookAccent = settings.Theme, settings.Material, settings.Accent
-					if r.lookTheme == "" {
-						r.lookTheme = "system"
-					}
-					if r.lookMaterial == "" {
-						r.lookMaterial = "none"
-					}
-					if r.lookAccent == "" {
-						r.lookAccent = "system"
-					}
+				if r.togglePopup("外观设置", &r.lookOpen) {
+					r.languageOpen = false
+					r.quickSwitchOpen = false
+					r.scenePickerOpen = false
+					r.initAppearanceDraft(r.svc.State().Snapshot().Settings)
+				} else {
+					r.flushLookSaveImmediate()
 				}
 			}
 			r.windowButtons(c, snap)
@@ -637,7 +691,7 @@ func (r *Root) sidebar(c *ui.Context, snap app.Snapshot) {
 				}
 				toggle := ui.ButtonBase(c).Label(name).Tooltip(tr(c, name)).Size(32, 28).Center().
 					Radius(8).Background(ui.Transparent).Expanded(!r.navCollapsed).Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(t.TextMuted)
+					ui.Icon(c, lucideSVG(glyph)).Size(16, 16).TextColor(t.TextMuted)
 				})
 				if toggle.Hovered() {
 					toggle.Background(t.SurfaceHover)
@@ -684,11 +738,11 @@ func (r *Root) sidebar(c *ui.Context, snap app.Snapshot) {
 								}
 								btn.Children(func() {
 									if r.navCollapsed {
-										ui.Icon(c, icon.Must(route.Icon)).Size(16, 16).TextColor(iconInk)
+										ui.Icon(c, lucideSVG(route.Icon)).Size(16, 16).TextColor(iconInk)
 										return
 									}
 									ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
-										ui.Icon(c, icon.Must(route.Icon)).Size(15, 15).TextColor(iconInk)
+										ui.Icon(c, lucideSVG(route.Icon)).Size(15, 15).TextColor(iconInk)
 										txt := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(ink)
 										if isActive {
 											txt.Bold()
@@ -713,7 +767,7 @@ func (r *Root) sidebar(c *ui.Context, snap app.Snapshot) {
 
 			if r.navCollapsed {
 				ui.Row(c).FillWidth().Padding(6, 0).Center().Children(func() {
-					ui.Icon(c, icon.Must("shield")).Size(15, 15).TextColor(t.Accent)
+					ui.Icon(c, lucide.Shield()).Size(15, 15).TextColor(t.Accent)
 				})
 			} else {
 				ui.Column(c).FillWidth().Padding(8, 9).Gap(4).Radius(10).
@@ -752,7 +806,7 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot) {
 		r.pageHeader(c, snap)
 		switch r.cur {
 		case PageHome:
-			r.home(c, snap)
+			r.home(c, snap, false)
 		case PageNodes:
 			r.nodes(c, snap)
 		case PageConnections:

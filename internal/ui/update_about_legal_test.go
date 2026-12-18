@@ -58,13 +58,16 @@ func TestSettingsExposeUpdateAboutAndLegalEntries(t *testing.T) {
 		"软件更新",
 		"每天 04:00 自动检查更新",
 		"立即检查",
-		"关于与支持",
-		"关于 vRay",
+		"发布记录",
+		"故障诊断与法律条款",
 		"免责声明与使用协议",
 	} {
 		if !tester.HasText(text) {
 			t.Fatalf("settings page is missing %q", text)
 		}
+	}
+	if tester.HasText("关于 vRay") {
+		t.Fatal("redundant '关于 vRay' dialog entry should not be shown")
 	}
 }
 

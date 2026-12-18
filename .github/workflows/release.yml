@@ -65,7 +65,7 @@ jobs:
 
       - name: Install the pinned MyGO CLI
         run: |
-          go install github.com/egoist/mygo/cmd/mygo@v0.7.1
+          go install github.com/egoist/mygo/cmd/mygo@v0.11.1
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Install Windows packaging tools

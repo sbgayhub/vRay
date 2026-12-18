@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/form"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/egoist/mygo/ui"
 
@@ -29,6 +29,8 @@ type settingsForm struct {
 	port               string
 	logLevel           string
 	probeURL           string
+	autoLatency        bool
+	latencyIntervalMin string
 	latencyConcurrency string
 	latencyTimeoutMS   string
 	closeTray          bool
@@ -85,6 +87,12 @@ func (f *settingsForm) fromSnapshot(snap app.Snapshot) {
 	f.port = strconv.Itoa(snap.Settings.MixedPort)
 	f.logLevel = snap.Settings.LogLevel
 	f.probeURL = snap.Settings.ProbeURL
+	f.autoLatency = snap.Settings.AutoLatencyTest
+	intervalMin := snap.Settings.LatencyIntervalMinutes
+	if intervalMin <= 0 {
+		intervalMin = 5
+	}
+	f.latencyIntervalMin = strconv.Itoa(intervalMin)
 	f.latencyConcurrency = strconv.Itoa(snap.Settings.LatencyConcurrency)
 	f.latencyTimeoutMS = strconv.Itoa(snap.Settings.LatencyTimeoutMS)
 	f.closeTray = snap.Settings.CloseToTray
@@ -100,28 +108,35 @@ func (f *settingsForm) fromSnapshot(snap app.Snapshot) {
 // view 按服务所需的形式返回草稿。
 func (f *settingsForm) view() app.SettingsView {
 	port, _ := strconv.Atoi(strings.TrimSpace(f.port))
+	latencyIntervalMin, _ := strconv.Atoi(strings.TrimSpace(f.latencyIntervalMin))
 	latencyConcurrency, _ := strconv.Atoi(strings.TrimSpace(f.latencyConcurrency))
 	latencyTimeoutMS, _ := strconv.Atoi(strings.TrimSpace(f.latencyTimeoutMS))
 	dn := f.devNet
+	dn.Rebind = dn.Loopback
 	dn.Extras = append([]string(nil), f.devNet.Extras...)
 	return app.SettingsView{
-		Mode:               f.mode,
-		MixedPort:          port,
-		LogLevel:           f.logLevel,
-		ProbeURL:           strings.TrimSpace(f.probeURL),
-		LatencyConcurrency: latencyConcurrency,
-		LatencyTimeoutMS:   latencyTimeoutMS,
-		CloseToTray:        f.closeTray,
-		OpenAtLogin:        f.openLogin,
-		AutoReconnect:      f.autoRecon,
-		AutoUpdateChecks:   f.autoUpdate,
-		TrackProcesses:     f.trackProcesses,
-		DevNet:             dn,
+		Mode:                   f.mode,
+		MixedPort:              port,
+		LogLevel:               f.logLevel,
+		ProbeURL:               strings.TrimSpace(f.probeURL),
+		AutoLatencyTest:        f.autoLatency,
+		LatencyIntervalMinutes: latencyIntervalMin,
+		LatencyConcurrency:     latencyConcurrency,
+		LatencyTimeoutMS:       latencyTimeoutMS,
+		CloseToTray:            f.closeTray,
+		OpenAtLogin:            f.openLogin,
+		AutoReconnect:          f.autoRecon,
+		AutoUpdateChecks:       f.autoUpdate,
+		TrackProcesses:         f.trackProcesses,
+		DevNet:                 dn,
 	}
 }
 
 func (f *settingsForm) firstProblem() string {
 	if p := f.portProblem(); p != "" {
+		return p
+	}
+	if p := f.latencyIntervalProblem(); p != "" {
 		return p
 	}
 	if p := f.latencyConcurrencyProblem(); p != "" {
@@ -143,7 +158,9 @@ func (f *settingsForm) isDirty(snap app.Snapshot) bool {
 	cur := f.view()
 	saved := snap.Settings
 	if cur.Mode != saved.Mode || cur.MixedPort != saved.MixedPort || cur.LogLevel != saved.LogLevel ||
-		cur.ProbeURL != saved.ProbeURL || cur.LatencyConcurrency != saved.LatencyConcurrency ||
+		cur.ProbeURL != saved.ProbeURL || cur.AutoLatencyTest != saved.AutoLatencyTest ||
+		cur.LatencyIntervalMinutes != saved.LatencyIntervalMinutes ||
+		cur.LatencyConcurrency != saved.LatencyConcurrency ||
 		cur.LatencyTimeoutMS != saved.LatencyTimeoutMS || cur.CloseToTray != saved.CloseToTray ||
 		cur.OpenAtLogin != saved.OpenAtLogin || cur.AutoReconnect != saved.AutoReconnect ||
 		cur.AutoUpdateChecks != saved.AutoUpdateChecks || cur.TrackProcesses != saved.TrackProcesses {
@@ -151,7 +168,7 @@ func (f *settingsForm) isDirty(snap app.Snapshot) bool {
 	}
 	a, b := cur.DevNet, saved.DevNet
 	if a.Enabled != b.Enabled || a.Loopback != b.Loopback || a.LAN != b.LAN || a.DevTLD != b.DevTLD ||
-		a.Containers != b.Containers || a.Rebind != b.Rebind || a.Mesh != b.Mesh ||
+		a.Containers != b.Containers || a.Mesh != b.Mesh ||
 		a.EasyTier != b.EasyTier || a.ZeroTier != b.ZeroTier || a.VPN != b.VPN ||
 		!slices.Equal(a.Extras, b.Extras) {
 		return true
@@ -171,6 +188,22 @@ func (f *settingsForm) portProblem() string {
 	}
 	if port <= 0 || port > 65535 {
 		return "端口需在 1–65535 之间"
+	}
+	return ""
+}
+
+// latencyIntervalProblem 在自动测速间隔分钟数可用时返回 ""。
+func (f *settingsForm) latencyIntervalProblem() string {
+	raw := strings.TrimSpace(f.latencyIntervalMin)
+	if raw == "" {
+		return "自动测速间隔不能为空"
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return "自动测速间隔必须是数字"
+	}
+	if value < app.LatencyIntervalMinutesMin || value > app.LatencyIntervalMinutesMax {
+		return fmt.Sprintf("自动测速间隔需在 %d–%d 分钟之间", app.LatencyIntervalMinutesMin, app.LatencyIntervalMinutesMax)
 	}
 	return ""
 }
@@ -289,7 +322,8 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 
 	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Row(c).Gap(2).Padding(2).Radius(9).Background(t.Background.Alpha(0.55)).Border(1, t.Border).Wrap().Children(func() {
+			ui.Row(c).Height(32).Gap(2).Padding(2).Radius(9).AlignItems(ui.Center).
+				Background(t.Background.Alpha(0.55)).Border(1, t.Border).Wrap().Children(func() {
 				for _, tab := range []struct{ id, label string }{
 					{"general", "常规与代理"},
 					{"devnet", "开发者网络"},
@@ -302,7 +336,7 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 					if active {
 						bg, ink = t.Surface, t.Text
 					}
-					btn := ui.ButtonBase(c).Label("设置分类 "+tab.label).Height(27).Padding(0, 11).
+					btn := ui.ButtonBase(c).Label("设置分类 "+tab.label).Height(26).Padding(0, 11).
 						Radius(7).Background(bg)
 					if btn.Hovered() && !active {
 						btn.Background(t.SurfaceHover)
@@ -320,12 +354,16 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 				}
 			})
 			ui.Spacer(c)
-			ui.Box(c).Width(236).Children(func() {
-				searchInput(c, "搜索设置", &f.search, "搜索设置项 (如 EasyTier / 端口 / 日志)...")
+			ui.Box(c).Width(256).Children(func() {
+				searchInput(c, "搜索设置", &f.search, "搜索设置（如 EasyTier / 端口）")
 			})
 		})
 
-		r.vScroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+		scrollKey := "settings-tab:" + f.tab
+		if q := strings.TrimSpace(f.search); q != "" {
+			scrollKey = "settings-search"
+		}
+		r.vScrollKeyed(c, scrollKey).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 8, 0).Children(func() {
 				shown := 0
 
@@ -337,7 +375,7 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 					shown++
 					r.settingsWindowSection(c)
 				}
-				if f.showCard("devnet", "开发者网络直连放行 Tailscale EasyTier ZeroTier Docker WSL VPN NO_PROXY 内网 局域网 MagicDNS") {
+				if f.showCard("devnet", "开发者网络直连放行 Tailscale EasyTier Astral ZeroTier Docker WSL VPN NO_PROXY 内网 局域网 MagicDNS") {
 					shown++
 					r.settingsDevNetSection(c)
 				}
@@ -345,7 +383,7 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 					shown++
 					r.settingsTelemetrySection(c, snap)
 				}
-				if f.showCard("telemetry", "延迟测试 诊断 日志级别 连通性探测地址 204 并行数量 单节点超时 毫秒") {
+				if f.showCard("telemetry", "延迟测试 定时自动测速 自动测速间隔 分钟 最近10次 诊断 日志级别 连通性探测地址 204 并行数量 单节点超时 毫秒") {
 					shown++
 					r.settingsProbeAndLogSection(c)
 				}
@@ -361,7 +399,7 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 					shown++
 					r.updateSettingsSection(c, snap)
 				}
-				if f.showCard("about", "关于与支持 免责声明与使用协议 诊断包 GitHub Xray") {
+				if f.showCard("about", "故障诊断与法律条款 免责声明与使用协议 诊断包 GitHub Xray") {
 					shown++
 					r.aboutSettingsSection(c, snap)
 				}
@@ -378,7 +416,7 @@ func settingsCard(c *ui.Context, glyph, title string, badge func(), body func())
 	t := c.Theme()
 	layout.Card(c, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon.Must(glyph)).Size(15, 15).TextColor(accentForeground(t))
+			ui.Icon(c, lucideSVG(glyph)).Size(15, 15).TextColor(accentForeground(t))
 			ui.Text(c, tr(c, title)).Bold().FontSize(13.5)
 			ui.Spacer(c)
 			if badge != nil {
@@ -463,7 +501,7 @@ func (r *Root) settingsProxySection(c *ui.Context) {
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "127.0.0.1 :").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
-				ui.TextInput(c, &f.port).Label("本地端口").Width(96).Placeholder("2080")
+				ui.TextInput(c, &f.port).Label("本地端口").Width(96).Height(32).Placeholder("2080")
 			})
 		})
 
@@ -484,7 +522,7 @@ func (r *Root) settingsWindowSection(c *ui.Context) {
 func settingsToggleRow(c *ui.Context, title, help string, value *bool) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-		infoBtn := ui.ButtonBase(c).Label(title).Grow(1).Basis(0).Background(ui.Transparent)
+		infoBtn := ui.ButtonBase(c).Label(title).Grow(1).Basis(0).Justify(ui.Start).Background(ui.Transparent)
 		infoBtn.Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				ui.Text(c, tr(c, title)).Bold().FontSize(13)
@@ -508,7 +546,7 @@ func (r *Root) settingsDevNetSection(c *ui.Context) {
 	activeCount := 0
 	for _, on := range []bool{
 		f.devNet.Loopback, f.devNet.LAN, f.devNet.DevTLD, f.devNet.Containers,
-		f.devNet.Rebind, f.devNet.Mesh, f.devNet.EasyTier, f.devNet.ZeroTier, f.devNet.VPN,
+		f.devNet.Mesh, f.devNet.EasyTier, f.devNet.ZeroTier, f.devNet.VPN,
 	} {
 		if on {
 			activeCount++
@@ -547,17 +585,17 @@ func (r *Root) settingsDevNetSection(c *ui.Context) {
 
 	settingsCard(c, "globe", "本机实时推导的组网与专网接口", func() {
 		label := "重新探测接口"
-		opts := []buttonOption{}
+		opts := []buttonOption{withIcon(lucide.RefreshCw())}
 		if f.devNetProbing {
 			label = "探测中…"
 			opts = append(opts, disabled())
 		}
-		if textButton(c, label, opts...).Height(25).FontSize(11).Clicked() {
+		if textButton(c, label, opts...).Height(26).FontSize(11).Clicked() {
 			r.triggerDevNetProbe()
 		}
 	}, func() {
 		if len(f.devNetDetected) == 0 {
-			msg := "当前未检测到活动的 Tailscale / EasyTier / ZeroTier / 容器或 VPN 虚拟网卡；启动组网软件后点击右上角即可自动推导。"
+			msg := "当前未检测到活动的 Tailscale / EasyTier (Astral) / ZeroTier / 容器或 VPN 虚拟网卡；启动组网软件后点击右上角即可自动推导。"
 			if f.devNetProbing {
 				msg = "正在扫描本机活动网卡与系统路由表…"
 			}
@@ -594,68 +632,62 @@ func (r *Root) settingsDevNetSection(c *ui.Context) {
 		flag                     *bool
 	}
 	scenarios := []scenarioItem{
-		{"本机回环", "", "本机开发端口直通，不绕经代理混合端口", "localhost · *.localhost · 127.0.0.0/8 · ::1", &f.devNet.Loopback},
+		{"本机回环与泛解析", "", "本机开发端口及解析至 127.0.0.1 的公共回环泛域名直通本机", "localhost · 127.0.0.0/8 · ::1 · nip.io · sslip.io · lvh.me", &f.devNet.Loopback},
 		{"局域网与内网域名", "", "私网地址与内网后缀直连，并交由本机 DNS 解析", "192.168.0.0/16 · 10.0.0.0/8 · .local · .lan · .corp", &f.devNet.LAN},
 		{"本地开发专用后缀", "", "兼容 Valet / Caddy / dnsmasq，不含 .dev 等公网域", ".test · .example · .invalid", &f.devNet.DevTLD},
 		{"容器与集群环境", "", "Docker Desktop、WSL2 网桥与本地 K8s 服务域名", "host.docker.internal · .docker · .svc · .cluster.local", &f.devNet.Containers},
-		{"本地回环公共泛域名", "", "保留公共 DNS 解析 127.0.0.1，连接流量直连本机", "nip.io · sslip.io · lvh.me · localtest.me", &f.devNet.Rebind},
 		{"Tailscale / Headscale", "自动探测", "CGNAT 网段与子网路由直连，MagicDNS 分流至 100.100.100.100", "100.64.0.0/10 · fd7a:115c:a1e0::/48 · *.ts.net", &f.devNet.Mesh},
-		{"EasyTier 异地组网", "自动识别自定义网段", "从网卡与路由表自动读取任意自定义网段及子网代理，*.et.net 分流至 100.100.100.101", "自动推导自定义网段 + 子网代理 · *.et.net", &f.devNet.EasyTier},
+		{"EasyTier / Astral 异地组网", "自动识别自定义网段", "自动识别 easytier 与 Astral 虚拟网卡及子网代理路由，*.et.net 分流至 100.100.100.101", "自动推导自定义网段 + 子网代理 · *.et.net", &f.devNet.EasyTier},
 		{"ZeroTier 异地组网", "自动识别自定义网段", "从 ZeroTier / zt* 网卡与路由表自动提取 Central 自定义网段及 Managed Routes", "自动推导自定义网段 + 托管路由 · *.zt", &f.devNet.ZeroTier},
 		{"企业 VPN 与其他专网", "自动探测", "自动识别活跃 WireGuard / NetBird / Nebula / OpenVPN 非默认路由专网子网", "自动推导隧道网卡路由", &f.devNet.VPN},
 	}
 
 	settingsCard(c, "layers", "放行场景目录", func() {
-		ui.Text(c, tr(c, "EasyTier / ZeroTier 自定义网段由网卡和路由表自动推导，无需手填")).FontSize(10.5).TextColor(t.TextMuted)
+		ui.Text(c, tr(c, "EasyTier / Astral / ZeroTier 自定义网段由网卡和路由表自动推导，无需手填")).FontSize(10.5).TextColor(t.TextMuted)
 	}, func() {
 		cols := 1
 		if w-r.sidebarWidth() >= 660 {
 			cols = 2
 		}
-		for start := 0; start < len(scenarios); start += cols {
-			end := min(len(scenarios), start+cols)
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
-				for idx := start; idx < end; idx++ {
-					sc := scenarios[idx]
-					on := f.devNet.Enabled && *sc.flag
-					tile := ui.Row(c).Grow(1).Basis(0).Padding(11, 13).Radius(11).Gap(10).AlignItems(ui.Start).
-						Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8))
-					if !on {
-						tile.Opacity(0.62)
-					}
-					tile.Children(func() {
-						ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-								ui.Text(c, tr(c, sc.title)).Bold().FontSize(12.5)
-								if sc.badge != "" {
-									pillBadge(c, sc.badge, accentForeground(t))
-								}
-							})
-							ui.Text(c, tr(c, sc.desc)).FontSize(11).TextColor(t.TextMuted).MaxLines(2)
-							ui.Text(c, tr(c, sc.tags)).FontSize(10).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-						})
-						if toggleSwitch(c, "切换放行场景 "+sc.title, *sc.flag, false) {
-							*sc.flag = !*sc.flag
-							if *sc.flag && !f.devNet.Enabled {
-								f.devNet.Enabled = true
+		ui.Grid(c).Columns(cols).Gap(10).FillWidth().Children(func() {
+			for idx := range scenarios {
+				sc := scenarios[idx]
+				on := f.devNet.Enabled && *sc.flag
+				tile := ui.Row(c).Label("放行场景卡片 "+sc.title).FillWidth().MinWidth(0).
+					Padding(11, 13).Radius(11).Gap(10).AlignItems(ui.Start).
+					Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8))
+				if !on {
+					tile.Opacity(0.62)
+				}
+				tile.Children(func() {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, tr(c, sc.title)).Bold().FontSize(12.5)
+							if sc.badge != "" {
+								pillBadge(c, sc.badge, accentForeground(t))
 							}
-						}
+						})
+						ui.Text(c, tr(c, sc.desc)).FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+						ui.Text(c, sc.tags).FontSize(10).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 					})
-				}
-				if cols == 2 && end-start == 1 {
-					ui.Box(c).Grow(1).Basis(0)
-				}
-			})
-		}
+					if toggleSwitch(c, "切换放行场景 "+sc.title, *sc.flag, false) {
+						*sc.flag = !*sc.flag
+						if *sc.flag && !f.devNet.Enabled {
+							f.devNet.Enabled = true
+						}
+					}
+				})
+			}
+		})
 	})
 
 	settingsCard(c, "scroll-text", "补充放行项与终端环境变量", nil, func() {
 		ui.Text(c, tr(c, "本机装有虚拟网卡时无需在此手填网段；仅当使用 EasyTier --no-tun 无网卡模式、旁路由组网，或改了非标网卡名（填 iface:网卡名）时在此补充。")).
 			FontSize(11).TextColor(t.TextMuted).MaxLines(2)
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.TextInput(c, &f.devNetExtraInput).Label("补充放行项").Grow(1).
+			ui.TextInput(c, &f.devNetExtraInput).Label("补充放行项").Grow(1).Height(32).
 				Placeholder(tr(c, "输入旁路由网段（如 10.126.126.0/24）、内网后缀（.corp.cn）或自定义网卡（iface:my-et0）"))
-			opts := []buttonOption{primary()}
+			opts := []buttonOption{primary(), withIcon(lucide.Plus())}
 			if strings.TrimSpace(f.devNetExtraInput) == "" {
 				opts = append(opts, disabled())
 			}
@@ -703,7 +735,8 @@ func (r *Root) settingsDevNetSection(c *ui.Context) {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, tr(c, "终端与 CLI 代理环境变量（自动附带完整 NO_PROXY）")).Bold().FontSize(12.5)
 			ui.Spacer(c)
-			ui.Row(c).Gap(2).Padding(2).Radius(7).Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
+			ui.Row(c).Height(28).Gap(2).Padding(2).Radius(7).AlignItems(ui.Center).
+				Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
 				for _, sh := range []struct{ id, label string }{
 					{"powershell", "PowerShell"},
 					{"bash", "Bash / Zsh"},
@@ -714,7 +747,7 @@ func (r *Root) settingsDevNetSection(c *ui.Context) {
 					if active {
 						bg, ink = t.Surface, t.Text
 					}
-					b := ui.ButtonBase(c).Label("切换终端类型 "+sh.label).Height(23).Padding(0, 8).Radius(5).Background(bg)
+					b := ui.ButtonBase(c).Label("切换终端类型 "+sh.label).Height(22).Padding(0, 8).Radius(5).Background(bg)
 					b.Children(func() {
 						txt := ui.Text(c, sh.label).FontSize(10.5).SingleLine().TextColor(ink)
 						if active {
@@ -727,10 +760,12 @@ func (r *Root) settingsDevNetSection(c *ui.Context) {
 				}
 			})
 			copyLabel := "复制命令"
+			copyIcon := lucide.Copy()
 			if copied {
-				copyLabel = "✓ 已复制"
+				copyLabel = "已复制"
+				copyIcon = lucide.Check()
 			}
-			if textButton(c, copyLabel, tinted()).Height(26).FontSize(11).Clicked() {
+			if textButton(c, copyLabel, tinted(), withIcon(copyIcon)).Height(28).FontSize(11).Clicked() {
 				c.WriteClipboard(snippet)
 				f.envCopiedUntil = c.Now().Add(2 * time.Second)
 			}
@@ -746,7 +781,7 @@ func devNetKindLabel(c *ui.Context, kind string) string {
 	case "tailscale":
 		return tr(c, "Tailscale 组网")
 	case "easytier":
-		return tr(c, "EasyTier 组网")
+		return tr(c, "EasyTier / Astral 组网")
 	case "zerotier":
 		return tr(c, "ZeroTier 组网")
 	case "container":
@@ -787,8 +822,8 @@ func (r *Root) settingsTelemetrySection(c *ui.Context, snap app.Snapshot) {
 			ui.Text(c, tr(c, "可选：配置密钥可获取完整网络类型（住宅 / 原生 ISP / 数据中心）与信誉评分；不填写时使用匿名查询并支持 ipwho.is 回退。")).
 				FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.TextInput(c, &f.lookupKey).Password().Width(240).Label("IP 查询密钥").Placeholder(tr(c, "输入密钥更新…"))
-				opts := []buttonOption{}
+				ui.TextInput(c, &f.lookupKey).Password().Width(240).Height(32).Label("IP 查询密钥").Placeholder(tr(c, "输入密钥更新…"))
+				opts := []buttonOption{withIcon(lucide.Save())}
 				if strings.TrimSpace(f.lookupKey) == "" {
 					opts = append(opts, disabled())
 				}
@@ -797,7 +832,7 @@ func (r *Root) settingsTelemetrySection(c *ui.Context, snap app.Snapshot) {
 					f.lookupKey = ""
 				}
 				if snap.Settings.LookupKeyConfigured {
-					if textButton(c, "移除密钥", dangerous()).Height(32).Clicked() {
+					if textButton(c, "移除密钥", dangerous(), withIcon(lucide.Trash2())).Height(32).Clicked() {
 						r.svc.SaveIPLookupKey("")
 					}
 				}
@@ -812,12 +847,75 @@ func (r *Root) settingsTelemetrySection(c *ui.Context, snap app.Snapshot) {
 func (r *Root) settingsProbeAndLogSection(c *ui.Context) {
 	t := c.Theme()
 	f := &r.settingsF
+	w, _ := c.Size()
 	settingsCard(c, "gauge", "延迟测试与内核日志", nil, func() {
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr(c, "定时自动测试所有节点延迟")).Bold().FontSize(13)
+					pillBadge(c, "默认 5 分钟", accentForeground(t))
+				})
+				ui.Text(c, tr(c, "按设定的分钟间隔在后台自动测量全部节点的 TCP 建连延迟，持续更新节点列表「最近 10 次」波动迷你图。")).
+					FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
+			})
+			if toggleSwitch(c, "定时自动测试所有节点延迟", f.autoLatency, false) {
+				f.autoLatency = !f.autoLatency
+			}
+		})
+
+		cols := 1
+		if w-r.sidebarWidth() >= 680 {
+			cols = 3
+		}
+		ui.Grid(c).Columns(cols).Gap(14).FillWidth().Children(func() {
+			ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+				form.FieldGroup(c, tr(c, "自动测速间隔（分钟）"), form.FieldGroupOptions{
+					Help:  tr(c, "定时测速周期（1–1440 分钟，默认 5）"),
+					Error: tr(c, f.latencyIntervalProblem()),
+				}, func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.TextInput(c, &f.latencyIntervalMin).Label("自动测速间隔（分钟）").Width(88).Height(32).
+							Placeholder("5").Disabled(!f.autoLatency)
+						for _, mins := range []string{"3", "5", "10", "30"} {
+							opts := []buttonOption{}
+							if strings.TrimSpace(f.latencyIntervalMin) == mins {
+								opts = append(opts, tinted())
+							}
+							if !f.autoLatency {
+								opts = append(opts, disabled())
+							}
+							if textButton(c, mins+"m", opts...).Label("测速间隔预设 "+mins+" 分钟").
+								Height(26).Padding(0, 7).FontSize(10.5).Clicked() {
+								f.latencyIntervalMin = mins
+							}
+						}
+					})
+				})
+			})
+			ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+				form.FieldGroup(c, tr(c, "并行数量"), form.FieldGroupOptions{
+					Help:  tr(c, "同时探测的节点数（1–64）"),
+					Error: tr(c, f.latencyConcurrencyProblem()),
+				}, func() {
+					ui.TextInput(c, &f.latencyConcurrency).Label("并行数量").Width(120).Height(32).Placeholder("8")
+				})
+			})
+			ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+				form.FieldGroup(c, tr(c, "单节点超时（毫秒）"), form.FieldGroupOptions{
+					Help:  tr(c, "建立 TCP 连接的最长等待时间（1–60000 毫秒）"),
+					Error: tr(c, f.latencyTimeoutProblem()),
+				}, func() {
+					ui.TextInput(c, &f.latencyTimeoutMS).Label("单节点超时（毫秒）").Width(120).Height(32).Placeholder("5000")
+				})
+			})
+		})
+
+		ui.Divider(c)
 		form.FieldGroup(c, tr(c, "连通性探测地址"), form.FieldGroupOptions{
 			Help: tr(c, "供自动策略周期性检验代理链路可用性与往返延迟（HTTP 204）"),
 		}, func() {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.TextInput(c, &f.probeURL).Label("连通性探测地址").FillWidth()
+				ui.TextInput(c, &f.probeURL).Label("连通性探测地址").FillWidth().Height(32)
 				ui.Row(c).Gap(6).Wrap().Children(func() {
 					for _, preset := range []struct{ name, url string }{
 						{"Gstatic", "https://www.gstatic.com/generate_204"},
@@ -828,26 +926,6 @@ func (r *Root) settingsProbeAndLogSection(c *ui.Context) {
 							f.probeURL = preset.url
 						}
 					}
-				})
-			})
-		})
-
-		ui.Divider(c)
-		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Wrap().Children(func() {
-			ui.Box(c).Grow(1).Basis(220).Children(func() {
-				form.FieldGroup(c, tr(c, "并行数量"), form.FieldGroupOptions{
-					Help:  tr(c, "同时探测的节点数（1–64）"),
-					Error: tr(c, f.latencyConcurrencyProblem()),
-				}, func() {
-					ui.TextInput(c, &f.latencyConcurrency).Label("并行数量").Width(120).Placeholder("8")
-				})
-			})
-			ui.Box(c).Grow(1).Basis(220).Children(func() {
-				form.FieldGroup(c, tr(c, "单节点超时（毫秒）"), form.FieldGroupOptions{
-					Help:  tr(c, "建立 TCP 连接的最长等待时间（1–60000 毫秒）"),
-					Error: tr(c, f.latencyTimeoutProblem()),
-				}, func() {
-					ui.TextInput(c, &f.latencyTimeoutMS).Label("单节点超时（毫秒）").Width(120).Placeholder("5000")
 				})
 			})
 		})
@@ -887,7 +965,7 @@ func (r *Root) choiceButton(c *ui.Context, current *string, value, label string)
 	if chosen {
 		opts = append(opts, tinted())
 	}
-	if textButton(c, text, opts...).Clicked() {
+	if textButton(c, text, opts...).Height(30).FontSize(11.5).Clicked() {
 		*current = value
 	}
 }
@@ -921,8 +999,8 @@ func (r *Root) selfCheckCard(c *ui.Context, snap app.Snapshot) {
 
 	settingsCard(c, "shield", "环境自检", func() {
 		if snap.Checking {
-			textButton(c, "检查中…", disabled()).Height(26).FontSize(11)
-		} else if textButton(c, "运行自检").Height(26).FontSize(11).Clicked() {
+			textButton(c, "检查中…", disabled(), withIcon(lucide.RefreshCw())).Height(26).FontSize(11)
+		} else if textButton(c, "运行自检", withIcon(lucide.RefreshCw())).Height(26).FontSize(11).Clicked() {
 			r.svc.RunSelfCheck()
 		}
 	}, func() {
@@ -936,28 +1014,23 @@ func (r *Root) selfCheckCard(c *ui.Context, snap app.Snapshot) {
 		if w-r.sidebarWidth() >= 660 {
 			cols = 2
 		}
-		for start := 0; start < len(r.checks); start += cols {
-			end := min(len(r.checks), start+cols)
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
-				for _, check := range r.checks[start:end] {
-					ui.Row(c).Grow(1).Basis(0).Padding(10, 12).Radius(10).Gap(10).AlignItems(ui.Start).
-						Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8)).Children(func() {
-						label, colour := checkLabel(check.State, t)
-						pillBadge(c, label, colour)
-						ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-							ui.Text(c, check.Name).Bold().FontSize(12)
-							if check.Detail != "" {
-								ui.Text(c, check.Detail).TextColor(t.TextMuted).
-									FontSize(11).MaxLines(2).Tooltip(check.Detail)
-							}
-						})
+		ui.Grid(c).Columns(cols).Gap(10).FillWidth().Children(func() {
+			for _, check := range r.checks {
+				ui.Row(c).Label("自检项卡片 "+check.Name).FillWidth().MinWidth(0).
+					Padding(10, 12).Radius(10).Gap(10).AlignItems(ui.Start).
+					Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8)).Children(func() {
+					label, colour := checkLabel(check.State, t)
+					pillBadge(c, label, colour)
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, check.Name).Bold().FontSize(12)
+						if check.Detail != "" {
+							ui.Text(c, check.Detail).TextColor(t.TextMuted).
+								FontSize(11).MaxLines(2).Tooltip(check.Detail)
+						}
 					})
-				}
-				if cols == 2 && end-start == 1 {
-					ui.Box(c).Grow(1).Basis(0)
-				}
-			})
-		}
+				})
+			}
+		})
 	})
 }
 

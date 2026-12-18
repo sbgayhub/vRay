@@ -302,6 +302,9 @@ func (s *Service) Load() error {
 			sn.CoreVer = ver.Version()
 		}
 	})
+	if len(d.LatencyHistory) > 0 {
+		s.Prober().SeedHistory(d.LatencyHistory)
+	}
 	if !s.noResolve && !consentRequired {
 		s.resolveProfiles(views)
 	}
@@ -543,7 +546,16 @@ func (s *Service) connectLocked(profileID string) error {
 	}
 
 	in := s.buildInputWithRules(*prof, secret, d.Settings, d.Rules)
-	if d.Settings.ActiveGroup != "" && d.Settings.RoutingMode != "direct" {
+	needsPolicyEngine := d.Settings.ActiveGroup != ""
+	if !needsPolicyEngine {
+		for _, r := range in.Rules {
+			if strings.HasPrefix(r.Outbound, configgen.PolicyTargetPrefix) || strings.HasPrefix(r.Outbound, configgen.NodeTargetPrefix) {
+				needsPolicyEngine = true
+				break
+			}
+		}
+	}
+	if needsPolicyEngine && d.Settings.RoutingMode != "direct" {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		err = s.preparePolicyInput(ctx, &in, d)
 		cancel()
@@ -577,9 +589,12 @@ func (s *Service) connectLocked(profileID string) error {
 		return err
 	}
 	s.policyCounterNodes = map[string]string{}
-	if in.ActivePolicy != "" && in.Settings.RoutingMode != "direct" {
+	if len(in.PolicyNodes) > 0 && in.Settings.RoutingMode != "direct" {
 		for _, node := range in.PolicyNodes {
 			s.policyCounterNodes[configgen.PolicyNodePrefix+node.ID] = node.ID
+		}
+		if in.ActivePolicy == "" && profileID != "" {
+			s.policyCounterNodes[configgen.TagProxy] = profileID
 		}
 	}
 	if monitor, ok := s.engine.(interface{ SetConnectionNode(string, string) }); ok {
@@ -783,10 +798,14 @@ func (s *Service) buildInputWithRules(
 	set store.Settings,
 	rules []store.Rule,
 ) configgen.Input {
+	compiledRules := configRules(rules)
+	if sceneRules := CompileSceneRules(set.SceneRoutes); len(sceneRules) > 0 {
+		compiledRules = append(compiledRules, sceneRules...)
+	}
 	in := configgen.Input{
 		Active: outboundOf(active, secret),
 		Mode:   configgen.Mode(set.Mode),
-		Rules:  configRules(rules),
+		Rules:  compiledRules,
 		Settings: configgen.Settings{
 			Mode:                 configgen.Mode(set.Mode),
 			TunName:              defaultTunName(),
@@ -946,8 +965,49 @@ func (s *Service) Prober() *Prober {
 	if s.prober == nil {
 		s.prober = NewProber()
 		s.prober.SetOnChange(s.state.notifier())
+		s.prober.SetOnHistory(s.persistLatencyHistory)
 	}
 	return s.prober
+}
+
+func (s *Service) persistLatencyHistory(history map[string][]int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err != nil {
+		return
+	}
+	if d.LatencyHistory == nil {
+		d.LatencyHistory = make(map[string][]int64, len(history))
+	}
+	for id, samples := range history {
+		if len(samples) > 0 {
+			d.LatencyHistory[id] = append([]int64(nil), samples...)
+		}
+	}
+	_ = s.store.Save(d)
+}
+
+// LatencyHistory 返回全部节点最近最多 12 次延迟测试样本。
+func (s *Service) LatencyHistory() map[string][]int64 {
+	s.viewMu.RLock()
+	p := s.prober
+	s.viewMu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	return p.History()
+}
+
+// LatencyHistoryOf 返回单个节点最近最多 12 次延迟测试样本。
+func (s *Service) LatencyHistoryOf(id string) []int64 {
+	s.viewMu.RLock()
+	p := s.prober
+	s.viewMu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	return p.HistoryOf(id)
 }
 
 // proberForSettings 把用户配置应用到探测器。设置在每次启动测试时读取，

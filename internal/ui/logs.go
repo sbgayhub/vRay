@@ -146,7 +146,7 @@ func (r *Root) levelPicker(c *ui.Context, configured logs.Level) {
 		if l < configured {
 			opts = append(opts, disabled())
 		}
-		if textButton(c, label, opts...).Clicked() {
+		if textButton(c, label, opts...).Height(32).FontSize(11.5).Clicked() {
 			r.logLevel = l
 		}
 	}

@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -75,7 +75,7 @@ func (r *Root) modalBody(c *ui.Context, title string, open *bool, closable bool,
 			ui.Text(c, tr(c, title)).Bold().FontSize(17).Grow(1)
 			if closable {
 				if ui.ButtonBase(c).Label("关闭").Tooltip(tr(c, "关闭")).Size(30, 30).Radius(8).Center().Background(t.SurfaceHover).Children(func() {
-					ui.Icon(c, icon.Must("x")).Size(16, 16)
+					ui.Icon(c, lucide.X()).Size(16, 16)
 				}).Clicked() {
 					*open = false
 				}
@@ -104,11 +104,26 @@ func (r *Root) popover(c *ui.Context, anchor ui.Element, open *bool, body func()
 		if open == &r.quickSwitchOpen {
 			kind = "快捷切换"
 		}
+		if open == &r.scenePickerOpen {
+			kind = "场景出口选择"
+		}
 		r.showNativePopup(c, kind, anchor.Bounds(), false)
 		return
 	}
+	width := float32(288)
+	if open == &r.languageOpen {
+		width = 216
+	} else if open == &r.lookOpen {
+		width = 304
+	} else if open == &r.scenePickerOpen {
+		width = 336
+	}
 	ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		panel.Margin(10, 0, 0, 0).Width(288).Padding(16).Radius(14)
+		pad := float32(16)
+		if open == &r.languageOpen {
+			pad = 12
+		}
+		panel.Margin(10, 0, 0, 0).Width(width).Padding(pad).Radius(14)
 		r.popupSurface(c, panel)
 		kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
 		ui.Column(c).FillWidth().Gap(8).Children(body)

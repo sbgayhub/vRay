@@ -75,3 +75,30 @@ func readInterfaceRoutes() (byIfIndex map[int][]netip.Prefix, hasDefault map[int
 	}
 	return byIfIndex, hasDefault
 }
+
+// readInterfaceDescriptions 读取 Windows 网卡的硬件/驱动描述（如 "astral Tunnel" / "Wintun Userspace Tunnel"），
+// 即使网卡别名被重命名（如 "以太网 3"）也能准确识别组网类型。
+func readInterfaceDescriptions() map[int]string {
+	out := map[int]string{}
+	flags := uint32(windows.GAA_FLAG_SKIP_ANYCAST | windows.GAA_FLAG_SKIP_MULTICAST | windows.GAA_FLAG_SKIP_DNS_SERVER)
+	size := uint32(16 * 1024)
+	var buf []byte
+	for range 3 {
+		buf = make([]byte, size)
+		first := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0]))
+		err := windows.GetAdaptersAddresses(windows.AF_UNSPEC, flags, 0, first, &size)
+		if err == nil {
+			for cur := first; cur != nil; cur = cur.Next {
+				desc := windows.UTF16PtrToString(cur.Description)
+				if desc != "" {
+					out[int(cur.IfIndex)] = desc
+				}
+			}
+			return out
+		}
+		if err != windows.ERROR_BUFFER_OVERFLOW {
+			return out
+		}
+	}
+	return out
+}

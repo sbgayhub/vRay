@@ -17,8 +17,8 @@
 [CmdletBinding()]
 param(
     [switch]$Report,
-    [int]$UntrimmedBudgetMB = 56,
-    [int]$TrimmedBudgetMB = 40
+    [int]$UntrimmedBudgetMB = 72,
+    [int]$TrimmedBudgetMB = 50
 )
 
 $ErrorActionPreference = 'Stop'

@@ -51,6 +51,24 @@ func TestTitlebarLanguageSwitchPersists(t *testing.T) {
 	if !tester.HasText("Manual import") || tester.HasText("手动导入") {
 		t.Fatal("generated source names were not translated")
 	}
+
+	// 切到英文后重新打开语言菜单，选项必须始终保持各语种原生自称，且防连点回弹保护生效。
+	if err := tester.Click("切换语言"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText("简体中文") || !tester.HasText("繁體中文") || !tester.HasText("English") {
+		t.Fatal("language menu translated native autonyms instead of keeping 简体中文 / 繁體中文 / English")
+	}
+	if tester.HasText("Simplified Chinese") || tester.HasText("Traditional Chinese") {
+		t.Fatal("language menu leaked translated language names")
+	}
+	r.languageOpen = false
+	r.popupClosedKind = "语言设置"
+	r.popupClosedAt = time.Now()
+	if r.togglePopup("语言设置", &r.languageOpen) || r.languageOpen {
+		t.Fatal("bounce guard failed to suppress immediate re-open after flyout blur-close")
+	}
 }
 
 func TestLanguagesAndPoliciesLayout(t *testing.T) {

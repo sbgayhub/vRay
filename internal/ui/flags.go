@@ -1,16 +1,19 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/sbgayhub/vray/internal/app"
 	"github.com/xiyaowong/flagicons"
 )
 
 type exitCountryOption struct {
-	Code string
-	Name string
+	Code  string
+	Name  string
+	Count int
 }
 
 var exitCountryOptions = []exitCountryOption{
@@ -22,6 +25,58 @@ var exitCountryOptions = []exitCountryOption{
 	{Code: "TW", Name: "台湾"},
 	{Code: "GB", Name: "英国"},
 	{Code: "DE", Name: "德国"},
+	{Code: "FR", Name: "法国"},
+	{Code: "NL", Name: "荷兰"},
+	{Code: "CA", Name: "加拿大"},
+	{Code: "AU", Name: "澳大利亚"},
+	{Code: "RU", Name: "俄罗斯"},
+	{Code: "IN", Name: "印度"},
+	{Code: "CN", Name: "中国"},
+	{Code: "MY", Name: "马来西亚"},
+	{Code: "TH", Name: "泰国"},
+	{Code: "VN", Name: "越南"},
+	{Code: "TR", Name: "土耳其"},
+	{Code: "BR", Name: "巴西"},
+}
+
+// availableExitCountries 仅返回当前已有节点实际所属的国家/地区列表（若当前策略组已锁定某国则一并保留以便用户查看或取消）。
+func availableExitCountries(snap app.Snapshot, currentSelected string) []exitCountryOption {
+	counts := make(map[string]int)
+	for _, p := range snap.Profiles {
+		code := strings.ToUpper(app.EffectiveNodeCountry(p.Name, snap.NodeDetails[p.ID].Country))
+		if len(code) == 2 && code != "XX" && code != "UN" {
+			counts[code]++
+		}
+	}
+	selectedCode := strings.ToUpper(app.CanonicalCountryCode(currentSelected))
+	if len(selectedCode) != 2 || selectedCode == "XX" || selectedCode == "UN" {
+		selectedCode = ""
+	}
+
+	var out []exitCountryOption
+	added := make(map[string]bool)
+	for _, opt := range exitCountryOptions {
+		cnt := counts[opt.Code]
+		if cnt > 0 || opt.Code == selectedCode {
+			out = append(out, exitCountryOption{Code: opt.Code, Name: opt.Name, Count: cnt})
+			added[opt.Code] = true
+		}
+	}
+
+	var extraCodes []string
+	for code := range counts {
+		if !added[code] {
+			extraCodes = append(extraCodes, code)
+		}
+	}
+	if selectedCode != "" && !added[selectedCode] && !slices.Contains(extraCodes, selectedCode) {
+		extraCodes = append(extraCodes, selectedCode)
+	}
+	slices.Sort(extraCodes)
+	for _, code := range extraCodes {
+		out = append(out, exitCountryOption{Code: code, Name: code, Count: counts[code]})
+	}
+	return out
 }
 
 var flagAliases = []struct {

@@ -92,6 +92,19 @@ func indexPolicies(snap app.Snapshot) policyIndex {
 		index.sources[source.ID] = source.Name
 	}
 	queue := []string{snap.Settings.ActiveGroup}
+	for _, target := range snap.Settings.SceneRoutes {
+		if gid, ok := strings.CutPrefix(target, "policy:"); ok && gid != "" {
+			queue = append(queue, gid)
+		}
+	}
+	for _, rule := range snap.Rules {
+		if !rule.Enabled {
+			continue
+		}
+		if gid, ok := strings.CutPrefix(rule.Outbound, "policy:"); ok && gid != "" {
+			queue = append(queue, gid)
+		}
+	}
 	for len(queue) > 0 {
 		id := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
@@ -117,17 +130,23 @@ func effectivePolicyMembers(snap app.Snapshot, g store.PolicyGroup) []string {
 	if target == "" {
 		return g.Members
 	}
+	nameByID := make(map[string]string, len(snap.Profiles))
+	for _, p := range snap.Profiles {
+		nameByID[p.ID] = p.Name
+	}
 	var out []string
 	if len(g.Members) == 0 {
 		for _, p := range snap.Profiles {
-			if app.MatchExitCountry(snap.NodeDetails[p.ID].Country, target) {
+			effCountry := app.EffectiveNodeCountry(p.Name, snap.NodeDetails[p.ID].Country)
+			if app.MatchExitCountry(effCountry, target) {
 				out = append(out, p.ID)
 			}
 		}
 		return out
 	}
 	for _, id := range g.Members {
-		if app.MatchExitCountry(snap.NodeDetails[id].Country, target) {
+		effCountry := app.EffectiveNodeCountry(nameByID[id], snap.NodeDetails[id].Country)
+		if app.MatchExitCountry(effCountry, target) {
 			out = append(out, id)
 		}
 	}

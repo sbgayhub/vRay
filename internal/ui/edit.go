@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/form"
 	"github.com/egoist/mygo/ui"
 
@@ -117,8 +118,8 @@ func (r *Root) editDialog(c *ui.Context) {
 			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 				if len(f.problems) > 0 {
 					// 禁用的按钮仍会显示其原本用途；原因见上方红字。
-					textButton(c, "保存", disabled())
-				} else if textButton(c, "保存", primary()).Clicked() {
+					textButton(c, "保存", disabled(), withIcon(lucide.Save()))
+				} else if textButton(c, "保存", primary(), withIcon(lucide.Save())).Clicked() {
 					r.svc.SaveProfile(f.edit())
 					f.open = false
 				}

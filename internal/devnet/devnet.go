@@ -19,14 +19,14 @@ import (
 // Config 保存用户可配置的开发者网络放行开关与自定义内网条目。
 type Config struct {
 	Enabled    bool     `json:"enabled"`
-	Loopback   bool     `json:"loopback"`
+	Loopback   bool     `json:"loopback"` // 本机回环与公共回环泛域名（localhost / 127.0.0.0/8 / ::1 / nip.io / sslip.io / lvh.me 等）
 	LAN        bool     `json:"lan"`
 	DevTLD     bool     `json:"devTld"`
 	Containers bool     `json:"containers"`
-	Rebind     bool     `json:"rebind"`
-	Mesh       bool     `json:"mesh"`     // Tailscale / Headscale
-	EasyTier   bool     `json:"easyTier"` // EasyTier（自动推导自定义虚拟网段、子网代理路由与 et.net MagicDNS）
-	ZeroTier   bool     `json:"zeroTier"` // ZeroTier（自动推导 Central 自定义网段、Managed Routes 与 .zt 域名）
+	Rebind     bool     `json:"rebind,omitempty"` // 历史兼容字段：已合并至 Loopback
+	Mesh       bool     `json:"mesh"`             // Tailscale / Headscale
+	EasyTier   bool     `json:"easyTier"`         // EasyTier（自动推导自定义虚拟网段、子网代理路由与 et.net MagicDNS）
+	ZeroTier   bool     `json:"zeroTier"`         // ZeroTier（自动推导 Central 自定义网段、Managed Routes 与 .zt 域名）
 	VPN        bool     `json:"vpn"`
 	Extras     []string `json:"extras,omitempty"` // 支持自定义网段、域名后缀，或 "iface:<自定义网卡名>"
 }
@@ -107,6 +107,7 @@ func ProbeLocal(customInterfaces ...string) []DetectedNetwork {
 		return nil
 	}
 	routesByIf, hasDefault := readInterfaceRoutes()
+	descriptions := readInterfaceDescriptions()
 
 	var out []DetectedNetwork
 	for _, iface := range ifaces {
@@ -122,6 +123,11 @@ func ProbeLocal(customInterfaces ...string) []DetectedNetwork {
 		}
 
 		kind := classifyInterfaceName(iface.Name)
+		if kind == "" || kind == "vpn" {
+			if descKind := classifyInterfaceName(descriptions[iface.Index]); descKind != "" && (kind == "" || descKind != "vpn") {
+				kind = descKind
+			}
+		}
 		for _, custom := range customInterfaces {
 			if strings.EqualFold(strings.TrimSpace(iface.Name), strings.TrimSpace(custom)) {
 				kind = "custom-nic"
@@ -232,7 +238,8 @@ func classifyInterfaceName(name string) string {
 	switch {
 	case strings.Contains(lower, "tailscale"):
 		return "tailscale"
-	case strings.Contains(lower, "easytier") || strings.HasPrefix(lower, "et_") || strings.HasPrefix(lower, "et-"):
+	case strings.Contains(lower, "easytier") || strings.Contains(lower, "astral") ||
+		strings.HasPrefix(lower, "et_") || strings.HasPrefix(lower, "et-"):
 		return "easytier"
 	case strings.Contains(lower, "zerotier") || strings.HasPrefix(lower, "zt"):
 		return "zerotier"
@@ -241,6 +248,7 @@ func classifyInterfaceName(name string) string {
 		strings.HasPrefix(lower, "cni") || strings.Contains(lower, "podman"):
 		return "container"
 	case strings.HasPrefix(lower, "wg") || strings.Contains(lower, "wireguard") ||
+		strings.Contains(lower, "wintun") ||
 		strings.Contains(lower, "netbird") || lower == "wt0" ||
 		strings.HasPrefix(lower, "nebula") || strings.Contains(lower, "radmin") ||
 		strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "tun") ||
@@ -305,6 +313,11 @@ func Compile(cfg Config, detected []DetectedNetwork) Plan {
 		addSuffix("localhost", true)
 		addCIDR("127.0.0.0/8")
 		addCIDR("::1/128")
+		// 指向 127.0.0.1 的公共回环泛域名（用于本地 OAuth / HTTPS 子域调试）：
+		// 保持上游公共 DNS 解析（localDNS=false），解析后的本地流量直连放行。
+		for _, suffix := range []string{"nip.io", "sslip.io", "lvh.me", "localtest.me", "traefik.me", "vcap.me", "localho.st"} {
+			addSuffix(suffix, false)
+		}
 	}
 	if cfg.LAN {
 		for _, cidr := range []string{
@@ -335,11 +348,6 @@ func Compile(cfg Config, detected []DetectedNetwork) Plan {
 					addCIDR(c)
 				}
 			}
-		}
-	}
-	if cfg.Rebind {
-		for _, suffix := range []string{"nip.io", "sslip.io", "lvh.me", "localtest.me", "traefik.me", "vcap.me", "localho.st"} {
-			addSuffix(suffix, false)
 		}
 	}
 	if cfg.Mesh {

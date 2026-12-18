@@ -13,7 +13,6 @@ import (
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	xray "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/stats"
 )
 
 func policyRelay(t *testing.T, name string, healthy *atomic.Bool) configgen.Outbound {
@@ -162,7 +161,7 @@ func TestPoliciesUseRealMembersAndPreserveFallbackPriority(t *testing.T) {
 				if counts["first"] != 2 || counts["second"] != 2 {
 					t.Fatalf("connections were not balanced: %v", counts)
 				}
-				manager := e.inst.GetFeature(stats.ManagerType()).(stats.Manager)
+				manager := e.inst.Stats
 				for _, id := range []string{"a", "b"} {
 					counter := manager.GetCounter(configgen.Name(configgen.ScopeOutbound, configgen.PolicyNodePrefix+id, configgen.DirDownlink))
 					if counter == nil || counter.Value() <= 0 {

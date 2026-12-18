@@ -11,10 +11,11 @@ import (
 	"time"
 
 	xlog "github.com/xtls/xray-core/app/log"
+	"github.com/xtls/xray-core/app/outbound"
+	proxyoutbound "github.com/xtls/xray-core/app/proxyman/outbound"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 )
@@ -95,14 +96,14 @@ func (e *Engine) NodeHTTPClient(ctx context.Context, node configgen.Outbound) (c
 		}
 	}
 	failureCleanup = closeHost
-	object, err := core.CreateObject(inst, proxyConfig)
+	rawHandler, err := proxyoutbound.NewHandler(inst.Ctx, proxyConfig, inst.Policy, inst.Stats, core.NewOutboundProxy)
 	if err != nil {
 		closeHost()
 		return nil, nil, fmt.Errorf("无法创建节点探测出站")
 	}
-	handler := &inspectionOutbound{Handler: object.(outbound.Handler), tag: fmt.Sprintf("ip-inspection:%d", inspectionSequence.Add(1))}
+	handler := &inspectionOutbound{Handler: rawHandler, tag: fmt.Sprintf("ip-inspection:%d", inspectionSequence.Add(1))}
 	failureCleanup = func() { _ = handler.Close(); closeHost() }
-	manager := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
+	manager := inst.Outbound
 	if err := manager.AddHandler(ctx, handler); err != nil {
 		_ = handler.Close()
 		closeHost()

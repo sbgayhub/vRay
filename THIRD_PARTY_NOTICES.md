@@ -12,10 +12,11 @@ release blocker (see `scripts/check-notices.sh`).
 
 | Module | Version | Licence |
 |---|---|---|
-| `github.com/xtls/xray-core` | v1.260327.1-0.20261029083850-0afec66085a8 | MPL-2.0 |
-| `github.com/egoist/mygo` | v0.7.1 | MIT |
+| `github.com/xtls/xray-core` | v1.260327.1-0.20261216235140-882272144349 | MPL-2.0 |
+| `github.com/egoist/mygo` | v0.11.1 | MIT |
 | `github.com/xiyaowong/flagicons` | v0.0.2 | MIT |
-| `github.com/ELY-Open-Source/CrychicUI` | v0.0.0-20261027050735-bf15ddf6600a | MIT |
+| `github.com/Cyenoch/mygoicons` | v0.5.0 | MIT (Lucide ISC/MIT) |
+| `github.com/ELY-Open-Source/CrychicUI` | v0.0.0-20261110123803-1c55e6a884bb | MIT |
 
 ### MPL-2.0 and what it means here
 
@@ -66,6 +67,50 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Lucide icons
+
+`github.com/Cyenoch/mygoicons/lucide` embeds the Lucide icon artwork
+(`@iconify-json/lucide` 1.2.156). Its upstream ISC and Feather MIT notices are
+reproduced below.
+
+### ISC License (Lucide)
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+### MIT License (Feather-derived Lucide icons)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## Icon and font assets
 
 `resources/icon.png` and `resources/tray*.png` are vRay's own artwork, © 2026
@@ -86,57 +131,58 @@ compares this table with the build in both directions and
 <!-- BEGIN GENERATED -->
 | Module | Version |
 |---|---|
-| `github.com/ELY-Open-Source/CrychicUI` | v0.0.0-20261027050735-bf15ddf6600a |
-| `github.com/andybalholm/brotli` | v1.2.3 |
-| `github.com/apernet/quic-go` | v0.61.1-0.20260806010916-184d081eef3e |
-| `github.com/ebitengine/purego` | v0.11.1 |
-| `github.com/egoist/mygo` | v0.7.4 |
+| `github.com/Cyenoch/mygoicons` | v0.5.0 |
+| `github.com/ELY-Open-Source/CrychicUI` | v0.0.0-20261110123803-1c55e6a884bb |
+| `github.com/apernet/quic-go` | v0.65.1-0.20261109005002-2895f039137a |
+| `github.com/ebitengine/purego` | v0.11.3 |
+| `github.com/egoist/mygo` | v0.11.1 |
 | `github.com/ghodss/yaml` | v1.0.1-0.20220118164431-d8423dcdf344 |
 | `github.com/go-text/typesetting` | v0.3.5 |
-| `github.com/google/gopacket` | v1.1.19 |
 | `github.com/google/uuid` | v1.6.0 |
 | `github.com/gorilla/websocket` | v1.5.3 |
-| `github.com/huin/goupnp` | v1.2.0 |
-| `github.com/jackpal/go-nat-pmp` | v1.0.2 |
+| `github.com/huin/goupnp` | v1.3.1 |
+| `github.com/jackpal/go-nat-pmp` | v1.1.0 |
 | `github.com/juju/ratelimit` | v1.0.2 |
-| `github.com/klauspost/compress` | v1.20.0 |
-| `github.com/klauspost/cpuid/v2` | v2.4.1 |
-| `github.com/koron/go-ssdp` | v0.0.4 |
+| `github.com/klauspost/compress` | v1.21.0 |
+| `github.com/klauspost/cpuid/v2` | v2.4.2 |
+| `github.com/koron/go-ssdp` | v0.9.2 |
 | `github.com/libp2p/go-nat` | v1.0.1-0.20250821073202-01afc089f138 |
-| `github.com/libp2p/go-netroute` | v0.2.1 |
-| `github.com/miekg/dns` | v1.1.73 |
+| `github.com/libp2p/go-netroute` | v0.4.0 |
+| `github.com/miekg/dns` | v1.1.74 |
+| `github.com/molecule-man/go-brrr` | v1.3.1 |
 | `github.com/pelletier/go-toml` | v1.9.5 |
-| `github.com/pion/dtls/v3` | v3.1.5 |
+| `github.com/pion/dtls/v3` | v3.1.16 |
 | `github.com/pion/logging` | v0.2.4 |
 | `github.com/pion/stun/v3` | v3.1.7 |
-| `github.com/pion/transport/v4` | v4.1.0 |
+| `github.com/pion/transport/v4` | v4.1.3 |
+| `github.com/pion/transport/v5` | v5.0.0 |
 | `github.com/pires/go-proxyproto` | v0.16.0 |
 | `github.com/quic-go/qpack` | v0.6.0 |
-| `github.com/refraction-networking/utls` | v1.8.3-0.20260301010127-aa6edf4b11af |
+| `github.com/refraction-networking/utls` | v1.8.3-0.20261108164504-a13c59ffe98b |
 | `github.com/robfig/cron/v3` | v3.0.1 |
 | `github.com/wlynxg/anet` | v0.0.5 |
 | `github.com/xiyaowong/flagicons` | v0.0.2 |
-| `github.com/xtls/reality` | v0.0.0-20261014101318-83f621788ca8 |
-| `github.com/xtls/xray-core` | v1.260327.1-0.20261029083850-0afec66085a8 |
+| `github.com/xtls/reality` | v0.0.0-20261108101329-4bb46b2afd8b |
+| `github.com/xtls/xray-core` | v1.260327.1-0.20261216235140-882272144349 |
 | `github.com/yuin/gopher-lua` | v1.1.2 |
-| `go4.org/netipx` | v0.0.0-20231129151722-fdeea329fbba |
-| `golang.org/x/crypto` | v0.58.0 |
-| `golang.org/x/crypto/x509roots/fallback` | v0.0.0-20261020153306-9f2b28d4331a |
-| `golang.org/x/exp` | v0.0.0-20240506185415-9bf2ced13842 |
-| `golang.org/x/image` | v0.46.0 |
-| `golang.org/x/net` | v0.61.0 |
-| `golang.org/x/sync` | v0.24.0 |
-| `golang.org/x/sys` | v0.49.0 |
-| `golang.org/x/text` | v0.43.0 |
+| `go4.org/netipx` | v0.0.0-20260823151212-3075585bcbeb |
+| `golang.org/x/crypto` | v0.62.0 |
+| `golang.org/x/crypto/x509roots/fallback` | v0.0.0-20261216131220-24b868333c62 |
+| `golang.org/x/exp` | v0.0.0-20261217223541-e6460879a3b2 |
+| `golang.org/x/image` | v0.49.0 |
+| `golang.org/x/net` | v0.65.0 |
+| `golang.org/x/sync` | v0.25.0 |
+| `golang.org/x/sys` | v0.51.0 |
+| `golang.org/x/text` | v0.45.0 |
 | `golang.zx2c4.com/wintun` | v0.0.0-20230126152724-0fa3db229ce2 |
-| `golang.zx2c4.com/wireguard` | v0.0.0-20250521234502-f333402bd9cb |
+| `golang.zx2c4.com/wireguard` | v0.0.0-20261024220952-b3bc704ef0ee |
 | `golang.zx2c4.com/wireguard/windows` | v1.1.1 |
-| `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260706201446-f0a921348800 |
-| `google.golang.org/grpc` | v1.84.0 |
-| `google.golang.org/protobuf` | v1.36.11 |
+| `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20261214173527-5f09e1c32006 |
+| `google.golang.org/grpc` | v1.86.0 |
+| `google.golang.org/protobuf` | v1.36.12 |
 | `gopkg.in/yaml.v2` | v2.4.0 |
 | `layeh.com/gopher-luar` | v1.0.11 |
-| `lukechampine.com/blake3` | v1.4.1 |
+| `lukechampine.com/blake3` | v1.5.3 |
 <!-- END GENERATED -->
 
 ## Xray-core's licence

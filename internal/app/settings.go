@@ -15,25 +15,30 @@ import (
 //
 // 每次 Load 都从存储构建，页面自己从不读文件：视图不做 IO。
 type SettingsView struct {
-	ActiveGroup         string        `json:"activeGroup,omitempty"`
-	Language            string        `json:"language"`
-	LookupKeyConfigured bool          `json:"ipLookupConfigured,omitempty"`
-	Accent              string        `json:"accent"`
-	Theme               string        `json:"theme"`
-	Material            string        `json:"material"`
-	Mode                string        `json:"mode"`
-	RoutingMode         string        `json:"routingMode"`
-	MixedPort           int           `json:"mixedPort"`
-	LogLevel            string        `json:"logLevel"`
-	ProbeURL            string        `json:"probeUrl"`
-	LatencyConcurrency  int           `json:"latencyConcurrency"`
-	LatencyTimeoutMS    int           `json:"latencyTimeoutMs"`
-	CloseToTray         bool          `json:"closeToTray"`
-	OpenAtLogin         bool          `json:"openAtLogin"`
-	AutoReconnect       bool          `json:"autoReconnect"`
-	AutoUpdateChecks    bool          `json:"autoUpdateChecks"`
-	TrackProcesses      bool          `json:"trackProcesses"`
-	DevNet              devnet.Config `json:"devNet"`
+	ActiveGroup            string            `json:"activeGroup,omitempty"`
+	Language               string            `json:"language"`
+	LookupKeyConfigured    bool              `json:"ipLookupConfigured,omitempty"`
+	Accent                 string            `json:"accent"`
+	Theme                  string            `json:"theme"`
+	Material               string            `json:"material"`
+	MaterialOpacity        int               `json:"materialOpacity"`
+	WindowTranslucency     int               `json:"windowTranslucency"`
+	SceneRoutes            map[string]string `json:"sceneRoutes,omitempty"`
+	Mode                   string            `json:"mode"`
+	RoutingMode            string            `json:"routingMode"`
+	MixedPort              int               `json:"mixedPort"`
+	LogLevel               string            `json:"logLevel"`
+	ProbeURL               string            `json:"probeUrl"`
+	AutoLatencyTest        bool              `json:"autoLatencyTest"`
+	LatencyIntervalMinutes int               `json:"latencyIntervalMinutes"`
+	LatencyConcurrency     int               `json:"latencyConcurrency"`
+	LatencyTimeoutMS       int               `json:"latencyTimeoutMs"`
+	CloseToTray            bool              `json:"closeToTray"`
+	OpenAtLogin            bool              `json:"openAtLogin"`
+	AutoReconnect          bool              `json:"autoReconnect"`
+	AutoUpdateChecks       bool              `json:"autoUpdateChecks"`
+	TrackProcesses         bool              `json:"trackProcesses"`
+	DevNet                 devnet.Config     `json:"devNet"`
 }
 
 // CheckState 表示单项环境检查的结果。
@@ -59,26 +64,49 @@ func settingsViewOf(s store.Settings) SettingsView {
 	if s.DevNet != nil {
 		dn = *s.DevNet
 	}
+	opacity := s.MaterialOpacity
+	if opacity <= 0 {
+		opacity = store.DefaultMaterialOpacity
+	}
+	winTrans := max(store.MinWindowTranslucency, min(store.MaxWindowTranslucency, s.WindowTranslucency))
+	var scenes map[string]string
+	if len(s.SceneRoutes) > 0 {
+		scenes = make(map[string]string, len(s.SceneRoutes))
+		for k, v := range s.SceneRoutes {
+			if v != "" && v != "follow" {
+				scenes[k] = v
+			}
+		}
+	}
+	intervalMins := s.LatencyIntervalMinutes
+	if intervalMins <= 0 {
+		intervalMins = store.DefaultLatencyIntervalMinutes
+	}
 	return SettingsView{
-		ActiveGroup:         s.ActiveGroup,
-		Language:            s.Language,
-		LookupKeyConfigured: s.LookupKeyConfigured,
-		Accent:              s.Accent,
-		Theme:               s.Theme,
-		Material:            s.Material,
-		Mode:                s.Mode,
-		RoutingMode:         s.RoutingMode,
-		MixedPort:           s.MixedPort,
-		LogLevel:            s.LogLevel,
-		ProbeURL:            s.ProbeURL,
-		LatencyConcurrency:  s.LatencyConcurrency,
-		LatencyTimeoutMS:    s.LatencyTimeoutMS,
-		CloseToTray:         s.CloseToTray,
-		OpenAtLogin:         s.OpenAtLogin,
-		AutoReconnect:       s.AutoReconnect,
-		AutoUpdateChecks:    s.AutoUpdateChecks,
-		TrackProcesses:      s.TrackProcesses,
-		DevNet:              dn,
+		ActiveGroup:            s.ActiveGroup,
+		Language:               s.Language,
+		LookupKeyConfigured:    s.LookupKeyConfigured,
+		Accent:                 s.Accent,
+		Theme:                  s.Theme,
+		Material:               s.Material,
+		MaterialOpacity:        opacity,
+		WindowTranslucency:     winTrans,
+		SceneRoutes:            scenes,
+		Mode:                   s.Mode,
+		RoutingMode:            s.RoutingMode,
+		MixedPort:              s.MixedPort,
+		LogLevel:               s.LogLevel,
+		ProbeURL:               s.ProbeURL,
+		AutoLatencyTest:        !s.AutoLatencyOff,
+		LatencyIntervalMinutes: intervalMins,
+		LatencyConcurrency:     s.LatencyConcurrency,
+		LatencyTimeoutMS:       s.LatencyTimeoutMS,
+		CloseToTray:            s.CloseToTray,
+		OpenAtLogin:            s.OpenAtLogin,
+		AutoReconnect:          s.AutoReconnect,
+		AutoUpdateChecks:       s.AutoUpdateChecks,
+		TrackProcesses:         s.TrackProcesses,
+		DevNet:                 dn,
 	}
 }
 
@@ -137,6 +165,15 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 			fail("SETTINGS_INVALID", "单节点超时需在 1–60000 毫秒之间", nil)
 			return
 		}
+		if v.LatencyIntervalMinutes == 0 {
+			v.LatencyIntervalMinutes = d.Settings.LatencyIntervalMinutes
+			if v.LatencyIntervalMinutes <= 0 {
+				v.LatencyIntervalMinutes = store.DefaultLatencyIntervalMinutes
+			}
+		} else if v.LatencyIntervalMinutes < LatencyIntervalMinutesMin || v.LatencyIntervalMinutes > LatencyIntervalMinutesMax {
+			fail("SETTINGS_INVALID", "自动测速间隔需在 1–1440 分钟之间", nil)
+			return
+		}
 		if v.Theme == "" {
 			v.Theme = d.Settings.Theme
 			if v.Theme == "" {
@@ -151,6 +188,19 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 		}
 		if v.Accent == "" {
 			v.Accent = d.Settings.Accent
+		}
+		if v.MaterialOpacity == 0 {
+			v.MaterialOpacity = d.Settings.MaterialOpacity
+			if v.MaterialOpacity <= 0 {
+				v.MaterialOpacity = store.DefaultMaterialOpacity
+			}
+		} else if v.MaterialOpacity < store.MinMaterialOpacity || v.MaterialOpacity > store.MaxMaterialOpacity {
+			fail("SETTINGS_INVALID", "材质通透度需在 15–88% 之间", nil)
+			return
+		}
+		if v.WindowTranslucency < store.MinWindowTranslucency || v.WindowTranslucency > store.MaxWindowTranslucency {
+			fail("SETTINGS_INVALID", "窗口通透度需在 0–65% 之间", nil)
+			return
 		}
 		switch v.Theme {
 		case "system", "light", "dark":
@@ -169,10 +219,16 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 		next.Accent = v.Accent
 		next.Theme = v.Theme
 		next.Material = v.Material
+		next.MaterialOpacity = v.MaterialOpacity
+		if v.WindowTranslucency > 0 {
+			next.WindowTranslucency = v.WindowTranslucency
+		}
 		next.Mode = v.Mode
 		next.MixedPort = v.MixedPort
 		next.LogLevel = v.LogLevel
 		next.ProbeURL = v.ProbeURL
+		next.AutoLatencyOff = !v.AutoLatencyTest
+		next.LatencyIntervalMinutes = v.LatencyIntervalMinutes
 		next.LatencyConcurrency = v.LatencyConcurrency
 		next.LatencyTimeoutMS = v.LatencyTimeoutMS
 		next.CloseToTray = v.CloseToTray
@@ -181,10 +237,11 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 		next.AutoUpdateChecks = v.AutoUpdateChecks
 		next.TrackProcesses = v.TrackProcesses
 		hasDevNetFields := v.DevNet.Enabled || v.DevNet.Loopback || v.DevNet.LAN || v.DevNet.DevTLD ||
-			v.DevNet.Containers || v.DevNet.Rebind || v.DevNet.Mesh || v.DevNet.EasyTier || v.DevNet.ZeroTier ||
+			v.DevNet.Containers || v.DevNet.Mesh || v.DevNet.EasyTier || v.DevNet.ZeroTier ||
 			v.DevNet.VPN || len(v.DevNet.Extras) > 0
 		if hasDevNetFields || d.Settings.DevNet != nil {
 			dn := v.DevNet
+			dn.Rebind = dn.Loopback
 			dn.Extras = append([]string(nil), v.DevNet.Extras...)
 			next.DevNet = &dn
 		}

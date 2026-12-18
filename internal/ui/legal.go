@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -46,7 +46,7 @@ func (r *Root) consentDialog(c *ui.Context, snap app.Snapshot) {
 		t := c.Theme()
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(42, 42).Shrink(0).Radius(14).Center().Background(t.Warning.Alpha(.12)).Children(func() {
-				ui.Icon(c, icon.Must("shield")).Size(21, 21).TextColor(t.Warning)
+				ui.Icon(c, lucide.Shield()).Size(21, 21).TextColor(t.Warning)
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 				ui.Text(c, tr(c, "首次使用前请阅读并同意以下条款")).Bold().FontSize(14)

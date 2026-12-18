@@ -16,13 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xtls/xray-core/app/dispatcher"
+	"github.com/xtls/xray-core/app/outbound"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	xray "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/transport"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 )
@@ -231,11 +229,11 @@ func TestConnectionTrackerExcludesInternalTrafficAndOldEpoch(t *testing.T) {
 
 type accountingHandler struct {
 	outbound.Handler
-	run func(*transport.Link)
+	run func(*buf.Link)
 }
 
-func (h accountingHandler) Tag() string                                      { return "proxy" }
-func (h accountingHandler) Dispatch(_ context.Context, link *transport.Link) { h.run(link) }
+func (h accountingHandler) Tag() string                                { return "proxy" }
+func (h accountingHandler) Dispatch(_ context.Context, link *buf.Link) { h.run(link) }
 
 func TestConnectionWriterPreservesVisionAndUserCounter(t *testing.T) {
 	tk := &connectionTracker{}
@@ -243,10 +241,10 @@ func TestConnectionWriterPreservesVisionAndUserCounter(t *testing.T) {
 	ctx := session.ContextWithInbound(context.Background(), &session.Inbound{Tag: "in-socks"})
 	ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{Target: xnet.TCPDestination(xnet.DomainAddress("test.invalid"), 443)}})
 	var userCounter connectionCounter
-	original := &dispatcher.SizeStatWriter{Counter: &userCounter, Writer: buf.Discard}
-	h := &connectionHandler{tracker: tk, epoch: epoch, Handler: accountingHandler{run: func(link *transport.Link) {
+	original := &buf.SizeStatWriter{Counter: &userCounter, Writer: buf.Discard}
+	h := &connectionHandler{tracker: tk, epoch: epoch, Handler: accountingHandler{run: func(link *buf.Link) {
 		// Vision 的直接复制路径会识别这个具体写入器类型。
-		writer, ok := link.Writer.(*dispatcher.SizeStatWriter)
+		writer, ok := link.Writer.(*buf.SizeStatWriter)
 		if !ok {
 			t.Fatal("Vision counter hook hidden")
 		}
@@ -263,7 +261,7 @@ func TestConnectionWriterPreservesVisionAndUserCounter(t *testing.T) {
 			t.Fatalf("live counter wrong: %+v", live)
 		}
 	}}}
-	h.Dispatch(ctx, &transport.Link{Reader: &buf.SingleReader{Reader: strings.NewReader("")}, Writer: original})
+	h.Dispatch(ctx, &buf.Link{Reader: &buf.SingleReader{Reader: strings.NewReader("")}, Writer: original})
 	if len(tk.active) != 0 {
 		t.Fatal("completed dispatch retained")
 	}

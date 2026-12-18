@@ -264,18 +264,35 @@ func (s *Service) SavePolicyGroup(edit PolicyGroupEdit) <-chan struct{} {
 }
 
 var countryAliases = [][]string{
-	{"JP", "日本", "japan"},
-	{"HK", "香港", "中国香港", "hong kong"},
-	{"SG", "新加坡", "singapore"},
-	{"US", "美国", "united states", "usa"},
-	{"KR", "韩国", "south korea", "korea"},
-	{"TW", "台湾", "中国台湾", "taiwan"},
-	{"GB", "UK", "英国", "united kingdom"},
-	{"DE", "德国", "germany"},
-	{"FR", "法国", "france"},
-	{"NL", "荷兰", "netherlands"},
-	{"CA", "加拿大", "canada"},
-	{"AU", "澳大利亚", "澳洲", "australia"},
+	{"JP", "日本", "japan", "jpn"},
+	{"HK", "香港", "中国香港", "hong kong", "hongkong", "hkg"},
+	{"SG", "新加坡", "狮城", "singapore", "sgp"},
+	{"US", "美国", "united states", "united states of america", "america", "usa"},
+	{"KR", "韩国", "south korea", "korea", "kor"},
+	{"TW", "台湾", "中国台湾", "taiwan", "twn"},
+	{"GB", "UK", "英国", "united kingdom", "britain", "england", "gbr"},
+	{"DE", "德国", "germany", "deu"},
+	{"FR", "法国", "france", "fra"},
+	{"NL", "荷兰", "netherlands", "nld"},
+	{"CA", "加拿大", "canada", "can"},
+	{"AU", "澳大利亚", "澳洲", "australia", "aus"},
+	{"RU", "俄罗斯", "russia", "rus"},
+	{"IN", "印度", "india", "ind"},
+	{"CN", "中国", "china", "chn"},
+	{"MY", "马来西亚", "大马", "malaysia", "mys"},
+	{"TH", "泰国", "thailand", "tha"},
+	{"VN", "越南", "vietnam", "vnm"},
+	{"TR", "土耳其", "turkey", "turkiye", "tur"},
+	{"BR", "巴西", "brazil", "bra"},
+}
+
+// CanonicalCountryCode 将国家/地区名或代码标准化为大写 ISO 二字码（如 "JP"、"HK"、"US"）。
+func CanonicalCountryCode(raw string) string {
+	code := canonicalCountryCode(raw)
+	if len(code) == 2 && code[0] >= 'a' && code[0] <= 'z' && code[1] >= 'a' && code[1] <= 'z' {
+		return strings.ToUpper(code)
+	}
+	return code
 }
 
 func canonicalCountryCode(raw string) string {
@@ -291,6 +308,71 @@ func canonicalCountryCode(raw string) string {
 		}
 	}
 	return v
+}
+
+var nodeNameCountryKeywords = []struct {
+	code     string
+	keywords []string
+	tokens   []string
+}{
+	{"HK", []string{"🇭🇰", "香港", "hong kong", "hongkong"}, []string{"hk", "hkg"}},
+	{"JP", []string{"🇯🇵", "日本", "东京", "大阪", "名古屋", "福冈", "tokyo", "osaka", "nagoya", "japan"}, []string{"jp", "tyo", "osa", "nrt", "kix"}},
+	{"SG", []string{"🇸🇬", "新加坡", "狮城", "singapore"}, []string{"sg", "sgp", "sin"}},
+	{"US", []string{"🇺🇸", "美国", "洛杉矶", "圣何塞", "西雅图", "芝加哥", "纽约", "达拉斯", "硅谷", "凤凰城", "亚特兰大", "united states", "los angeles", "san jose", "seattle", "silicon valley"}, []string{"us", "usa", "lax", "sjc", "sea", "ord", "ewr", "dfw", "iad"}},
+	{"KR", []string{"🇰🇷", "韩国", "首尔", "春川", "釜山", "korea", "seoul"}, []string{"kr", "kor", "icn"}},
+	{"TW", []string{"🇹🇼", "台湾", "台北", "台中", "高雄", "彰化", "taiwan", "taipei"}, []string{"tw", "twn", "tpe"}},
+	{"GB", []string{"🇬🇧", "英国", "伦敦", "曼彻斯特", "united kingdom", "britain", "england", "london"}, []string{"gb", "uk", "lon", "lhr"}},
+	{"DE", []string{"🇩🇪", "德国", "法兰克福", "慕尼黑", "柏林", "germany", "frankfurt"}, []string{"de", "fra"}},
+	{"FR", []string{"🇫🇷", "法国", "巴黎", "马赛", "france", "paris"}, []string{"fr", "cdg"}},
+	{"NL", []string{"🇳🇱", "荷兰", "阿姆斯特丹", "netherlands", "amsterdam"}, []string{"nl", "ams"}},
+	{"CA", []string{"🇨🇦", "加拿大", "多伦多", "温哥华", "蒙特利尔", "canada", "toronto", "vancouver"}, []string{"ca", "yyz", "yvr"}},
+	{"AU", []string{"🇦🇺", "澳大利亚", "澳洲", "悉尼", "墨尔本", "australia", "sydney", "melbourne"}, []string{"au", "syd", "mel"}},
+	{"RU", []string{"🇷🇺", "俄罗斯", "莫斯科", "圣彼得堡", "russia", "moscow"}, []string{"ru", "mow"}},
+	{"IN", []string{"🇮🇳", "印度", "孟买", "新德里", "india", "mumbai"}, []string{"in", "bom"}},
+	{"MY", []string{"🇲🇾", "马来西亚", "大马", "吉隆坡", "malaysia", "kuala lumpur"}, []string{"my", "kul"}},
+	{"TH", []string{"🇹🇭", "泰国", "曼谷", "thailand", "bangkok"}, []string{"th", "bkk"}},
+	{"VN", []string{"🇻🇳", "越南", "胡志明", "河内", "vietnam", "hanoi"}, []string{"vn", "sgn", "han"}},
+	{"TR", []string{"🇹🇷", "土耳其", "伊斯坦布尔", "turkey", "turkiye", "istanbul"}, []string{"tr", "ist"}},
+	{"BR", []string{"🇧🇷", "巴西", "圣保罗", "brazil", "sao paulo"}, []string{"br", "gru"}},
+}
+
+// InferCountryFromNodeName 从尚未查询出口 IP 的节点名称中提取国家/地区二字码。
+func InferCountryFromNodeName(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return ""
+	}
+	for _, entry := range nodeNameCountryKeywords {
+		for _, kw := range entry.keywords {
+			if strings.Contains(lower, kw) {
+				return entry.code
+			}
+		}
+	}
+	fields := strings.FieldsFunc(lower, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+	for _, entry := range nodeNameCountryKeywords {
+		for _, tok := range entry.tokens {
+			if slices.Contains(fields, tok) {
+				return entry.code
+			}
+		}
+	}
+	return ""
+}
+
+// EffectiveNodeCountry 返回节点所属国家/地区二字码：若已有实测出口 IP 记录，严格以实测出口为准（防止漂移假节点混入）；
+// 仅当该节点尚未测过出口 IP 时，回退从节点名称识别。
+func EffectiveNodeCountry(nodeName, measuredCountry string) string {
+	if strings.TrimSpace(measuredCountry) != "" {
+		code := CanonicalCountryCode(measuredCountry)
+		if len(code) == 2 && code != "XX" && code != "UN" {
+			return code
+		}
+		return code
+	}
+	return InferCountryFromNodeName(nodeName)
 }
 
 // MatchExitCountry 判断节点实测出口国家（如 "Japan" / "日本" / "JP"）是否匹配目标锁定国家。
@@ -309,17 +391,23 @@ func filterMembersByExitCountry(g store.PolicyGroup, d store.Data) []string {
 	if target == "" {
 		return g.Members
 	}
+	nameByID := make(map[string]string, len(d.Profiles))
+	for _, p := range d.Profiles {
+		nameByID[p.ID] = p.Name
+	}
 	var out []string
 	if len(g.Members) == 0 {
 		for _, p := range d.Profiles {
-			if MatchExitCountry(d.NodeDetails[p.ID].Country, target) {
+			effCountry := EffectiveNodeCountry(p.Name, d.NodeDetails[p.ID].Country)
+			if MatchExitCountry(effCountry, target) {
 				out = append(out, p.ID)
 			}
 		}
 		return out
 	}
 	for _, id := range g.Members {
-		if MatchExitCountry(d.NodeDetails[id].Country, target) {
+		effCountry := EffectiveNodeCountry(nameByID[id], d.NodeDetails[id].Country)
+		if MatchExitCountry(effCountry, target) {
 			out = append(out, id)
 		}
 	}
@@ -377,6 +465,20 @@ func (s *Service) DeletePolicyGroup(id string) <-chan struct{} {
 
 		groupsBefore := clonePolicyGroups(d.Groups)
 		activeBefore := d.Settings.ActiveGroup
+		policyTarget := configgen.PolicyTargetPrefix + id
+		hadRuleOrSceneRef := false
+		for k, v := range d.Settings.SceneRoutes {
+			if v == policyTarget {
+				delete(d.Settings.SceneRoutes, k)
+				hadRuleOrSceneRef = true
+			}
+		}
+		for i := range d.Rules {
+			if d.Rules[i].Outbound == policyTarget {
+				d.Rules[i].Outbound = configgen.TagProxy
+				hadRuleOrSceneRef = true
+			}
+		}
 		d.Groups = append(d.Groups[:index], d.Groups[index+1:]...)
 		for i := range d.Groups {
 			g := &d.Groups[i]
@@ -403,7 +505,7 @@ func (s *Service) DeletePolicyGroup(id string) <-chan struct{} {
 			return
 		}
 
-		reconnect := policyDependsOn(groupsBefore, activeBefore, id)
+		reconnect := hadRuleOrSceneRef || routingDependsOnPolicy(d, groupsBefore, activeBefore, id)
 		if err := s.Load(); err != nil {
 			fail("重新读取策略组失败")
 			return
@@ -493,6 +595,17 @@ func policyGroupCycle(groups []store.PolicyGroup) bool {
 // 只准备被选中的图。手动选择会显式失败；自动策略可以跳过不可达的候选，
 // 而不会回退到直连。
 func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d store.Data) error {
+	if d.Settings.ActiveGroup == "" {
+		if provider, ok := s.engine.(interface {
+			PrepareNode(context.Context, configgen.Outbound) (configgen.Outbound, error)
+		}); ok {
+			var err error
+			in.Active, err = provider.PrepareNode(ctx, in.Active)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	groups := map[string]store.PolicyGroup{}
 	for _, g := range d.Groups {
 		if strings.TrimSpace(g.ExitCountry) != "" {
@@ -562,8 +675,35 @@ func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d
 		}
 		return nil
 	}
-	if err := collect(d.Settings.ActiveGroup); err != nil {
-		return err
+	if d.Settings.ActiveGroup != "" {
+		if err := collect(d.Settings.ActiveGroup); err != nil {
+			return err
+		}
+	}
+	for i := range in.Rules {
+		ob := in.Rules[i].Outbound
+		switch {
+		case strings.HasPrefix(ob, configgen.PolicyTargetPrefix):
+			gid := strings.TrimPrefix(ob, configgen.PolicyTargetPrefix)
+			if _, exists := groups[gid]; !exists {
+				slog.Warn("规则引用的策略组已不存在，已回退到默认代理", "规则", in.Rules[i].Name, "策略组", gid)
+				in.Rules[i].Outbound = configgen.TagProxy
+				continue
+			}
+			if err := collect(gid); err != nil {
+				return err
+			}
+		case strings.HasPrefix(ob, configgen.NodeTargetPrefix):
+			nid := strings.TrimPrefix(ob, configgen.NodeTargetPrefix)
+			if _, exists := nodes[nid]; !exists {
+				slog.Warn("规则引用的固定节点已不存在，已回退到默认代理", "规则", in.Rules[i].Name, "节点", nid)
+				in.Rules[i].Outbound = configgen.TagProxy
+				continue
+			}
+			if err := collect(nid); err != nil {
+				return err
+			}
+		}
 	}
 	if len(needed) > 256 {
 		return fmt.Errorf("策略组成员过多，最多支持 256 个节点")
@@ -624,10 +764,12 @@ func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d
 	}
 	slices.SortFunc(prepared, func(a, b configgen.PolicyNode) int { return strings.Compare(a.ID, b.ID) })
 	in.PolicyNodes, in.ActivePolicy = prepared, d.Settings.ActiveGroup
-	if len(prepared) > 0 {
-		in.Active = prepared[0].Outbound
-	} else {
-		in.Active.AllowInsecure = false
+	if d.Settings.ActiveGroup != "" {
+		if len(prepared) > 0 {
+			in.Active = prepared[0].Outbound
+		} else {
+			in.Active.AllowInsecure = false
+		}
 	}
 	return nil
 }
@@ -678,7 +820,7 @@ func (s *Service) SetPolicy(groupID, member string, activate bool) <-chan struct
 					if previous == "" && len(g.Members) > 0 {
 						previous = g.Members[0]
 					}
-					reconnect = previous != member && policyDependsOn(d.Groups, d.Settings.ActiveGroup, groupID)
+					reconnect = previous != member && routingDependsOnPolicy(d, d.Groups, d.Settings.ActiveGroup, groupID)
 					g.Selected = member
 					changed = true
 				}
@@ -757,6 +899,26 @@ func policyDependsOn(groups []store.PolicyGroup, root, target string) bool {
 		return false
 	}
 	return visit(root)
+}
+
+func routingDependsOnPolicy(d store.Data, groups []store.PolicyGroup, activeGroup, target string) bool {
+	if policyDependsOn(groups, activeGroup, target) {
+		return true
+	}
+	for _, ob := range d.Settings.SceneRoutes {
+		if gid, ok := strings.CutPrefix(ob, configgen.PolicyTargetPrefix); ok && policyDependsOn(groups, gid, target) {
+			return true
+		}
+	}
+	for _, r := range d.Rules {
+		if !r.Enabled {
+			continue
+		}
+		if gid, ok := strings.CutPrefix(r.Outbound, configgen.PolicyTargetPrefix); ok && policyDependsOn(groups, gid, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestPolicy 探测本组（含嵌套分组）中去重后的 TCP 节点。
@@ -898,7 +1060,7 @@ func (s *Service) PinPolicyGroup(groupID, memberID string) <-chan struct{} {
 			fail("刷新策略组状态失败")
 			return
 		}
-		if snap.Phase == PhaseConnected && d.Settings.RoutingMode != "direct" && policyDependsOn(d.Groups, d.Settings.ActiveGroup, groupID) {
+		if snap.Phase == PhaseConnected && d.Settings.RoutingMode != "direct" && routingDependsOnPolicy(d, d.Groups, d.Settings.ActiveGroup, groupID) {
 			if pinner, ok := s.engine.(interface{ SetPolicyPin(string, string) bool }); ok && pinner.SetPolicyPin(groupID, targetTag) {
 				return
 			}
