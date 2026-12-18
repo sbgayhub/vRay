@@ -91,7 +91,14 @@ func (s *System) Set(key string, value []byte) error {
 		return err
 	}
 	m[key] = base64.StdEncoding.EncodeToString(sealed)
-	return s.writeSealed(m)
+	if err := s.writeSealed(m); err != nil {
+		return err
+	}
+	// 较大的值替换先前的内联值时，必须删除平台凭据库中的旧副本，否则 Get 会优先读到过期旧值。
+	if err := s.platform.Delete(key); err != nil && !errors.Is(err, mygo.ErrSecretNotFound) && !errors.Is(err, errors.ErrUnsupported) {
+		return fmt.Errorf("凭据：清理系统凭据库中的旧值 %q 失败：%w", key, err)
+	}
+	return nil
 }
 
 // Get 读取 key 的值。

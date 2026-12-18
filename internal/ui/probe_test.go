@@ -149,7 +149,11 @@ func TestNodesRowUsesStoredOutbound(t *testing.T) {
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
+	if err := tr.Click("reality"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
 	if !tr.HasText("jp.example.com") {
-		t.Fatal("the row does not show the stored address")
+		t.Fatal("the detail drawer does not show the stored address")
 	}
 }

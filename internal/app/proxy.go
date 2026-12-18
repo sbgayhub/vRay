@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/sbgayhub/vray/internal/core/effects"
+	"github.com/sbgayhub/vray/internal/devnet"
 	"github.com/sbgayhub/vray/internal/sysproxy"
 )
 
@@ -73,8 +74,8 @@ func (p *proxyLayer) Restore(e effects.Entry) error {
 // 只由显式的用户操作调用（在系统代理模式下连接），绝不从每帧绘制中调用。
 func (s *Service) ApplySystemProxy(host string, port int) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	layer, ok := s.systemProxy.(*proxyLayer)
-	s.mu.Unlock()
 
 	if !ok {
 		// 没有平台层：无需变更，也无需失败。
@@ -89,8 +90,14 @@ func (s *Service) ApplySystemProxy(host string, port int) error {
 // 它本身绝不能获取 mu，否则连接路径会自锁。
 func (s *Service) applySystemProxyLocked(layer *proxyLayer, host string, port int) error {
 	j := s.effectsLocked()
+	bypass := sysproxy.BypassDefault
+	if d, err := s.store.Load(); err == nil && d.Settings.DevNet != nil && d.Settings.DevNet.Enabled {
+		customNICs := devnet.CustomInterfacesFromExtras(d.Settings.DevNet.Extras)
+		plan := devnet.Compile(*d.Settings.DevNet, devnet.ProbeLocal(customNICs...))
+		bypass = devnet.WinINETBypass(sysproxy.BypassDefault, plan)
+	}
 	entry, err := layer.Enable(sysproxy.Settings{
-		Host: host, Port: port, Bypass: sysproxy.BypassDefault,
+		Host: host, Port: port, Bypass: bypass,
 	})
 	if err != nil {
 		return err

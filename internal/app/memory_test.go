@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/core/apiclient"
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -126,9 +128,7 @@ func TestWindowVisibilityChoosesSamplingInterval(t *testing.T) {
 		}
 		deadline := time.Now().Add(time.Second)
 		for {
-			sampler.mu.Lock()
-			got := sampler.interval
-			sampler.mu.Unlock()
+			got := sampler.Interval()
 			if got == want {
 				break
 			}
@@ -137,5 +137,47 @@ func TestWindowVisibilityChoosesSamplingInterval(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+func TestRealEngineReadsStatsInProcessWithoutAPIPort(t *testing.T) {
+	p := paths.Paths{Root: t.TempDir()}
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	db := store.NewFile(p.DB())
+	settings := store.DefaultSettings()
+	settings.MixedPort = freePort(t)
+	if err := db.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	engine := xcore.New()
+	defer engine.Stop()
+	svc := New(NewState(Snapshot{Phase: PhaseIdle}), db, NewMemSecrets(), engine, p)
+	profile := testProfile()
+	profile.Address = "127.0.0.1"
+	if err := svc.AddTestProfile(profile, "password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if svc.state.Snapshot().CoreVer == "" {
+		t.Fatal("CoreVer was not populated from embedded Xray")
+	}
+	if err := svc.connectForTest(""); err != nil {
+		t.Fatal(err)
+	}
+	defer svc.disconnectForTest()
+	if svc.apiPort != 0 || svc.statsClient != nil {
+		t.Fatalf("expected zero loopback gRPC port in default mode, got apiPort=%d client=%v", svc.apiPort, svc.statsClient)
+	}
+	up := configgen.Name(configgen.ScopeOutbound, configgen.TagProxy, configgen.DirUplink)
+	counters, err := engine.Counters(context.Background(), []string{up}, false)
+	if err != nil {
+		t.Fatalf("in-process Counters failed: %v", err)
+	}
+	if _, ok := counters[up]; !ok {
+		t.Fatalf("missing counter %q in %+v", up, counters)
 	}
 }

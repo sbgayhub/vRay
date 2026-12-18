@@ -219,3 +219,110 @@ func TestPoliciesUseRealMembersAndPreserveFallbackPriority(t *testing.T) {
 		})
 	}
 }
+
+func TestPolicyFixedTypeAndRuntimeBalancerPinning(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	a, b := policyRelay(t, "first", &healthy), policyRelay(t, "second", &healthy)
+
+	// 1. "fixed" 固定出口类型始终锁定到指定成员
+	portFixed := freePort(t)
+	inFixed := configgen.Input{
+		Active: a, Mode: configgen.ModeLocalProxy, ActivePolicy: "gf",
+		Settings:     configgen.Settings{MixedPort: portFixed, LogLevel: "none"},
+		PolicyNodes:  []configgen.PolicyNode{{ID: "a", Outbound: a}, {ID: "b", Outbound: b}},
+		PolicyGroups: []configgen.PolicyGroup{{ID: "gf", Name: "fixed-group", Type: "fixed", Selected: "b", Members: []string{"a", "b"}}},
+	}
+	rawFixed, _, err := configgen.Build(inFixed)
+	if err != nil {
+		t.Fatalf("Build fixed: %v", err)
+	}
+	ef := New()
+	if err := ef.Start(rawFixed); err != nil {
+		t.Fatalf("Start fixed: %v", err)
+	}
+	defer ef.Stop()
+	proxyFixed, _ := url.Parse("http://127.0.0.1:" + strconv.Itoa(portFixed))
+	trFixed := &http.Transport{Proxy: http.ProxyURL(proxyFixed), DisableKeepAlives: true}
+	defer trFixed.CloseIdleConnections()
+	cliFixed := &http.Client{Transport: trFixed, Timeout: 2 * time.Second}
+	for range 3 {
+		resp, err := cliFixed.Get("http://policy-target.invalid/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(body) != "second" {
+			t.Fatalf("fixed policy routed to %q, want second", string(body))
+		}
+	}
+
+	// 2. load-balance 自动策略组可在运行期通过 SetPolicyPin 零重启锁定到单个固定出口，解除后恢复轮询
+	portLB := freePort(t)
+	inLB := configgen.Input{
+		Active: a, Mode: configgen.ModeLocalProxy, ActivePolicy: "glb",
+		Settings:     configgen.Settings{MixedPort: portLB, LogLevel: "none", ProbeURL: "http://policy-probe.invalid/", ProbeInterval: "1s"},
+		PolicyNodes:  []configgen.PolicyNode{{ID: "a", Outbound: a}, {ID: "b", Outbound: b}},
+		PolicyGroups: []configgen.PolicyGroup{{ID: "glb", Name: "lb-group", Type: "load-balance", Members: []string{"a", "b"}, Pinned: "b"}},
+	}
+	rawLB, _, err := configgen.Build(inLB)
+	if err != nil {
+		t.Fatalf("Build pinned lb: %v", err)
+	}
+	elb := New()
+	if err := elb.Start(rawLB); err != nil {
+		t.Fatalf("Start pinned lb: %v", err)
+	}
+	defer elb.Stop()
+	if exits := elb.PolicyExits(); exits.Source != "pinned" || len(exits.Nodes) != 1 || exits.Nodes[0].ID != "b" {
+		t.Fatalf("initial pinned exit = %+v, want pinned b", exits)
+	}
+	proxyLB, _ := url.Parse("http://127.0.0.1:" + strconv.Itoa(portLB))
+	trLB := &http.Transport{Proxy: http.ProxyURL(proxyLB), DisableKeepAlives: true}
+	defer trLB.CloseIdleConnections()
+	cliLB := &http.Client{Transport: trLB, Timeout: 2 * time.Second}
+	for range 4 {
+		resp, err := cliLB.Get("http://policy-target.invalid/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(body) != "second" {
+			t.Fatalf("pinned load-balance leaked to %q, want second", string(body))
+		}
+	}
+	// 热切换到节点 a，不重启内核
+	if !elb.SetPolicyPin("glb", configgen.PolicyNodePrefix+"a") {
+		t.Fatal("SetPolicyPin to node a failed")
+	}
+	for range 3 {
+		resp, err := cliLB.Get("http://policy-target.invalid/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(body) != "first" {
+			t.Fatalf("hot-pinned load-balance used %q, want first", string(body))
+		}
+	}
+	// 解除固定后恢复负载均衡轮询
+	if !elb.SetPolicyPin("glb", "") {
+		t.Fatal("SetPolicyPin clear failed")
+	}
+	seen := map[string]int{}
+	for range 4 {
+		resp, err := cliLB.Get("http://policy-target.invalid/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		seen[string(body)]++
+	}
+	if seen["first"] == 0 || seen["second"] == 0 {
+		t.Fatalf("unpinned load-balance did not resume balancing: %v", seen)
+	}
+}

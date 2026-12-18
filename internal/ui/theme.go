@@ -50,7 +50,8 @@ func viewTheme(base *ui.Theme, preference string) ui.Theme {
 	t.FontSize, t.Font = base.FontSize, base.Font
 	applyAccent(&t, base.Accent, base.AccentText)
 	t.Inverse, t.InverseText = t.Text, t.Background
-	t.Scrollbar = t.TextMuted.Alpha(0.45)
+	t.ScrollbarWidth = overlayScrollbarWidth
+	t.Scrollbar = ui.Transparent
 	t.Radius = 10
 	return t
 }
@@ -82,14 +83,20 @@ func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, stri
 	if len(accent) == 7 && accent[0] == '#' {
 		applyAccent(&t, ui.Hex(accent), ui.RGB(255, 255, 255))
 	}
+	t.ScrollbarWidth = overlayScrollbarWidth
+	t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 	if c.Preferences().HighContrast {
 		t = *c.Theme()
+		t.ScrollbarWidth = overlayScrollbarWidth
+		t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 		material = "none"
 	}
 	if r.win != nil {
 		prefs := mygo.Theme.Preferences()
 		if prefs.HighContrast {
 			t = *c.Theme()
+			t.ScrollbarWidth = overlayScrollbarWidth
+			t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 			material = "none"
 		}
 		if prefs.ReduceTransparency {

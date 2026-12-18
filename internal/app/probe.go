@@ -267,6 +267,9 @@ func (p *Prober) notify() {
 
 // probeOne 测量一个节点。
 func (p *Prober) probeOne(ctx context.Context, prof store.Profile, timeout time.Duration) Latency {
+	if prof.Protocol == store.ProtoHysteria2 || prof.Protocol == "hysteria" {
+		return Latency{State: LatencySkipped, Error: "Hysteria2 使用 QUIC/UDP，不支持 TCP 握手测速"}
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

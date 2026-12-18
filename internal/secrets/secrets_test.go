@@ -132,6 +132,29 @@ func TestShrinkingValueMovesBackInline(t *testing.T) {
 	}
 }
 
+// 较小的值之后变大超过内联上限时，平台存储中的旧值会被清除，Get 返回新密封值。
+func TestGrowingValueRemovesStaleInlineCopy(t *testing.T) {
+	k, p := newTestKeeper(t)
+	small := []byte("https://sub.example.com/short")
+	if err := k.Set("k", small); err != nil {
+		t.Fatalf("Set small: %v", err)
+	}
+	big := []byte("https://sub.example.com/long?token=" + strings.Repeat("x", MaxInline+64))
+	if err := k.Set("k", big); err != nil {
+		t.Fatalf("Set big: %v", err)
+	}
+	if _, ok := p.m["k"]; ok {
+		t.Fatal("stale inline value remained in platform store after growing past MaxInline")
+	}
+	got, err := k.Get("k")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !bytes.Equal(got, big) {
+		t.Fatalf("Get returned stale value (%d bytes, want %d)", len(got), len(big))
+	}
+}
+
 // Delete 会从两个存储中移除值，且不再有任何可读取的内容。
 func TestDeleteRemovesBothStores(t *testing.T) {
 	k, p := newTestKeeper(t)

@@ -136,16 +136,35 @@ func nextRuleID(rules []app.RuleView) string {
 // 以及编辑器。
 func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
+	hitRuleID, _, _ := r.simulateRouteTarget(c, snap)
 
 	ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
 		r.geoRules(c, snap)
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			if textButton(c, "新建规则", primary()).Clicked() {
 				r.ruleF.blankRule()
 			}
+			for _, item := range []struct{ label, filter string }{
+				{"全部", ""},
+				{"代理", "proxy"},
+				{"直连", "direct"},
+				{"拦截", "block"},
+			} {
+				opts := []buttonOption{}
+				if r.ruleFilter == item.filter {
+					opts = append(opts, tinted())
+				}
+				if textButton(c, item.label, opts...).Label("筛选规则 " + item.label).Height(30).FontSize(11.5).Clicked() {
+					r.ruleFilter = item.filter
+				}
+			}
 			ui.Spacer(c)
+			ui.Box(c).Width(230).Children(func() {
+				searchInput(c, "搜索规则", &r.ruleSearch, "搜索规则名称、域名、CIDR 或进程")
+			})
 			ui.Text(c, fmt.Sprintf(tr(c, "共 %d 条，从上到下依次匹配"), len(snap.Rules))).
-				TextColor(t.TextMuted).FontSize(t.Rem(0.85))
+				TextColor(t.TextMuted).FontSize(11.5)
 		})
 		ui.Text(c, tr(c, "修改规则后重新连接生效；从上到下匹配，自定义规则优先于内置国内域名直连。")).FontSize(11).TextColor(t.TextMuted)
 
@@ -155,14 +174,41 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 			return
 		}
 
+		q := strings.ToLower(strings.TrimSpace(r.ruleSearch))
+		type indexedRule struct {
+			idx  int
+			rule app.RuleView
+		}
+		visible := make([]indexedRule, 0, len(snap.Rules))
+		for i, rule := range snap.Rules {
+			if r.ruleFilter != "" && rule.Outbound != r.ruleFilter {
+				continue
+			}
+			if q != "" {
+				hay := strings.ToLower(rule.Name + " " + strings.Join(rule.Domains, " ") + " " +
+					strings.Join(rule.IPs, " ") + " " + rule.Ports + " " + strings.Join(rule.Process, " "))
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			visible = append(visible, indexedRule{idx: i, rule: rule})
+		}
+
+		if len(visible) == 0 {
+			r.emptyState(c, "没有匹配的分流规则", "可以切换出口筛选或清空搜索关键词。")
+			return
+		}
+
 		ui.Column(c).
 			FillWidth().
 			Radius(cardRadius).
 			Background(t.Surface).
+			Border(1, t.Border).
 			Children(func() {
-				for i, rule := range snap.Rules {
-					r.ruleRow(c, i, len(snap.Rules), rule, snap.GeoReady)
-					if i < len(snap.Rules)-1 {
+				for i, item := range visible {
+					c.Key(item.rule.ID)
+					r.ruleRow(c, item.idx, len(snap.Rules), item.rule, snap.GeoReady, hitRuleID == item.rule.ID)
+					if i < len(visible)-1 {
 						ui.Divider(c)
 					}
 				}
@@ -171,39 +217,45 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 }
 
 // ruleRow 表示一条规则：顺序、状态、匹配条件及其操作。
-func (r *Root) ruleRow(c *ui.Context, idx, total int, rule app.RuleView, geoReady bool) {
+func (r *Root) ruleRow(c *ui.Context, idx, total int, rule app.RuleView, geoReady bool, matched bool) {
 	t := c.Theme()
+	rowBg := ui.Transparent
+	if matched {
+		rowBg = t.Accent.Alpha(0.12)
+	}
 
-	ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(2), t.Space(3)).
+	row := ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(12, 16).Background(rowBg).
 		AlignItems(ui.Center).Children(func() {
-		// 显示位置，因为路由器按首个匹配项处理：这个数字体现规则含义，
-		// 并非装饰。
-		ui.Text(c, strconv.Itoa(idx+1)).TextColor(t.TextMuted).
-			FontSize(t.Rem(0.8)).Width(18)
+		ui.Text(c, "#"+strconv.Itoa(idx+1)).FontFeatures("tnum").Bold().TextColor(t.TextMuted).
+			FontSize(12).Width(28).Shrink(0)
 
-		// Enabled 是复选框，因此一次点击即可切换一个状态。
-		on := rule.Enabled
-		if ui.Checkbox(c, &on, "").Changed() {
-			r.svc.SetRuleEnabled(rule.ID, on)
+		if toggleSwitch(c, "启用规则 "+rule.Name, rule.Enabled, false) {
+			r.svc.SetRuleEnabled(rule.ID, !rule.Enabled)
 		}
 
-		ui.Column(c).Gap(1).Children(func() {
-			ui.Text(c, rule.Name).Bold()
-			ui.Text(c, ruleSummary(rule)).TextColor(t.TextMuted).FontSize(t.Rem(0.8)).
-				MaxLines(2)
+		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+			nameText := rule.Name
+			if strings.TrimSpace(nameText) == "" {
+				nameText = tr(c, "未命名规则")
+			}
+			ui.Text(c, nameText).Bold().FontSize(13.5).SingleLine().Tooltip(nameText)
+			r.ruleMatcherChips(c, rule)
+			if rule.Problem != "" {
+				ui.Text(c, rule.Problem).TextColor(t.Danger).FontSize(11).MaxLines(2)
+			}
 		})
 
-		ui.Spacer(c)
-
-		if rule.Problem != "" {
-			ui.Text(c, rule.Problem).TextColor(t.Danger).FontSize(t.Rem(0.8)).MaxLines(2)
-		}
 		if rule.Enabled && !geoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: rule.Domains, IPs: rule.IPs}) {
-			ui.Text(c, tr(c, "等待规则库")).FontSize(11).TextColor(t.Warning)
+			pillBadge(c, "等待规则库", t.Warning)
 		}
 
-		ui.Text(c, outboundLabel(rule.Outbound)).TextColor(accentForeground(t)).
-			FontSize(t.Rem(0.8))
+		obInk := accentForeground(t)
+		if rule.Outbound == configgen.TagDirect {
+			obInk = t.Success
+		} else if rule.Outbound == configgen.TagBlock {
+			obInk = t.Danger
+		}
+		pillBadge(c, outboundLabel(rule.Outbound), obInk)
 
 		upOptions, downOptions := []buttonOption{}, []buttonOption{}
 		if idx == 0 {
@@ -212,17 +264,54 @@ func (r *Root) ruleRow(c *ui.Context, idx, total int, rule app.RuleView, geoRead
 		if idx == total-1 {
 			downOptions = append(downOptions, disabled())
 		}
-		if textButton(c, "↑", upOptions...).Clicked() {
+		if textButton(c, "↑", upOptions...).Height(28).FontSize(11).Clicked() {
 			r.svc.MoveRule(rule.ID, true)
 		}
-		if textButton(c, "↓", downOptions...).Clicked() {
+		if textButton(c, "↓", downOptions...).Height(28).FontSize(11).Clicked() {
 			r.svc.MoveRule(rule.ID, false)
 		}
-		if textButton(c, "编辑").Clicked() {
+		if textButton(c, "编辑").Height(28).FontSize(11).Clicked() {
 			r.editRule(rule)
 		}
-		if textButton(c, "删除").Clicked() {
+		if textButton(c, "删除", dangerous()).Height(28).FontSize(11).Clicked() {
 			r.svc.DeleteRule(rule.ID)
+		}
+	})
+	if !rule.Enabled {
+		row.Opacity(0.62)
+	}
+}
+
+func (r *Root) ruleMatcherChips(c *ui.Context, rule app.RuleView) {
+	t := c.Theme()
+	type chip struct{ tag, val string }
+	var chips []chip
+	if len(rule.Domains) > 0 {
+		chips = append(chips, chip{"域名", firstN(rule.Domains, 3)})
+	}
+	if len(rule.IPs) > 0 {
+		chips = append(chips, chip{"IP", firstN(rule.IPs, 2)})
+	}
+	if rule.Ports != "" {
+		chips = append(chips, chip{"端口", rule.Ports})
+	}
+	if len(rule.Process) > 0 {
+		chips = append(chips, chip{"进程", firstN(rule.Process, 2)})
+	}
+	if len(rule.Networks) > 0 {
+		chips = append(chips, chip{"协议", strings.ToUpper(strings.Join(rule.Networks, "/"))})
+	}
+	if len(chips) == 0 {
+		ui.Text(c, tr(c, "没有匹配条件，不会生效")).FontSize(11).TextColor(t.Warning)
+		return
+	}
+	ui.Row(c).FillWidth().Gap(5).Wrap().Children(func() {
+		for _, ch := range chips {
+			ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
+				Background(t.Background.Alpha(0.55)).Border(1, t.Border.Alpha(0.75)).Children(func() {
+				ui.Text(c, tr(c, ch.tag)).Bold().FontSize(10.5).TextColor(t.TextMuted)
+				ui.Text(c, ch.val).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.Text)
+			})
 		}
 	})
 }
@@ -325,7 +414,7 @@ func (r *Root) ruleDialog(c *ui.Context) {
 				height = r.popupLayoutHeight
 				fieldHeight = max(130, height-220)
 			}
-			ui.Scroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
+			r.vScroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
 				ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
 					form.FieldGroup(c, tr(c, "名称"), form.FieldGroupOptions{Help: tr(c, "只用于列表显示")},
 						func() {

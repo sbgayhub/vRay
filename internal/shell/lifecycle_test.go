@@ -9,14 +9,14 @@ import (
 func TestQuitFlagControlsClose(t *testing.T) {
 	l := &Lifecycle{closeHides: true}
 
-	if l.quitting {
+	if l.quitting.Load() {
 		t.Fatal("a fresh lifecycle reports quitting")
 	}
 
 	// 托盘的 Quit 项会在关闭前设置标志。
 	ptr := l.QuittingPtr()
-	*ptr = true
-	if !l.quitting {
+	ptr.Store(true)
+	if !l.quitting.Load() {
 		t.Fatal("marking the flag did not register")
 	}
 }
@@ -53,7 +53,7 @@ func TestQuitWorkRunsOnce(t *testing.T) {
 func TestQuitWorkWithoutCallback(t *testing.T) {
 	l := &Lifecycle{}
 	l.runQuitWork()
-	if !l.quitRan {
+	if !l.quitRan.Load() {
 		t.Fatal("the run guard did not engage")
 	}
 }

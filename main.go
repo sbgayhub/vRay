@@ -3,9 +3,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
@@ -37,6 +41,19 @@ func main() {
 
 	sound.SetEnabled(false)
 	// 本地化目录由 locales 包内嵌并注册。
+
+	// 单实例保护：在解析路径或执行 RecoverEffects 之前抢占实例锁，
+	// 防止第二次双击启动误把运行中实例的 effects.json 当作崩溃遗留回滚。
+	// 若显式设置了 VRAY_DATA（如自动化冒烟测试），按数据目录隔离锁名。
+	lockName := "vRay"
+	if customData := strings.TrimSpace(os.Getenv("VRAY_DATA")); customData != "" {
+		sum := sha256.Sum256([]byte(filepath.Clean(customData)))
+		lockName = "vRay-" + hex.EncodeToString(sum[:6])
+	}
+	mygo.App.SetName(lockName)
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 
 	// 默认使用当前用户的标准数据目录；便携模式、VRAY_DATA 覆盖和旧目录
 	// 迁移都由 paths 包统一处理。
@@ -176,6 +193,31 @@ func main() {
 			if err := svc.RestoreEffects(); err != nil {
 				slog.Error("退出时还原系统变更失败", "错误", err)
 			}
+			if err := engine.Stop(); err != nil {
+				slog.Error("退出时停止内核失败", "错误", err)
+			}
+		})
+
+		// 二次启动或 vray:// URL 唤起时恢复主窗口并导入链接。
+		mygo.App.OnSecondInstance(func(args []string, _ string) {
+			mygo.RunOnMain(func() {
+				win.Show()
+				win.Focus()
+			})
+			for _, arg := range args {
+				if isShareOrSubArg(arg) {
+					svc.ImportText(strings.TrimSpace(arg))
+				}
+			}
+		})
+		mygo.App.OnOpenURL(func(rawURL string) {
+			mygo.RunOnMain(func() {
+				win.Show()
+				win.Focus()
+			})
+			if isShareOrSubArg(rawURL) {
+				svc.ImportText(strings.TrimSpace(rawURL))
+			}
 		})
 
 		tray, err := shell.NewTray(win, svc, life.QuittingPtr())
@@ -196,7 +238,8 @@ func main() {
 		// 两者显示的阶段始终一致。
 		updates := make(chan struct{}, 1)
 		stopped := make(chan struct{})
-		mygo.App.OnQuit(func() { close(stopped) })
+		var stopOnce sync.Once
+		mygo.App.OnQuit(func() { stopOnce.Do(func() { close(stopped) }) })
 		st.SetOnChange(func() {
 			win.Invalidate()
 			select {
@@ -237,4 +280,14 @@ func main() {
 func fatal(msg string, err error) {
 	slog.Error(msg, "错误", err)
 	os.Exit(1)
+}
+
+func isShareOrSubArg(arg string) bool {
+	s := strings.ToLower(strings.TrimSpace(arg))
+	for _, prefix := range []string{"vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "https://", "http://"} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
 }

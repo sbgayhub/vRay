@@ -46,6 +46,12 @@ func (s *policyCounterSource) Counters(ctx context.Context, names []string, rese
 	}
 	s.ready = true
 	if len(deltas) > 0 {
+		for _, delta := range deltas {
+			if delta.Upload > 0 || delta.Download > 0 {
+				s.service.trafficDirty.Store(true)
+				break
+			}
+		}
 		s.service.state.Update(func(sn *Snapshot) {
 			if sn.Usage == nil {
 				sn.Usage = map[string]store.Transfer{}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -20,11 +19,11 @@ import (
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/core/effects"
 	"github.com/sbgayhub/vray/internal/core/logs"
+	"github.com/sbgayhub/vray/internal/devnet"
 	"github.com/sbgayhub/vray/internal/geo"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/secrets"
 	"github.com/sbgayhub/vray/internal/store"
-	"github.com/sbgayhub/vray/internal/suburl"
 )
 
 // Engine 是服务所需的内核能力；真实实现是 internal/core.Engine，
@@ -59,8 +58,10 @@ type Service struct {
 	addresses          map[string]string
 	noResolve          bool
 	inspectCancel      context.CancelFunc
+	batchInspectCancel context.CancelFunc
 	inspectGeneration  uint64
 	ipRetryAt          time.Time
+	ipFallbackRetryAt  time.Time
 	ipEndpoint         string
 	nodeClient         nodeClientFactory
 	downloadCancel     context.CancelFunc
@@ -77,6 +78,7 @@ type Service struct {
 	postConsentOnce    sync.Once
 	postConsentStart   func()
 	dataRootBusy       atomic.Bool
+	trafficDirty       atomic.Bool
 	state              *State
 	store              store.Store
 	secrets            secrets.Keeper
@@ -106,8 +108,9 @@ type Service struct {
 	stats   StatsSource
 	sampler *Sampler
 	// 只有本服务创建的客户端会随连接关闭。注入的计数源仍归调用方所有。
-	statsClient  *apiclient.Client
-	windowHidden atomic.Bool
+	statsClient      *apiclient.Client
+	statsOwnedEngine bool
+	windowHidden     atomic.Bool
 
 	// noRealStats 阻止服务创建自己的 API 客户端。测试会设置它，
 	// 因为假内核从不启动 API 入站。
@@ -295,11 +298,15 @@ func (s *Service) Load() error {
 		sn.DataRootEditable = s.paths.Editable()
 		sn.DataRootNotice = dataRootNotice(s.paths)
 		sn.GeoReady = s.paths.HasGeoData()
+		if ver, ok := s.engine.(interface{ Version() string }); ok && ver.Version() != "" {
+			sn.CoreVer = ver.Version()
+		}
 	})
 	if !s.noResolve && !consentRequired {
 		s.resolveProfiles(views)
 	}
 	s.configureLogLevel(d.Settings.LogLevel)
+	s.configureProcessTracking(d.Settings.TrackProcesses)
 	return nil
 }
 
@@ -403,6 +410,10 @@ func (s *Service) stopSamplingLocked() {
 }
 
 func (s *Service) closeStatsLocked() {
+	if s.statsOwnedEngine {
+		s.stats = nil
+		s.statsOwnedEngine = false
+	}
 	if s.statsClient != nil {
 		_ = s.statsClient.Close()
 		if s.stats == s.statsClient {
@@ -606,9 +617,15 @@ func (s *Service) connectLocked(profileID string) error {
 	return nil
 }
 
-// attachRealStatsLocked 连接真实 API 客户端。调用方持有 mu，且内核已启动，
-// 因此端口正在监听。
+// attachRealStatsLocked 优先使用同进程内核的内存计数器直读，仅在显式指定了 API 端口时回退到回环 gRPC 客户端。
 func (s *Service) attachRealStatsLocked() {
+	if s.apiPort == 0 {
+		if inProc, ok := s.engine.(StatsSource); ok {
+			s.stats = inProc
+			s.statsOwnedEngine = true
+			return
+		}
+	}
 	port := s.apiPortLocked()
 	if port <= 0 {
 		return
@@ -620,105 +637,6 @@ func (s *Service) attachRealStatsLocked() {
 	}
 	s.stats = client
 	s.statsClient = client
-}
-
-// ImportText 解析分享链接或订阅内容并保存。
-//
-// 它立即返回；结果出现在 Snapshot.ImportAdded 与 Snapshot.ImportProblem。
-func (s *Service) ImportText(text string) {
-	s.Import(ImportInput{Text: text})
-}
-
-// importText 执行实际工作，测试无需轮询即可调用。
-func (s *Service) importText(text string) {
-	if text == "" {
-		s.setImport(0, "粘贴分享链接或订阅内容后再导入")
-		return
-	}
-
-	res := suburl.ParseText(text)
-	if len(res.Profiles) == 0 {
-		msg := "没有可导入的节点"
-		if len(res.Diagnostics) > 0 {
-			msg = res.Diagnostics[0].Message
-		}
-		s.setImport(0, msg)
-		return
-	}
-
-	// 凭据写入是 OS 凭据库 I/O，放在服务锁之外；节点随后在锁内一次
-	// 读-改-写入库，而不是每个节点重写整库。
-	stored, policyNodes, err := s.prepareProfiles(res.Profiles, "")
-	if err != nil {
-		s.setImport(0, "保存节点失败："+TrimDetail(err.Error()))
-		return
-	}
-	s.mu.Lock()
-	d, err := s.store.Load()
-	if err == nil {
-		d.Profiles = append(d.Profiles, stored...)
-		err = s.store.Save(d)
-	}
-	s.mu.Unlock()
-	if err != nil {
-		s.setImport(0, "保存节点失败："+TrimDetail(err.Error()))
-		return
-	}
-	if len(res.Groups) > 0 {
-		if err := s.appendGroups(res.Groups, "local:"+newID(), policyNodes); err != nil {
-			s.setImport(len(res.Profiles), "保存策略组失败")
-			return
-		}
-	}
-	if err := s.Load(); err != nil {
-		s.setImport(0, "读取配置失败："+TrimDetail(err.Error()))
-		return
-	}
-	s.setImport(len(res.Profiles), "")
-}
-
-// prepareProfiles 为每个节点分配 ID、把凭据移入凭据保管器，返回可直接
-// 入库的副本与 名称→ID 映射（供策略组成员引用）。
-//
-// 凭据写入是 OS 凭据库 I/O，必须在服务锁之外进行；整库保存由调用方在
-// 锁内一次完成，逐节点 PutProfile 会把读-改-写放大 N 倍，数百节点的
-// 订阅导入会在锁内阻塞连接与断开数秒。
-func (s *Service) prepareProfiles(profiles []store.Profile, sourceID string) ([]store.Profile, map[string]string, error) {
-	stored := make([]store.Profile, 0, len(profiles))
-	policyNodes := make(map[string]string, len(profiles))
-	for i := range profiles {
-		p := profiles[i]
-		p.ID = newID()
-		if sourceID != "" {
-			p.SourceID = sourceID
-		}
-		policyNodes[p.Name] = p.ID
-		p.RawOutbound = withoutOutboundSecret(p.RawOutbound)
-		if p.SecretRef != "" {
-			key := "profile/" + p.ID + "/secret"
-			if err := s.secrets.Set(key, []byte(p.SecretRef)); err != nil {
-				return nil, policyNodes, err
-			}
-			p.SecretRef = key
-		}
-		stored = append(stored, p)
-	}
-	return stored, policyNodes, nil
-}
-
-// appendGroups 在服务锁内把合并后的策略组写入存储并刷新快照。
-func (s *Service) appendGroups(groups []store.PolicyGroup, sourceKey string, policyNodes map[string]string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.store.Load()
-	if err == nil {
-		d.Groups = mergePolicyGroups(d.Groups, groups, sourceKey, policyNodes)
-		err = s.store.Save(d)
-	}
-	if err != nil {
-		return err
-	}
-	return s.Load()
 }
 
 // setImport 记录最近一次导入的结果。
@@ -821,7 +739,7 @@ func (s *Service) saveMode(mode string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch mode {
-	case "system-proxy", "tun", "direct":
+	case "system-proxy", "local-proxy", "tun":
 	default:
 		s.setProblem("SETTINGS_INVALID", "不支持的代理模式", nil)
 		return false
@@ -878,22 +796,58 @@ func (s *Service) buildInputWithRules(
 			MixedPort:            set.MixedPort,
 			LogLevel:             set.LogLevel,
 			ProbeURL:             set.ProbeURL,
-			APIPort:              s.apiPortLocked(),
 			// 只有 geo 数据文件存在时才生成 geo 规则；否则构建会报告
 			// 警告并使用字面范围。
 			GeoReady: s.paths.HasGeoData(),
 		},
 	}
-	// DNS 上游只接受 IP 形式：主机名上游可能经由它自己供给的隧道解析
-	//（计划 P11）。
 	in.Settings.DNSServers = defaultDNS()
-	// 两个本地辅助入站都需要空闲端口；5353 和固定 API 端口在实践中冲突
-	// 频繁，足以导致启动失败。
-	in.Settings.DNSPort = s.dnsPortLocked()
-	in.Settings.APIPort = s.apiPortLocked()
+	// 同进程引擎支持直接从内存读取流量统计时，不再默认开启无鉴权的本地 API 监听与未使用的本地 DNS 端口。
+	if s.apiPort > 0 {
+		in.Settings.APIPort = s.apiPort
+	} else if _, inProc := s.engine.(StatsSource); !inProc {
+		in.Settings.APIPort = s.apiPortLocked()
+	}
+	if s.dnsPort > 0 {
+		in.Settings.DNSPort = s.dnsPort
+	}
+	if set.DevNet != nil && set.DevNet.Enabled {
+		customNICs := devnet.CustomInterfacesFromExtras(set.DevNet.Extras)
+		plan := devnet.Compile(*set.DevNet, devnet.ProbeLocal(customNICs...))
+		if len(plan.XrayDomains) > 0 || len(plan.XrayIPs) > 0 {
+			splits := make([]configgen.DevNetSplitDNS, 0, len(plan.SplitDNS))
+			for _, sp := range plan.SplitDNS {
+				splits = append(splits, configgen.DevNetSplitDNS{Server: sp.Server, Domains: sp.Domains})
+			}
+			in.DevNet = &configgen.DevNetOverlay{
+				Domains:  plan.XrayDomains,
+				IPs:      plan.XrayIPs,
+				LocalDNS: plan.LocalDNSDomain,
+				SplitDNS: splits,
+			}
+		}
+	}
 	return in
 }
 
+// ProbeDevNet 返回本机实时探测到的异地组网、容器网桥与企业 VPN 接口。
+func (s *Service) ProbeDevNet() []devnet.DetectedNetwork {
+	snap := s.state.Snapshot()
+	customNICs := devnet.CustomInterfacesFromExtras(snap.Settings.DevNet.Extras)
+	return devnet.ProbeLocal(customNICs...)
+}
+
+// DevNetEnvSnippet 生成包含当前混合端口与开发者放行 NO_PROXY 的终端环境变量命令。
+func (s *Service) DevNetEnvSnippet(shell string) string {
+	snap := s.state.Snapshot()
+	customNICs := devnet.CustomInterfacesFromExtras(snap.Settings.DevNet.Extras)
+	plan := devnet.Compile(snap.Settings.DevNet, devnet.ProbeLocal(customNICs...))
+	port := snap.Settings.MixedPort
+	if port <= 0 {
+		port = 2080
+	}
+	return devnet.EnvSnippet(shell, "127.0.0.1", port, plan)
+}
 func defaultTunName() string { return "utun7" }
 
 // dnsPortLocked 为本地 DNS 入站返回一个空闲端口。
@@ -982,50 +936,6 @@ func TrimDetail(s string) string {
 
 var _ Engine = (*xcore.Engine)(nil)
 
-// ProfileEdit 是节点可编辑的部分，由编辑对话框收集。
-type ProfileEdit struct {
-	ID       string
-	Name     string
-	Address  string
-	Port     int
-	Favorite bool
-}
-
-// EditProblem 是一个无法保存的字段，以用户需要修复的控件为键。对话框把
-// 消息渲染在该控件下方并禁用保存，从而在进入存储前拦截坏节点。
-type EditProblem struct {
-	Field   string // 字段：name | address | port | publicKey
-	Message string
-}
-
-// EditProblems 返回编辑内容相对已存储节点的全部问题。空结果表示可以保存。
-//
-// 公钥不可编辑：它来自分享链接并保存在出站配置中。缺少公钥的 REALITY
-// 节点根本无法连接，因此对话框没有有用的补救办法；诚实的做法是拒绝
-// 保存并说明原因，而不是存下一个稍后以 TLS 错误失败的节点。
-func EditProblems(e ProfileEdit, stored store.Profile) []EditProblem {
-	var out []EditProblem
-	if strings.TrimSpace(e.Name) == "" {
-		out = append(out, EditProblem{"name", "名称不能为空"})
-	}
-	if strings.TrimSpace(e.Address) == "" {
-		out = append(out, EditProblem{"address", "地址不能为空"})
-	}
-	if e.Port <= 0 || e.Port > 65535 {
-		out = append(out, EditProblem{"port", "端口需在 1–65535 之间"})
-	}
-	if strings.EqualFold(string(stored.Protocol), "vless") {
-		var o configgen.Outbound
-		if len(stored.RawOutbound) > 0 {
-			_ = json.Unmarshal(stored.RawOutbound, &o)
-		}
-		if o.Security == "reality" && strings.TrimSpace(o.PublicKey) == "" {
-			out = append(out, EditProblem{"publicKey", "REALITY 节点缺少公钥（pbk），无法连接"})
-		}
-	}
-	return out
-}
-
 // Prober 返回延迟探测器，首次使用时创建。
 //
 // 视图通过它读取结果，自己从不拨号，因为一帧绝不能阻塞。
@@ -1108,100 +1018,6 @@ func (s *Service) Profile(id string) (store.Profile, bool) {
 	return p, true
 }
 
-// SaveProfile 把节点可编辑字段写回存储。
-//
-// 只改动这些字段：节点的协议、凭据和出站细节来自分享链接或订阅；
-// 用手工表单重写它们，正是把可用节点变成坏节点的方式。
-func (s *Service) SaveProfile(e ProfileEdit) {
-	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-
-		d, err := s.store.Load()
-		if err != nil {
-			s.setProblem("STORE_ERROR", "读取配置失败", err)
-			return
-		}
-		idx := -1
-		for i := range d.Profiles {
-			if d.Profiles[i].ID == e.ID {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			s.setProblem("NO_PROFILE", "找不到该节点", nil)
-			return
-		}
-
-		p := d.Profiles[idx]
-		p.Name = e.Name
-		p.Address = e.Address
-		p.Port = e.Port
-		p.Favorite = e.Favorite
-		p.UpdatedAt = time.Now()
-		p.RawOutbound = withoutOutboundSecret(p.RawOutbound)
-		if err := s.store.PutProfile(p); err != nil {
-			s.setProblem("STORE_ERROR", "保存节点失败", err)
-			return
-		}
-		if err := s.Load(); err != nil {
-			s.setProblem("STORE_ERROR", "读取配置失败", err)
-		}
-	}()
-}
-
-// DeleteProfiles 删除节点及其凭据。
-func (s *Service) DeleteProfiles(ids []string) {
-	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		snap := s.state.Snapshot()
-		for _, id := range ids {
-			if id == snap.Active && snap.Phase == PhaseConnected {
-				s.setProblem("NODE_IN_USE", "请先断开当前节点再删除", nil)
-				return
-			}
-		}
-
-		d, err := s.store.Load()
-		if err != nil {
-			s.setProblem("STORE_ERROR", "读取配置失败", err)
-			return
-		}
-		drop := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			drop[id] = true
-		}
-		kept := make([]store.Profile, 0, len(d.Profiles))
-		refs := []string{}
-		for _, profile := range d.Profiles {
-			if drop[profile.ID] {
-				refs = append(refs, profile.SecretRef)
-			} else {
-				kept = append(kept, profile)
-			}
-		}
-		d.Profiles = kept
-		if drop[d.Settings.ActiveProfile] {
-			d.Settings.ActiveProfile = ""
-		}
-		// 先提交列表与选中项，再移除凭据。
-		if err := s.store.Save(d); err != nil {
-			s.setProblem("STORE_ERROR", "删除节点失败", err)
-			return
-		}
-		for _, ref := range refs {
-			if ref != "" {
-				_ = s.secrets.Delete(ref)
-			}
-		}
-		if err := s.Load(); err != nil {
-			s.setProblem("STORE_ERROR", "读取配置失败", err)
-		}
-	}()
-}
-
 // setProblem 记录问题但不改变连接阶段：这些操作发生时内核可能正在运行，
 // 切到 Failed 会错误地暗示隧道已断开。
 func (s *Service) setProblem(code, message string, cause error) {
@@ -1230,6 +1046,12 @@ func (s *Service) configureLogLevel(value string) {
 	defer s.viewMu.RUnlock()
 	if configurable, ok := s.logs.(interface{ SetLevel(logs.Level) }); ok {
 		configurable.SetLevel(logs.ParseLevel(value))
+	}
+}
+
+func (s *Service) configureProcessTracking(enabled bool) {
+	if tracker, ok := s.engine.(interface{ SetTrackProcesses(bool) }); ok {
+		tracker.SetTrackProcesses(enabled)
 	}
 }
 

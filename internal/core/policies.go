@@ -68,6 +68,9 @@ func (e *Engine) PolicyExits() PolicyExits {
 	} else if !route.Balanced {
 		tags = []string{route.Tag}
 		result.Source = "selected"
+	} else if pinned := e.policyPins[route.Tag]; pinned != "" {
+		tags = []string{pinned}
+		result.Source = "pinned"
 	} else if route.Kind == "load-balance" {
 		if _, ok := labels[last]; ok {
 			tags = []string{last}
@@ -155,6 +158,32 @@ func (e *Engine) PolicyHealth() map[string]PolicyHealth {
 	return result
 }
 
+// SetPolicyPin 在不重启内核的情况下将自动策略组锁定到指定出站标签（传空串解除固定）。
+func (e *Engine) SetPolicyPin(groupID, targetTag string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inst == nil || groupID == "" {
+		return false
+	}
+	overrider, ok := e.inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
+	if !ok {
+		return false
+	}
+	balancerTag := "policy:" + groupID
+	if err := overrider.SetOverrideTarget(balancerTag, targetTag); err != nil {
+		return false
+	}
+	if e.policyPins == nil {
+		e.policyPins = map[string]string{}
+	}
+	if targetTag == "" {
+		delete(e.policyPins, balancerTag)
+	} else {
+		e.policyPins[balancerTag] = targetTag
+	}
+	return true
+}
+
 // startPolicies 由运行中的核心持有，并在该核心关闭前停止。
 // 回退逻辑保留声明的优先级，并使用 Xray 的真实 HTTP 探测。
 func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
@@ -165,12 +194,21 @@ func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
 		return
 	}
 	e.policyRoute = config.Policies.Default
+	e.policyPins = map[string]string{}
 	e.connections.mu.Lock()
 	e.connections.policyNodes = map[string]configgen.PolicyLabel{}
 	for _, n := range config.Policies.Nodes {
 		e.connections.policyNodes[n.Tag] = n
 	}
 	e.connections.mu.Unlock()
+	overrider, hasOverrider := inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
+	if hasOverrider {
+		for balancerTag, targetTag := range config.Policies.Pins {
+			if targetTag != "" && overrider.SetOverrideTarget(balancerTag, targetTag) == nil {
+				e.policyPins[balancerTag] = targetTag
+			}
+		}
+	}
 	if len(config.Policies.Fallbacks) == 0 {
 		return
 	}
@@ -178,8 +216,7 @@ func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
 	if !ok {
 		return
 	}
-	overrider, ok := inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
-	if !ok {
+	if !hasOverrider {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -202,6 +239,12 @@ func (e *Engine) startPolicies(inst *core.Instance, raw []byte) {
 				alive[status.OutboundTag] = status.Alive
 			}
 			for _, g := range config.Policies.Fallbacks {
+				e.mu.Lock()
+				pinned := e.policyPins[g.Tag]
+				e.mu.Unlock()
+				if pinned != "" {
+					continue
+				}
 				selected := ""
 				for _, tag := range g.Members {
 					if healthy, known := alive[tag]; healthy || !known {

@@ -19,6 +19,7 @@ type policyGroupEditor struct {
 	id            string
 	name          string
 	kind          string
+	exitCountry   string
 	selected      string
 	query         string
 	memberKind    string
@@ -33,7 +34,7 @@ type policyGroupEditor struct {
 	saving        <-chan struct{}
 
 	membersList                   ui.ListState
-	lastQuery, lastKind           string
+	lastQuery, lastKind, lastExit string
 	lastQueried, lastSelectedOnly bool
 }
 
@@ -51,7 +52,7 @@ func (r *Root) openNewPolicyGroup(snap app.Snapshot) {
 func (r *Root) openEditPolicyGroup(g store.PolicyGroup) {
 	f := &r.policyEditor
 	*f = policyGroupEditor{
-		open: true, id: g.ID, name: g.Name, kind: g.Type, selected: policySelection(g),
+		open: true, id: g.ID, name: g.Name, kind: g.Type, exitCountry: g.ExitCountry, selected: policySelection(g),
 		probeURL: g.URL, interval: strconv.Itoa(max(30, g.Interval)), members: append([]string(nil), g.Members...),
 	}
 	if f.interval == "30" && g.Interval == 0 {
@@ -98,7 +99,8 @@ func (r *Root) syncPolicyEditor(snap app.Snapshot) {
 func (f *policyGroupEditor) edit() app.PolicyGroupEdit {
 	interval, _ := strconv.Atoi(strings.TrimSpace(f.interval))
 	return app.PolicyGroupEdit{
-		ID: f.id, Name: strings.TrimSpace(f.name), Type: f.kind, URL: strings.TrimSpace(f.probeURL),
+		ID: f.id, Name: strings.TrimSpace(f.name), Type: f.kind, ExitCountry: strings.TrimSpace(f.exitCountry),
+		URL:      strings.TrimSpace(f.probeURL),
 		Interval: interval, Members: append([]string(nil), f.members...), Selected: f.selected,
 	}
 }
@@ -108,8 +110,11 @@ func (f *policyGroupEditor) localProblem() string {
 		return "请填写策略组名称"
 	}
 	minimum := 1
-	if f.kind != "select" {
+	if f.kind != "select" && f.kind != "fixed" {
 		minimum = 2
+	}
+	if strings.TrimSpace(f.exitCountry) != "" {
+		minimum = 0
 	}
 	if len(f.members) < minimum {
 		if minimum == 2 {
@@ -120,7 +125,7 @@ func (f *policyGroupEditor) localProblem() string {
 	if len(f.members) > 256 {
 		return "策略组成员过多，最多支持 256 个"
 	}
-	if f.kind != "select" {
+	if f.kind != "select" && f.kind != "fixed" {
 		interval, err := strconv.Atoi(strings.TrimSpace(f.interval))
 		if err != nil || interval < 30 || interval > 86400 {
 			return "探测间隔需在 30–86400 秒之间"
@@ -153,7 +158,7 @@ func (f *policyGroupEditor) toggleMember(id string) {
 		return
 	}
 	f.members = append(f.members, id)
-	if f.kind == "select" && f.selected == "" {
+	if (f.kind == "select" || f.kind == "fixed") && f.selected == "" {
 		f.selected = id
 	}
 }
@@ -180,7 +185,7 @@ func (f *policyGroupEditor) addResults(ids []string) {
 		f.members = append(f.members, id)
 		added++
 	}
-	if f.kind == "select" && f.selected == "" && len(f.members) > 0 {
+	if (f.kind == "select" || f.kind == "fixed") && f.selected == "" && len(f.members) > 0 {
 		f.selected = f.members[0]
 	}
 	if added > 0 {
@@ -203,10 +208,10 @@ func (f *policyGroupEditor) removeResults(ids []string) {
 }
 
 func (f *policyGroupEditor) resetListScroll() {
-	if f.lastQuery != f.query || f.lastKind != f.memberKind ||
+	if f.lastQuery != f.query || f.lastKind != f.memberKind || f.lastExit != f.exitCountry ||
 		f.lastQueried != f.queriedOnly || f.lastSelectedOnly != f.selectedOnly {
 		f.membersList.ScrollTo(0, ui.Start)
-		f.lastQuery, f.lastKind = f.query, f.memberKind
+		f.lastQuery, f.lastKind, f.lastExit = f.query, f.memberKind, f.exitCountry
 		f.lastQueried, f.lastSelectedOnly = f.queriedOnly, f.selectedOnly
 	}
 }
@@ -216,16 +221,23 @@ func (f *policyGroupEditor) options(snap app.Snapshot, index policyIndex) []stri
 	for _, profile := range snap.Profiles {
 		ids = append(ids, profile.ID)
 	}
-	for _, group := range snap.Groups {
-		if group.ID != f.id {
-			ids = append(ids, group.ID)
+	if strings.TrimSpace(f.exitCountry) == "" {
+		for _, group := range snap.Groups {
+			if group.ID != f.id {
+				ids = append(ids, group.ID)
+			}
 		}
+		ids = append(ids, "DIRECT", "REJECT")
 	}
-	ids = append(ids, "DIRECT", "REJECT")
 	q := strings.ToLower(strings.TrimSpace(f.query))
 	result := make([]string, 0, len(ids))
 	for _, id := range ids {
 		_, isNode := index.nodes[id]
+		if strings.TrimSpace(f.exitCountry) != "" {
+			if !isNode || !app.MatchExitCountry(snap.NodeDetails[id].Country, f.exitCountry) {
+				continue
+			}
+		}
 		if f.memberKind == "nodes" && !isNode {
 			continue
 		}
@@ -256,6 +268,8 @@ func (f *policyGroupEditor) options(snap app.Snapshot, index policyIndex) []stri
 // policyTypeText 是编辑器匹配所用的源语言名称。UI 渲染仍通过 policyType 和当前目录进行。
 func policyTypeText(kind string) string {
 	switch kind {
+	case "fixed":
+		return "固定节点"
 	case "select":
 		return "手动选择"
 	case "url-test":
@@ -366,12 +380,55 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 	scrollHeight := max(float32(250), height-150)
 
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Scroll(c).FillWidth().MaxHeight(scrollHeight).Children(func() {
+		r.vScroll(c).FillWidth().MaxHeight(scrollHeight).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Stretch).Children(func() {
-					for _, kind := range []string{"select", "url-test", "fallback", "load-balance"} {
+					for _, kind := range []string{"select", "fixed", "url-test", "fallback", "load-balance"} {
 						r.policyGroupTypeCard(c, kind)
 					}
+				})
+
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr(c, "固定出口国家 / 地区")).FontSize(10.5).Bold().TextColor(t.TextMuted)
+						ui.Text(c, tr(c, "（锁定国家后仅纳入实测出口位于该国的节点；不勾选具体节点时自动纳入全部该国出口节点）")).
+							FontSize(9.5).TextColor(t.TextMuted)
+					})
+					ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+						anyOpts := []buttonOption{}
+						if strings.TrimSpace(f.exitCountry) == "" {
+							anyOpts = append(anyOpts, tinted())
+						}
+						if textButton(c, "不限国家", anyOpts...).Label("锁定出口国家 不限").Height(26).FontSize(10.5).Clicked() {
+							f.exitCountry = ""
+							f.problem = ""
+						}
+						for _, opt := range exitCountryOptions {
+							chosen := strings.EqualFold(strings.TrimSpace(f.exitCountry), opt.Code)
+							bg, border, ink := t.Surface, t.Border, t.Text
+							if chosen {
+								bg, border, ink = t.Accent.Alpha(0.14), t.Accent, accentForeground(t)
+							}
+							pill := ui.ButtonBase(c).Label("锁定出口国家 "+opt.Code).Height(26).Padding(0, 9).
+								Radius(7).Background(bg).Border(1, border)
+							if pill.Hovered() && !chosen {
+								pill.Background(t.SurfaceHover)
+							}
+							pill.Children(func() {
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									countryFlag(c, opt.Code, 15, 10)
+									txt := ui.Text(c, tr(c, opt.Name)).FontSize(10.5).SingleLine().TextColor(ink)
+									if chosen {
+										txt.Bold()
+									}
+								})
+							})
+							if pill.Clicked() {
+								f.exitCountry = opt.Code
+								f.problem = ""
+							}
+						}
+					})
 				})
 
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
@@ -380,7 +437,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 						ui.TextInput(c, &f.name).Label(tr(c, "策略组名称")).FillWidth().Height(34).
 							Placeholder(tr(c, "例如：日本固定出口"))
 					})
-					if f.kind != "select" {
+					if f.kind != "select" && f.kind != "fixed" {
 						ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 							ui.Text(c, tr(c, "探测地址")).FontSize(10).TextColor(t.TextMuted)
 							ui.TextInput(c, &f.probeURL).Label(tr(c, "探测地址")).FillWidth().Height(34).
@@ -479,7 +536,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 				f.resetListScroll()
 				f.membersList.Key = func(i int) any { return ids[i] }
 				f.membersList.Label = func(i int) string { return index.name(ids[i]) }
-				ui.List(c, &f.membersList, len(ids), func(i int) {
+				r.vList(c, &f.membersList, len(ids), func(i int) {
 					r.policyGroupEditorMemberRow(c, snap, index, ids[i])
 				}).Label("可选策略组成员").Height(listHeight).
 					Border(1, t.Border).Radius(12).Background(t.Background.Alpha(.35))
@@ -559,7 +616,7 @@ func (r *Root) policyGroupTypeCard(c *ui.Context, kind string) {
 	if b.Clicked() {
 		f.kind = kind
 		f.problem = ""
-		if kind == "select" && f.selected == "" && len(f.members) > 0 {
+		if (kind == "select" || kind == "fixed") && f.selected == "" && len(f.members) > 0 {
 			f.selected = f.members[0]
 		}
 	}
@@ -567,6 +624,8 @@ func (r *Root) policyGroupTypeCard(c *ui.Context, kind string) {
 
 func policyEditorTypeHint(kind string) string {
 	switch kind {
+	case "fixed":
+		return "锁定节点"
 	case "select":
 		return "手动固定"
 	case "url-test":
@@ -661,7 +720,7 @@ func (r *Root) policyGroupEditorMemberRow(c *ui.Context, snap app.Snapshot, inde
 			}) {
 				f.moveMember(id, 1)
 			}
-			if f.kind == "select" && policyIconButton(c, homeActionOptions{
+			if (f.kind == "select" || f.kind == "fixed") && policyIconButton(c, homeActionOptions{
 				label: "设为默认 " + name, glyph: "check", hint: "设为手动策略组当前使用的成员",
 				active: f.selected == id,
 			}) {

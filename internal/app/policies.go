@@ -18,13 +18,14 @@ import (
 // PolicyGroupEdit 是本地策略组完整的用户可编辑形态。
 // 新组的稳定 ID 与 SourceID 由服务分配。
 type PolicyGroupEdit struct {
-	ID       string
-	Name     string
-	Type     string
-	URL      string
-	Interval int
-	Members  []string
-	Selected string
+	ID          string
+	Name        string
+	Type        string
+	ExitCountry string
+	URL         string
+	Interval    int
+	Members     []string
+	Selected    string
 }
 
 func (s *Service) PolicyHealth() map[string]xcore.PolicyHealth {
@@ -71,6 +72,10 @@ func mergePolicyGroups(existing, incoming []store.PolicyGroup, sourceID string, 
 			if len(members) > 0 {
 				g.Selected = members[0]
 			}
+		}
+		g.Pinned = old[g.ID].Pinned
+		if g.Pinned != "" && !slices.Contains(members, g.Pinned) {
+			g.Pinned = ""
 		}
 		result = append(result, g)
 	}
@@ -184,9 +189,14 @@ func (s *Service) SavePolicyGroup(edit PolicyGroupEdit) <-chan struct{} {
 			fail("策略组成员过多，最多支持 256 个")
 			return
 		}
+		exitCountry := strings.TrimSpace(edit.ExitCountry)
 		minimum := 1
-		if edit.Type != "select" {
+		if edit.Type != "select" && edit.Type != "fixed" {
 			minimum = 2
+		}
+		// 指定固定出口国家时允许不手选固定节点（连接时自动筛选全部实测出口属于该国的节点），或仅包含 1 个匹配节点。
+		if exitCountry != "" {
+			minimum = 0
 		}
 		if len(members) < minimum {
 			if minimum == 2 {
@@ -200,9 +210,9 @@ func (s *Service) SavePolicyGroup(edit PolicyGroupEdit) <-chan struct{} {
 		selected := ""
 		probeURL := ""
 		interval := 0
-		if edit.Type == "select" {
+		if edit.Type == "select" || edit.Type == "fixed" {
 			selected = strings.TrimSpace(edit.Selected)
-			if !seen[selected] {
+			if !seen[selected] && len(members) > 0 {
 				selected = members[0]
 			}
 		} else {
@@ -223,7 +233,8 @@ func (s *Service) SavePolicyGroup(edit PolicyGroupEdit) <-chan struct{} {
 
 		next := store.PolicyGroup{
 			ID: groupID, SourceID: sourceID, Name: name, Type: edit.Type,
-			Members: members, Selected: selected, URL: probeURL, Interval: interval,
+			ExitCountry: exitCountry,
+			Members:     members, Selected: selected, URL: probeURL, Interval: interval,
 		}
 		if existingAt >= 0 {
 			d.Groups[existingAt] = next
@@ -250,6 +261,69 @@ func (s *Service) SavePolicyGroup(edit PolicyGroupEdit) <-chan struct{} {
 		}
 	}()
 	return done
+}
+
+var countryAliases = [][]string{
+	{"JP", "日本", "japan"},
+	{"HK", "香港", "中国香港", "hong kong"},
+	{"SG", "新加坡", "singapore"},
+	{"US", "美国", "united states", "usa"},
+	{"KR", "韩国", "south korea", "korea"},
+	{"TW", "台湾", "中国台湾", "taiwan"},
+	{"GB", "UK", "英国", "united kingdom"},
+	{"DE", "德国", "germany"},
+	{"FR", "法国", "france"},
+	{"NL", "荷兰", "netherlands"},
+	{"CA", "加拿大", "canada"},
+	{"AU", "澳大利亚", "澳洲", "australia"},
+}
+
+func canonicalCountryCode(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return ""
+	}
+	for _, group := range countryAliases {
+		for _, alias := range group {
+			if v == strings.ToLower(alias) {
+				return group[0]
+			}
+		}
+	}
+	return v
+}
+
+// MatchExitCountry 判断节点实测出口国家（如 "Japan" / "日本" / "JP"）是否匹配目标锁定国家。
+func MatchExitCountry(nodeCountry, target string) bool {
+	a, b := canonicalCountryCode(nodeCountry), canonicalCountryCode(target)
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b
+}
+
+// filterMembersByExitCountry 根据实测出口国家筛选策略组成员。
+// 若分组未显式指定成员列表，则自动纳入全部实测出口为该国的节点；若指定了成员，则剔除出口不在该国的节点。
+func filterMembersByExitCountry(g store.PolicyGroup, d store.Data) []string {
+	target := strings.TrimSpace(g.ExitCountry)
+	if target == "" {
+		return g.Members
+	}
+	var out []string
+	if len(g.Members) == 0 {
+		for _, p := range d.Profiles {
+			if MatchExitCountry(d.NodeDetails[p.ID].Country, target) {
+				out = append(out, p.ID)
+			}
+		}
+		return out
+	}
+	for _, id := range g.Members {
+		if MatchExitCountry(d.NodeDetails[id].Country, target) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // DeletePolicyGroup 只删除本地自有的分组，并清理所有指向它的稳定引用。
@@ -313,6 +387,9 @@ func (s *Service) DeletePolicyGroup(id string) <-chan struct{} {
 					g.Selected = g.Members[0]
 				}
 			}
+			if g.Pinned == id {
+				g.Pinned = ""
+			}
 		}
 		if activeBefore == id {
 			d.Settings.ActiveGroup = ""
@@ -365,7 +442,7 @@ func policyGroupEditable(g store.PolicyGroup) bool {
 
 func validPolicyGroupType(kind string) bool {
 	switch kind {
-	case "select", "url-test", "fallback", "load-balance":
+	case "select", "fixed", "url-test", "fallback", "load-balance":
 		return true
 	default:
 		return false
@@ -418,8 +495,20 @@ func policyGroupCycle(groups []store.PolicyGroup) bool {
 func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d store.Data) error {
 	groups := map[string]store.PolicyGroup{}
 	for _, g := range d.Groups {
+		if strings.TrimSpace(g.ExitCountry) != "" {
+			g.Members = filterMembersByExitCountry(g, d)
+			if g.Selected != "" && !slices.Contains(g.Members, g.Selected) {
+				g.Selected = ""
+				if len(g.Members) > 0 {
+					g.Selected = g.Members[0]
+				}
+			}
+			if g.Pinned != "" && !slices.Contains(g.Members, g.Pinned) {
+				g.Pinned = ""
+			}
+		}
 		groups[g.ID] = g
-		in.PolicyGroups = append(in.PolicyGroups, configgen.PolicyGroup{ID: g.ID, Name: g.Name, Type: g.Type, Members: g.Members, Selected: g.Selected})
+		in.PolicyGroups = append(in.PolicyGroups, configgen.PolicyGroup{ID: g.ID, Name: g.Name, Type: g.Type, Members: g.Members, Selected: g.Selected, Pinned: g.Pinned})
 	}
 	nodes := map[string]store.Profile{}
 	for _, p := range d.Profiles {
@@ -441,12 +530,15 @@ func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d
 		if !ok {
 			return fmt.Errorf("策略组或成员已不存在")
 		}
+		if strings.TrimSpace(g.ExitCountry) != "" && len(g.Members) == 0 {
+			return fmt.Errorf("未找到实测出口国家为 %q 的节点，请先在节点页检测出口 IP", g.ExitCountry)
+		}
 		if visiting[id] || len(visiting) > 64 {
 			return fmt.Errorf("策略组存在循环引用")
 		}
 		visiting[id] = true
 		defer delete(visiting, id)
-		if g.Type == "select" {
+		if g.Type == "select" || g.Type == "fixed" {
 			member := g.Selected
 			if member == "" && len(g.Members) > 0 {
 				member = g.Members[0]
@@ -577,7 +669,7 @@ func (s *Service) SetPolicy(groupID, member string, activate bool) <-chan struct
 			}
 			found = true
 			if member != "" {
-				if g.Type != "select" || !slices.Contains(g.Members, member) {
+				if (g.Type != "select" && g.Type != "fixed") || !slices.Contains(g.Members, member) {
 					fail(fmt.Errorf("该策略组不支持选择此成员"))
 					return
 				}
@@ -650,7 +742,7 @@ func policyDependsOn(groups []store.PolicyGroup, root, target string) bool {
 		if !ok {
 			return false
 		}
-		if g.Type == "select" {
+		if g.Type == "select" || g.Type == "fixed" {
 			selected := g.Selected
 			if selected == "" && len(g.Members) > 0 {
 				selected = g.Members[0]
@@ -719,4 +811,101 @@ func (s *Service) TestPolicy(groupID string) <-chan struct{} {
 		s.state.Update(func(sn *Snapshot) { sn.GroupResult = "" })
 		s.proberForSettings(d.Settings).Start(profiles)
 	})
+}
+
+// PinPolicyGroup 为自动策略组（url-test / fallback / load-balance）锁定或解除固定出口。
+// memberID 为空表示解除固定并恢复自动选路；已连接时优先通过内核 BalancerOverrider 零重启热切换。
+func (s *Service) PinPolicyGroup(groupID, memberID string) <-chan struct{} {
+	done := make(chan struct{})
+	started := false
+	s.state.Update(func(sn *Snapshot) {
+		if !sn.GroupBusy {
+			sn.GroupBusy = true
+			sn.GroupResult = ""
+			started = true
+		}
+	})
+	if !started {
+		close(done)
+		return done
+	}
+	go func() {
+		defer close(done)
+		defer s.state.Update(func(sn *Snapshot) { sn.GroupBusy = false })
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		fail := func(msg string) { s.state.Update(func(sn *Snapshot) { sn.GroupResult = msg }) }
+
+		d, err := s.store.Load()
+		if err != nil {
+			fail("读取策略组失败")
+			return
+		}
+		idx := -1
+		for i := range d.Groups {
+			if d.Groups[i].ID == groupID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			fail("策略组已不存在")
+			return
+		}
+		g := &d.Groups[idx]
+		if g.Type == "select" || g.Type == "fixed" {
+			fail("手动或固定策略组请直接选择出口成员")
+			return
+		}
+		memberID = strings.TrimSpace(memberID)
+		targetTag := ""
+		if memberID != "" {
+			if !slices.Contains(g.Members, memberID) {
+				fail("所选固定出口不在该策略组中")
+				return
+			}
+			switch memberID {
+			case "DIRECT":
+				targetTag = configgen.TagDirect
+			case "REJECT", "REJECT-DROP":
+				fail("拦截出口不能作为自动策略组的固定节点")
+				return
+			default:
+				isNode := false
+				for _, p := range d.Profiles {
+					if p.ID == memberID {
+						isNode = true
+						break
+					}
+				}
+				if !isNode {
+					fail("固定出口只能锁定到具体节点或直连")
+					return
+				}
+				targetTag = configgen.PolicyNodePrefix + memberID
+			}
+		}
+		if g.Pinned == memberID {
+			return
+		}
+		g.Pinned = memberID
+		if err := s.store.Save(d); err != nil {
+			fail("保存固定出口失败")
+			return
+		}
+		snap := s.state.Snapshot()
+		if err := s.Load(); err != nil {
+			fail("刷新策略组状态失败")
+			return
+		}
+		if snap.Phase == PhaseConnected && d.Settings.RoutingMode != "direct" && policyDependsOn(d.Groups, d.Settings.ActiveGroup, groupID) {
+			if pinner, ok := s.engine.(interface{ SetPolicyPin(string, string) bool }); ok && pinner.SetPolicyPin(groupID, targetTag) {
+				return
+			}
+			if err := s.reconnectAfterPolicyChange(true, d.Settings.RoutingMode); err != nil {
+				fail(err.Error())
+			}
+		}
+	}()
+	return done
 }

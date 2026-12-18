@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/form"
@@ -20,7 +21,7 @@ type sourceForm struct {
 
 func (r *Root) sources(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(20).Children(func() {
+	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		r.importResult(c, snap)
 		if snap.SourceResult != "" {
 			ui.Text(c, snap.SourceResult).FontSize(12).TextColor(t.TextMuted)
@@ -29,115 +30,204 @@ func (r *Root) sources(c *ui.Context, snap app.Snapshot) {
 			r.emptyState(c, "还没有订阅", "添加一个订阅来源，在这里查看节点、更新状态与剩余配额。")
 			return
 		}
-		var nodes int
+		var nodes, enabledCount, scheduledCount int
 		var quota, remaining int64
 		for _, src := range snap.Sources {
 			nodes += src.NodeCount
+			if src.Enabled {
+				enabledCount++
+				if src.IntervalMinutes > 0 {
+					scheduledCount++
+				}
+			}
 			if src.Total > 0 {
 				quota += src.Total
 				remaining += max(0, src.Total-src.Upload-src.Download)
 			}
 		}
 		panel(c, func() {
-			ui.Row(c).FillWidth().Gap(24).Children(func() {
-				ui.Column(c).Grow(1).Gap(6).Children(func() {
+			ui.Row(c).FillWidth().Gap(18).Wrap().Children(func() {
+				ui.Column(c).Grow(1).Basis(120).Gap(5).Children(func() {
 					ui.Text(c, tr(c, "订阅节点")).FontSize(11).TextColor(t.TextMuted)
-					ui.Text(c, fmt.Sprint(nodes)).FontSize(25).Bold()
+					ui.Text(c, fmt.Sprint(nodes)).FontSize(22).Bold().FontFeatures("tnum")
 				})
-				ui.Column(c).Grow(1).Gap(6).Children(func() {
+				ui.Column(c).Grow(1).Basis(120).Gap(5).Children(func() {
+					ui.Text(c, tr(c, "已启用 / 总来源")).FontSize(11).TextColor(t.TextMuted)
+					ui.Text(c, fmt.Sprintf("%d / %d", enabledCount, len(snap.Sources))).FontSize(22).Bold().FontFeatures("tnum")
+				})
+				ui.Column(c).Grow(1).Basis(140).Gap(5).Children(func() {
 					ui.Text(c, tr(c, "可用配额")).FontSize(11).TextColor(t.TextMuted)
 					value := "未提供"
 					if quota > 0 {
 						value = transferLabel(remaining)
 					}
-					ui.Text(c, tr(c, value)).FontSize(25).Bold()
+					ui.Text(c, tr(c, value)).FontSize(22).Bold().FontFeatures("tnum")
+				})
+				ui.Column(c).Grow(1).Basis(140).Gap(5).Children(func() {
+					ui.Text(c, tr(c, "后台自动更新")).FontSize(11).TextColor(t.TextMuted)
+					schedLabel, schedInk := "仅手动更新", t.TextMuted
+					if scheduledCount > 0 {
+						schedLabel, schedInk = "● 调度器运行中", t.Success
+					}
+					ui.Text(c, tr(c, schedLabel)).FontSize(13).Bold().TextColor(schedInk)
 				})
 			})
-		})
+		}).Padding(14, 18)
+
 		width, _ := c.Size()
-		for start := 0; start < len(snap.Sources); {
-			count := 1
-			if width >= 1050 && start+1 < len(snap.Sources) {
-				count = 2
-			}
-			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Stretch).Children(func() {
-				for _, src := range snap.Sources[start : start+count] {
+		cols := 1
+		if width-r.sidebarWidth() >= 640 {
+			cols = 2
+		}
+		for start := 0; start < len(snap.Sources); start += cols {
+			end := min(len(snap.Sources), start+cols)
+			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
+				for _, src := range snap.Sources[start:end] {
 					c.Key(src.ID)
-					ui.Column(c).Grow(1).Basis(0).Children(func() { r.sourceCard(c, src) })
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { r.sourceCard(c, src) })
+				}
+				if cols == 2 && end-start == 1 {
+					ui.Box(c).Grow(1).Basis(0)
 				}
 			})
-			start += count
 		}
 	})
 }
 
 func (r *Root) sourceCard(c *ui.Context, src app.SourceView) {
 	t := c.Theme()
-	panel(c, func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(40, 40).Radius(13).Center().Background(t.Accent.Alpha(0.1)).Children(func() {
-				ui.Icon(c, icon.Must("download")).Size(20, 20).TextColor(t.Accent)
+	card := panel(c, func() {
+		// 卡片头部：订阅名称、域名与更新计划、启用/停用徽章及开关
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+			ui.Box(c).Size(36, 36).Shrink(0).Radius(11).Center().Background(t.Accent.Alpha(0.11)).Children(func() {
+				ui.Icon(c, icon.Must("download")).Size(18, 18).TextColor(accentForeground(t))
 			})
-			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-				ui.Text(c, src.Name).Bold().FontSize(16).SingleLine()
+			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, src.Name).Bold().FontSize(15).SingleLine().Tooltip(src.Name)
+					status, color := "已启用", t.Success
+					if !src.Enabled {
+						status, color = "已停用", t.TextMuted
+					}
+					if src.Updating {
+						status, color = "更新中", accentForeground(t)
+					}
+					pillBadge(c, status, color)
+				})
 				host := src.Host
 				if host == "" {
 					host = tr(c, "自定义订阅")
 				}
-				ui.Text(c, host).FontSize(11).TextColor(t.TextMuted).SingleLine()
+				plan := tr(c, "仅手动更新")
+				if src.IntervalMinutes >= 60 && src.IntervalMinutes%60 == 0 {
+					plan = fmt.Sprintf(tr(c, "每 %d 小时自动更新"), src.IntervalMinutes/60)
+				} else if src.IntervalMinutes > 0 {
+					plan = fmt.Sprintf(tr(c, "每 %d 分钟自动更新"), src.IntervalMinutes)
+				}
+				ui.Text(c, host+" · "+plan).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Tooltip(host)
 			})
-			status, color := "已启用", t.Success
-			if !src.Enabled {
-				status, color = "已停用", t.TextMuted
+			if toggleSwitch(c, "切换订阅启用 "+src.Name, src.Enabled, src.Updating) {
+				r.svc.SetSourceEnabled(src.ID, !src.Enabled)
 			}
-			if src.Updating {
-				status, color = "更新中", t.Accent
-			}
-			ui.Text(c, tr(c, status)).FontSize(11).TextColor(color)
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf(tr(c, "%d 个节点"), src.NodeCount)).Bold()
+
+		// 流量进度条与上下行明细
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			if src.Total > 0 {
+				used := max(0, src.Upload) + max(0, src.Download)
+				ratio := min(1.0, float64(used)/float64(src.Total))
+				pct := int(math.Round(ratio * 100))
+				barColor := t.Accent
+				if pct >= 90 {
+					barColor = t.Danger
+				} else if pct >= 75 {
+					barColor = t.Warning
+				}
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("%s / %s (%d%%)", transferLabel(used), transferLabel(src.Total), pct)).
+						Bold().FontSize(12).FontFeatures("tnum").SingleLine()
+					ui.Spacer(c)
+					ui.Text(c, fmt.Sprintf("↑ %s · ↓ %s", transferLabel(src.Upload), transferLabel(src.Download))).
+						FontSize(11).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+				})
+				ui.Box(c).FillWidth().Height(6).Radius(3).Clip().Background(t.SurfaceHover).
+					Draw(func(p *ui.Painter, rect ui.Rect) {
+						fillW := rect.W * float32(ratio)
+						if fillW > 0 {
+							p.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: max(4, fillW), H: rect.H}, barColor, 3)
+						}
+					})
+			} else {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr(c, "订阅未提供流量配额")).FontSize(12).TextColor(t.TextMuted)
+					ui.Spacer(c)
+					ui.Text(c, fmt.Sprintf("↑ %s · ↓ %s", transferLabel(src.Upload), transferLabel(src.Download))).
+						FontSize(11).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+				})
+				ui.Box(c).FillWidth().Height(6).Radius(3).Background(t.SurfaceHover)
+			}
+		})
+
+		// 节点数量、最近同步与到期时间徽章
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			updated := tr(c, "尚未更新")
+			if !src.LastFetchedAt.IsZero() {
+				updated = tr(c, "更新于 ") + src.LastFetchedAt.Local().Format("01-02 15:04")
+			}
+			ui.Text(c, fmt.Sprintf(tr(c, "%d 个节点"), src.NodeCount)+" · "+updated).
+				FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 			ui.Spacer(c)
 			if !src.ExpireAt.IsZero() {
-				ui.Text(c, src.ExpireAt.Format("2006-01-02")+tr(c, " 到期")).FontSize(11).TextColor(t.TextMuted)
+				days := int(math.Ceil(src.ExpireAt.Sub(c.Now()).Hours() / 24))
+				dateStr := src.ExpireAt.Local().Format("2006-01-02")
+				switch {
+				case days <= 0:
+					pillBadge(c, fmt.Sprintf(tr(c, "已到期 (%s)"), dateStr), t.Danger)
+				case days <= 7:
+					pillBadge(c, fmt.Sprintf(tr(c, "%s 到期 · 剩 %d 天"), dateStr, days), t.Warning)
+				default:
+					pillBadge(c, fmt.Sprintf(tr(c, "%s 到期 · 剩 %d 天"), dateStr, days), t.TextMuted)
+				}
 			}
 		})
-		if src.Total > 0 {
-			used := src.Upload + src.Download
-			ui.Progress(c, min(1, float64(used)/float64(src.Total))).FillWidth().Height(5)
-			ui.Text(c, transferLabel(used)+" / "+transferLabel(src.Total)).FontSize(12).TextColor(t.TextMuted)
-		} else {
-			ui.Text(c, tr(c, "订阅未提供流量配额")).FontSize(12).TextColor(t.TextMuted)
-		}
-		ui.Row(c).FillWidth().Gap(16).Children(func() {
-			ui.Text(c, "↑ "+transferLabel(src.Upload)).FontSize(11).TextColor(t.TextMuted)
-			ui.Text(c, "↓ "+transferLabel(src.Download)).FontSize(11).TextColor(t.TextMuted)
-		})
-		updated := tr(c, "尚未更新")
-		if !src.LastFetchedAt.IsZero() {
-			updated = tr(c, "更新于 ") + src.LastFetchedAt.Format("01-02 15:04")
-		}
-		ui.Text(c, updated).FontSize(11).TextColor(t.TextMuted)
+
 		if src.LastError != "" {
-			ui.Text(c, tr(c, "上次更新失败：")+src.LastError).FontSize(11).TextColor(t.Warning).MaxLines(2)
+			ui.Box(c).FillWidth().Padding(7, 10).Radius(8).Background(t.Warning.Alpha(0.12)).Children(func() {
+				ui.Text(c, tr(c, "上次更新失败：")+src.LastError).FontSize(11).TextColor(t.Warning).MaxLines(2)
+			})
 		}
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+
+		ui.Spacer(c)
+		// 卡片底部操作栏：查看节点 / 更新 / 编辑 / 删除
+		ui.Row(c).FillWidth().Padding(10, 0, 0, 0).Gap(7).AlignItems(ui.Center).
+			BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.75)).Children(func() {
+			if textButton(c, "查看节点").Label("查看订阅节点 " + src.Name).Height(28).FontSize(11.5).Clicked() {
+				r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+				r.nodeSource = src.ID
+				r.nodeSel = -1
+				if r.nodeCollapsed != nil {
+					r.nodeCollapsed[src.ID] = false
+				}
+			}
 			if src.Updating {
-				textButton(c, "更新中…", disabled())
-			} else if textButton(c, "更新").Label("更新订阅 " + src.Name).Clicked() {
+				textButton(c, "更新中…", disabled()).Height(28).FontSize(11.5)
+			} else if textButton(c, "更新").Label("更新订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.svc.RefreshSource(src.ID)
 			}
-			if textButton(c, "编辑").Label("编辑订阅 " + src.Name).Clicked() {
+			if textButton(c, "编辑").Label("编辑订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.sourceF = sourceForm{open: true, waiting: src.ID}
 				r.svc.EditSource(src.ID)
 			}
 			ui.Spacer(c)
-			if textButton(c, "删除", dangerous()).Label("删除订阅 " + src.Name).Clicked() {
+			if textButton(c, "删除", dangerous()).Label("删除订阅 " + src.Name).Height(28).FontSize(11.5).Clicked() {
 				r.sourceDeleting = src.ID
 				r.sourceRemoveNodes = false
 			}
 		})
-	})
+	}).FillHeight().Padding(16, 18).Gap(11).Border(1, t.Border)
+	if !src.Enabled {
+		card.Opacity(0.75)
+	}
 }
 
 func (r *Root) sourceDialog(c *ui.Context, snap app.Snapshot) {
@@ -165,7 +255,7 @@ func (r *Root) sourceDialog(c *ui.Context, snap app.Snapshot) {
 				if r.renderingPopup {
 					fieldHeight = max(fieldHeight, r.popupLayoutHeight-220)
 				}
-				ui.Scroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
+				r.vScroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
 					ui.Column(c).FillWidth().Gap(12).Children(func() {
 						form.FieldGroup(c, tr(c, "订阅名称"), form.FieldGroupOptions{}, func() { ui.TextInput(c, &f.draft.Name).FillWidth() })
 						form.FieldGroup(c, tr(c, "订阅链接"), form.FieldGroupOptions{}, func() { ui.TextInput(c, &f.draft.URL).FillWidth() })

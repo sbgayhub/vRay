@@ -13,10 +13,12 @@ import (
 // Mode 是 vRay 把流量交给应用的方式。
 type Mode string
 
-// 客户端提供的两种模式。
+// 客户端提供的代理入口模式。
 const (
 	// ModeSystemProxy 监听本地混合端口；应用指向它。
 	ModeSystemProxy Mode = "system-proxy"
+	// ModeLocalProxy 仅监听本地混合端口供其他软件接入，不修改系统代理，也不启动虚拟网卡。
+	ModeLocalProxy Mode = "local-proxy"
 	// ModeTun 通过虚拟网卡接管全部流量。
 	ModeTun Mode = "tun"
 )
@@ -115,6 +117,24 @@ type Input struct {
 	Mode         Mode
 	Settings     Settings
 	Rules        []Rule
+	DevNet       *DevNetOverlay
+}
+
+// DevNetSplitDNS 将特定组网后缀（如 ts.net / et.net）分流到对应组网 MagicDNS。
+type DevNetSplitDNS struct {
+	Server  string
+	Domains []string
+}
+
+// DevNetOverlay 描述运行期合并的开发者网络放行叠加层。
+// 为 nil 时不改变现有配置输出，确保历史行为与黄金快照保持一致。
+type DevNetOverlay struct {
+	Domains       []string
+	IPs           []string
+	LocalDNS      []string
+	SplitDNS      []DevNetSplitDNS
+	MeshDNSServer string
+	MeshDNSDomain []string
 }
 
 // Diagnostic 指向一个无法使用的字段。
@@ -190,13 +210,13 @@ func Build(in Input) ([]byte, []Diagnostic, error) {
 	if err := applyPolicies(&cfg, in); err != nil {
 		return nil, diags, err
 	}
-	if len(in.Settings.DNSServers) > 0 {
-		cfg.DNS = buildDNS(in.Settings)
+	if len(in.Settings.DNSServers) > 0 || in.DevNet != nil {
+		cfg.DNS = buildDNS(in.Settings, in.DevNet)
 	}
-	if in.Settings.ProbeURL != "" && in.Settings.RoutingMode != "direct" {
+	if (in.Settings.ProbeURL != "" || len(cfg.Routing.Balancers) > 0) && in.Settings.RoutingMode != "direct" {
 		cfg.Observatory = &observatoryConfig{
 			SubjectSelector:   []string{TagProxy},
-			ProbeURL:          in.Settings.ProbeURL,
+			ProbeURL:          orDefault(in.Settings.ProbeURL, "https://www.gstatic.com/generate_204"),
 			ProbeInterval:     orDefault(in.Settings.ProbeInterval, "30s"),
 			EnableConcurrency: true,
 		}
@@ -249,7 +269,7 @@ func validate(in Input) []Diagnostic {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "certificate", Message: "该节点需要先获取服务器证书指纹"})
 	}
 
-	if in.Mode != ModeSystemProxy && in.Mode != ModeTun {
+	if in.Mode != ModeSystemProxy && in.Mode != ModeLocalProxy && in.Mode != ModeTun {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "mode", Message: fmt.Sprintf("不支持的模式 %q", in.Mode)})
 	}
 	if in.Mode == ModeTun {
@@ -257,7 +277,7 @@ func validate(in Input) []Diagnostic {
 			d = append(d, Diagnostic{Severity: SeverityError, Field: "tunName", Message: "TUN 名称必须形如 utunN 或 tunN"})
 		}
 	}
-	if in.Mode == ModeSystemProxy {
+	if in.Mode == ModeSystemProxy || in.Mode == ModeLocalProxy {
 		if in.Settings.MixedPort <= 0 || in.Settings.MixedPort > 65535 {
 			d = append(d, Diagnostic{Severity: SeverityError, Field: "mixedPort", Message: "本地端口必须在 1-65535 之间"})
 		}

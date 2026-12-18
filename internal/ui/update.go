@@ -54,14 +54,18 @@ func (r *Root) updateTitleButton(c *ui.Context, snap app.Snapshot) {
 func (r *Root) updateSettingsSection(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	f := &r.settingsF
-	section(c, "软件更新", func() {
-		ui.Checkbox(c, &f.autoUpdate, tr(c, "每天 04:00 自动检查更新"))
-		ui.Text(c, tr(c, "自动检查只查询已签名的发布版本；发现新版本后仍由你确认安装。")).
-			FontSize(11).TextColor(t.TextMuted).MaxLines(2)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr(c, "当前版本 ")+appVersion()).FontSize(12).Grow(1)
-			status, colour := updateStatus(c, snap.Update)
-			ui.Text(c, tr(c, status)).FontSize(11).TextColor(colour).SingleLine()
+	status, colour := updateStatus(c, snap.Update)
+	settingsCard(c, "download", "软件更新", func() {
+		pillBadge(c, status, colour)
+	}, func() {
+		settingsToggleRow(c, "每天 04:00 自动检查更新", "自动检查只查询与内置 Ed25519 公钥签名匹配的发布版本；发现新版本后仍由你确认安装。", &f.autoUpdate)
+		ui.Divider(c)
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, tr(c, "当前版本 ")+appVersion()).Bold().FontSize(12.5).Grow(1)
+			if !snap.Update.LastCheckedAt.IsZero() {
+				ui.Text(c, tr(c, "上次检查 ")+snap.Update.LastCheckedAt.Format("15:04")).
+					FontSize(11).TextColor(t.TextMuted)
+			}
 		})
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			opts := []buttonOption{}
@@ -85,11 +89,6 @@ func (r *Root) updateSettingsSection(c *ui.Context, snap app.Snapshot) {
 				if textButton(c, "打开发布页").Clicked() {
 					c.OpenURL(releasesURL)
 				}
-			}
-			ui.Spacer(c)
-			if !snap.Update.LastCheckedAt.IsZero() {
-				ui.Text(c, tr(c, "上次检查 ")+snap.Update.LastCheckedAt.Format("15:04")).
-					FontSize(10).TextColor(t.TextMuted)
 			}
 		})
 	})
@@ -142,7 +141,7 @@ func (r *Root) updateDialog(c *ui.Context, snap app.Snapshot) {
 						FontSize(11).TextColor(t.TextMuted)
 				}
 			})
-			ui.Scroll(c).FillWidth().MaxHeight(220).Children(func() {
+			r.vScroll(c).FillWidth().MaxHeight(220).Children(func() {
 				notes := strings.TrimSpace(update.Notes)
 				if notes == "" {
 					notes = tr(c, "该版本未提供发布说明。")

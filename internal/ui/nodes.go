@@ -65,9 +65,14 @@ func countLabel(shown, total int) string {
 	return fmt.Sprintf("显示 %d / %d 个节点", shown, total)
 }
 
-// filterProfiles 返回匹配查询的节点，匹配范围为名称、
-// 地址和协议。查询为空时保留全部节点。
+// filterProfiles 返回匹配查询的节点，匹配名称、地址、协议和订阅来源。
+// 查询为空时保留全部节点。
 func filterProfiles(list []app.ProfileView, query string) []app.ProfileView {
+	return filterProfilesWithDetails(list, nil, query)
+}
+
+// filterProfilesWithDetails 同时匹配节点名称、入口地址、协议、订阅来源以及已持久化的实测出口 IP 与国家地区。
+func filterProfilesWithDetails(list []app.ProfileView, details map[string]app.IPDetails, query string) []app.ProfileView {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		out := make([]app.ProfileView, len(list))
@@ -76,7 +81,13 @@ func filterProfiles(list []app.ProfileView, query string) []app.ProfileView {
 	}
 	out := make([]app.ProfileView, 0, len(list))
 	for _, p := range list {
-		hay := strings.ToLower(p.Name + " " + p.Address + " " + p.Protocol)
+		hay := strings.ToLower(p.Name + " " + p.Address + " " + p.Protocol + " " + p.SourceName)
+		if details != nil {
+			info := details[p.ID]
+			if info.IP != "" || info.Country != "" || info.Region != "" || info.City != "" {
+				hay += " " + strings.ToLower(info.IP+" "+info.Country+" "+info.Region+" "+info.City)
+			}
+		}
 		if strings.Contains(hay, q) {
 			out = append(out, p)
 		}

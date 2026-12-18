@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -138,20 +139,30 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	f := &r.dataRoot
 	busy := r.dataRootBusy.Load() || snap.DataRootSaving
+	copied := c.Now().Before(r.settingsF.pathCopiedUntil)
 
-	section(c, "数据目录", func() {
+	settingsCard(c, "file-text", "数据目录", func() {
+		mode := "标准用户目录"
+		if !snap.DataRootEditable {
+			mode = "固定目录"
+		} else if snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
+			mode = "自定义目录"
+		}
+		pillBadge(c, mode, t.TextMuted)
+	}, func() {
 		ui.Text(c, tr(c, "节点、订阅、凭据、日志和规则库都保存在这个目录中。")).FontSize(12).TextColor(t.TextMuted)
-		ui.Text(c, snap.DataRoot).FontSize(12).SingleLine().Tooltip(snap.DataRoot)
-		if snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
-			ui.Text(c, tr(c, "默认目录：")+snap.DataRootDefault).FontSize(11).TextColor(t.TextMuted).SingleLine()
-		}
-		if snap.DataRootNotice != "" {
-			ui.Text(c, snap.DataRootNotice).FontSize(11).TextColor(t.Warning).MaxLines(2)
-		}
-		ui.Text(c, tr(c, "选择新目录后应用会自动重启，把现有文件复制到新目录；原目录保留，目标目录中的同名文件不会被覆盖。恢复默认目录时，默认目录中的旧数据会先备份到同级目录。")).
-			FontSize(11).TextColor(t.TextMuted).MaxLines(3)
 
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Padding(9, 12).Radius(9).Gap(10).AlignItems(ui.Center).Wrap().
+			Background(t.Background.Alpha(0.5)).Border(1, t.Border).Children(func() {
+			ui.Text(c, snap.DataRoot).FontSize(12).FontFeatures("tnum").Grow(1).Basis(200).SingleLine().Tooltip(snap.DataRoot)
+			copyText := "复制路径"
+			if copied {
+				copyText = "✓ 已复制"
+			}
+			if textButton(c, copyText).Height(26).FontSize(11).Clicked() && snap.DataRoot != "" {
+				c.WriteClipboard(snap.DataRoot)
+				r.settingsF.pathCopiedUntil = c.Now().Add(2 * time.Second)
+			}
 			label := "选择数据目录"
 			if busy {
 				label = "正在切换…"
@@ -160,15 +171,40 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 			if !snap.DataRootEditable || busy {
 				opts = append(opts, disabled())
 			}
-			if textButton(c, label, opts...).Clicked() {
+			if textButton(c, label, opts...).Height(26).FontSize(11).Clicked() {
 				r.chooseDataRoot()
 			}
 			if snap.DataRootEditable && !busy && snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
-				if textButton(c, "恢复默认目录").Clicked() {
+				if textButton(c, "恢复默认目录").Height(26).FontSize(11).Clicked() {
 					r.resetDataRoot()
 				}
 			}
 		})
+
+		ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+			for _, item := range []struct{ file, desc string }{
+				{"vray.json", "节点与规则"},
+				{"secrets.enc", "加密凭据"},
+				{"effects.json", "系统代理崩溃保护"},
+				{"geoip / geosite", "分流规则库"},
+			} {
+				ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
+					Background(t.Background.Alpha(0.55)).Border(1, t.Border.Alpha(0.75)).Children(func() {
+					ui.Text(c, item.file).Bold().FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted)
+					ui.Text(c, tr(c, item.desc)).FontSize(10.5)
+				})
+			}
+		})
+
+		if snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
+			ui.Text(c, tr(c, "默认目录：")+snap.DataRootDefault).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		}
+		if snap.DataRootNotice != "" {
+			ui.Text(c, snap.DataRootNotice).FontSize(11).TextColor(t.Warning).MaxLines(2)
+		}
+		ui.Text(c, tr(c, "选择新目录后应用会自动重启，把现有文件复制到新目录；原目录保留，目标目录中的同名文件不会被覆盖。在程序旁放置空文件 portable 可切换为便携模式。")).
+			FontSize(11).TextColor(t.TextMuted).MaxLines(3)
+
 		if snap.DataRootPending && f.result == "" {
 			ui.Text(c, tr(c, "数据目录设置已保存，将在下次启动时迁移。")).FontSize(11).TextColor(t.Success).MaxLines(2)
 		}

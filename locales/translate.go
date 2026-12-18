@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 var sourceIndex = sync.OnceValue(func() map[string]string {
@@ -63,8 +64,13 @@ var formattedMessages = sync.OnceValue(func() []formattedMessage {
 
 // translateCache 记住 (语言, 源串) 的查询结果，包括“无译文”的未命中。
 // 视图每帧会对同一字符串反复翻译；未收录的字符串还要对全部带占位符的
-// 消息逐一正则匹配。缓存让每个字符串只付出一次匹配成本。
-var translateCache sync.Map // translateKey -> string
+// 消息逐一正则匹配。缓存让每个字符串只付出一次匹配成本，并限制容量防止动态数值无限堆积。
+const translateCacheMaxEntries = 4096
+
+var (
+	translateCache      sync.Map // translateKey -> string
+	translateCacheCount atomic.Int64
+)
 
 type translateKey struct{ language, source string }
 
@@ -78,6 +84,10 @@ func Translate(language, source string) string {
 		return v.(string)
 	}
 	translated := translateSlow(language, source)
+	if translateCacheCount.Add(1) > translateCacheMaxEntries {
+		translateCache.Clear()
+		translateCacheCount.Store(1)
+	}
 	translateCache.Store(key, translated)
 	return translated
 }

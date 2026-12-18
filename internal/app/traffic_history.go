@@ -17,6 +17,9 @@ func (s *Service) recordTraffic(id string, previous *store.Transfer, traffic Tra
 	up := max(0, traffic.TotalUp-previous.Upload)
 	down := max(0, traffic.TotalDown-previous.Download)
 	previous.Upload, previous.Download = traffic.TotalUp, traffic.TotalDown
+	if id != "" && (up > 0 || down > 0) {
+		s.trafficDirty.Store(true)
+	}
 	s.state.Update(func(sn *Snapshot) {
 		sn.Traffic = traffic
 		if sn.Usage == nil {
@@ -44,12 +47,20 @@ func (s *Service) recordTraffic(id string, previous *store.Transfer, traffic Tra
 }
 
 func (s *Service) flushTrafficLocked() error {
+	if !s.trafficDirty.Swap(false) {
+		return nil
+	}
 	d, err := s.store.Load()
 	if err != nil {
+		s.trafficDirty.Store(true)
 		return err
 	}
 	d.Usage = s.state.Snapshot().Usage
-	return s.store.Save(d)
+	if err := s.store.Save(d); err != nil {
+		s.trafficDirty.Store(true)
+		return err
+	}
+	return nil
 }
 
 // FlushTraffic 在正常退出、内核拆除前调用。

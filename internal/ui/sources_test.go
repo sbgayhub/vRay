@@ -92,9 +92,29 @@ func TestSourcesShowsSubscriptionCards(t *testing.T) {
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
 
-	for _, want := range []string{"机场A", "机场B", "已启用", "已停用", "12 个节点", "超时"} {
+	for _, want := range []string{"机场A", "机场B", "已启用", "已停用", "12 个节点", "超时", "查看节点"} {
 		if !tr.HasText(want) {
 			t.Fatalf("%q is not shown", want)
 		}
+	}
+}
+
+func TestSourceCardOpensItsNodeGroup(t *testing.T) {
+	r, svc := newRoot(t)
+	svc.State().SetSources([]app.SourceView{{ID: "source-a", Name: "机场A", NodeCount: 1}})
+	svc.State().SetProfiles([]app.ProfileView{{ID: "node-a", SourceID: "source-a", SourceName: "机场A", Name: "节点A"}})
+	r.cur, r.route = PageSources, pageRoutes[PageSources].ID
+
+	tr := ui.NewTester(r.View, 1120, 760)
+	tr.Frame()
+	if err := tr.Click("查看订阅节点 机场A"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if r.cur != PageNodes || r.nodeSource != "source-a" {
+		t.Fatalf("source action navigated to page=%v source=%q", r.cur, r.nodeSource)
+	}
+	if !tr.HasText("节点A") {
+		t.Fatal("the source node is not shown after navigation")
 	}
 }

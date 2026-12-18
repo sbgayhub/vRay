@@ -67,6 +67,34 @@ func TestRoutingModesUseRealRouterAndPreserveLocalRoutes(t *testing.T) {
 	}
 }
 
+func TestDevNetOverlayProtectsLocalAndMeshInGlobalModeAndLoadsInXray(t *testing.T) {
+	in := systemProxyInput()
+	in.Settings.RoutingMode = "global"
+	in.DevNet = &DevNetOverlay{
+		Domains:       []string{"full:localhost", "domain:local", "domain:test", "domain:ts.net"},
+		IPs:           []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"},
+		LocalDNS:      []string{"domain:local", "domain:test"},
+		MeshDNSServer: "100.100.100.100",
+		MeshDNSDomain: []string{"domain:ts.net"},
+	}
+	// 用户显式指定某个 ts.net 子域走代理时，优先级应高于开发者网络直连叠加层
+	in.Rules = []Rule{
+		{ID: "remote-bastion", Name: "跳板机", Domains: []string{"full:bastion.corp.ts.net"}, Outbound: TagProxy},
+	}
+	everyBuildLoads(t, in)
+	raw, _, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	idxOverride := bytes.Index(raw, []byte(`"rule-remote-bastion"`))
+	idxDevDom := bytes.Index(raw, []byte(`"devnet-domains"`))
+	idxGlobal := bytes.Index(raw, []byte(`"mode-global"`))
+	if idxOverride < 0 || idxDevDom < 0 || idxGlobal < 0 || !(idxOverride < idxDevDom && idxDevDom < idxGlobal) {
+		t.Fatalf("wrong rule priority order (override=%d devnet=%d global=%d):\n%s", idxOverride, idxDevDom, idxGlobal, text)
+	}
+}
+
 func TestRoutingModeRejectsUnknownValue(t *testing.T) {
 	in := systemProxyInput()
 	in.Settings.RoutingMode = "other"

@@ -6,7 +6,7 @@
 set -eu
 
 want="v0.7.1"
-got="$(go list -m -f '{{.Version}}' github.com/egoist/mygo)"
+got="$(go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' github.com/egoist/mygo)"
 
 if [ "$got" != "$want" ]; then
 	echo "mygo is $got, want $want" >&2

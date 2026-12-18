@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 
+	"github.com/sbgayhub/vray/internal/devnet"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -14,23 +15,25 @@ import (
 //
 // 每次 Load 都从存储构建，页面自己从不读文件：视图不做 IO。
 type SettingsView struct {
-	ActiveGroup         string `json:"activeGroup,omitempty"`
-	Language            string `json:"language"`
-	LookupKeyConfigured bool   `json:"ipLookupConfigured,omitempty"`
-	Accent              string `json:"accent"`
-	Theme               string `json:"theme"`
-	Material            string `json:"material"`
-	Mode                string `json:"mode"`
-	RoutingMode         string `json:"routingMode"`
-	MixedPort           int    `json:"mixedPort"`
-	LogLevel            string `json:"logLevel"`
-	ProbeURL            string `json:"probeUrl"`
-	LatencyConcurrency  int    `json:"latencyConcurrency"`
-	LatencyTimeoutMS    int    `json:"latencyTimeoutMs"`
-	CloseToTray         bool   `json:"closeToTray"`
-	OpenAtLogin         bool   `json:"openAtLogin"`
-	AutoReconnect       bool   `json:"autoReconnect"`
-	AutoUpdateChecks    bool   `json:"autoUpdateChecks"`
+	ActiveGroup         string        `json:"activeGroup,omitempty"`
+	Language            string        `json:"language"`
+	LookupKeyConfigured bool          `json:"ipLookupConfigured,omitempty"`
+	Accent              string        `json:"accent"`
+	Theme               string        `json:"theme"`
+	Material            string        `json:"material"`
+	Mode                string        `json:"mode"`
+	RoutingMode         string        `json:"routingMode"`
+	MixedPort           int           `json:"mixedPort"`
+	LogLevel            string        `json:"logLevel"`
+	ProbeURL            string        `json:"probeUrl"`
+	LatencyConcurrency  int           `json:"latencyConcurrency"`
+	LatencyTimeoutMS    int           `json:"latencyTimeoutMs"`
+	CloseToTray         bool          `json:"closeToTray"`
+	OpenAtLogin         bool          `json:"openAtLogin"`
+	AutoReconnect       bool          `json:"autoReconnect"`
+	AutoUpdateChecks    bool          `json:"autoUpdateChecks"`
+	TrackProcesses      bool          `json:"trackProcesses"`
+	DevNet              devnet.Config `json:"devNet"`
 }
 
 // CheckState 表示单项环境检查的结果。
@@ -52,6 +55,10 @@ type Check struct {
 
 // settingsViewOf 把已存储设置转换为页面模型。
 func settingsViewOf(s store.Settings) SettingsView {
+	dn := devnet.DefaultConfig()
+	if s.DevNet != nil {
+		dn = *s.DevNet
+	}
 	return SettingsView{
 		ActiveGroup:         s.ActiveGroup,
 		Language:            s.Language,
@@ -70,6 +77,8 @@ func settingsViewOf(s store.Settings) SettingsView {
 		OpenAtLogin:         s.OpenAtLogin,
 		AutoReconnect:       s.AutoReconnect,
 		AutoUpdateChecks:    s.AutoUpdateChecks,
+		TrackProcesses:      s.TrackProcesses,
+		DevNet:              dn,
 	}
 }
 
@@ -105,7 +114,7 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 			return
 		}
 		switch v.Mode {
-		case "system-proxy", "tun", "direct":
+		case "system-proxy", "local-proxy", "tun":
 		default:
 			fail("SETTINGS_INVALID", fmt.Sprintf("不支持的模式 %q", v.Mode), nil)
 			return
@@ -170,6 +179,15 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 		next.OpenAtLogin = v.OpenAtLogin
 		next.AutoReconnect = v.AutoReconnect
 		next.AutoUpdateChecks = v.AutoUpdateChecks
+		next.TrackProcesses = v.TrackProcesses
+		hasDevNetFields := v.DevNet.Enabled || v.DevNet.Loopback || v.DevNet.LAN || v.DevNet.DevTLD ||
+			v.DevNet.Containers || v.DevNet.Rebind || v.DevNet.Mesh || v.DevNet.EasyTier || v.DevNet.ZeroTier ||
+			v.DevNet.VPN || len(v.DevNet.Extras) > 0
+		if hasDevNetFields || d.Settings.DevNet != nil {
+			dn := v.DevNet
+			dn.Extras = append([]string(nil), v.DevNet.Extras...)
+			next.DevNet = &dn
+		}
 		changedLogin := next.OpenAtLogin != d.Settings.OpenAtLogin && s.loginSetter != nil
 		if changedLogin {
 			if err := s.loginSetter(next.OpenAtLogin); err != nil {
@@ -240,7 +258,15 @@ func (s *Service) SelfCheck() []Check {
 	} else {
 		out = append(out, Check{Name: "配置文件", State: CheckOK, Detail: "可读写"})
 		port := set.Settings.MixedPort
-		if portInUse(port) {
+		snap := s.state.Snapshot()
+		ownListening := snap.Phase == PhaseConnected && snap.Mode != "tun" && snap.Settings.MixedPort == port
+		if ownListening {
+			out = append(out, Check{
+				Name:   fmt.Sprintf("本地端口 %d", port),
+				State:  CheckOK,
+				Detail: "正在由 vRay 监听",
+			})
+		} else if portInUse(port) {
 			out = append(out, Check{
 				Name:   fmt.Sprintf("本地端口 %d", port),
 				State:  CheckWarn,
@@ -259,10 +285,10 @@ func (s *Service) SelfCheck() []Check {
 	// 好过连接时才失败。
 	out = append(out, tunCheck())
 
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS != "windows" {
 		out = append(out, Check{
 			Name: "系统代理", State: CheckWarn,
-			Detail: "Linux 下系统代理需要桌面环境支持，未自动设置",
+			Detail: "当前平台暂未自动写入系统代理，请手动指向本地端口",
 		})
 	} else {
 		out = append(out, Check{Name: "系统代理", State: CheckOK, Detail: "可用"})
@@ -282,6 +308,28 @@ func (s *Service) RunSelfCheck() {
 			sn.Checking = false
 		})
 	}()
+}
+
+// SetTrackProcesses 动态切换实时连接的应用/进程追踪开关并持久化保存，不重启当前隧道。
+func (s *Service) SetTrackProcesses(enabled bool) <-chan struct{} {
+	return s.runAsync(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		d, err := s.store.Load()
+		if err != nil {
+			s.setProblem("STORE_ERROR", "读取配置失败", err)
+			return
+		}
+		d.Settings.TrackProcesses = enabled
+		if err := s.store.SetSettings(d.Settings); err != nil {
+			s.setProblem("STORE_ERROR", "保存设置失败", err)
+			return
+		}
+		s.configureProcessTracking(enabled)
+		s.state.Update(func(sn *Snapshot) {
+			sn.Settings.TrackProcesses = enabled
+		})
+	})
 }
 
 // portInUse 报告端口是否已被监听。

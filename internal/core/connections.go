@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
+	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	xray "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/outbound"
@@ -29,6 +31,8 @@ type Connection struct {
 	Started                                                   time.Time
 	Source, Destination, Network, Protocol, Inbound, Outbound string
 	NodeName, NodeProtocol                                    string
+	PID                                                       int
+	Process, ProcessPath                                      string
 	Upload, Download                                          int64
 }
 
@@ -39,6 +43,7 @@ type connectionRecord struct {
 }
 
 type connectionTracker struct {
+	trackProcesses         atomic.Bool
 	policyNodes            map[string]configgen.PolicyLabel
 	mu                     sync.Mutex
 	epoch, sequence        uint64
@@ -77,6 +82,29 @@ func (t *connectionTracker) begin(ctx context.Context, epoch uint64, tag string)
 	r := &connectionRecord{info: Connection{Started: time.Now(), Destination: net.JoinHostPort(dest.Address.String(), dest.Port.String()), Network: dest.Network.String(), Inbound: in.Tag, Outbound: tag}}
 	if in.Source.IsValid() {
 		r.info.Source = net.JoinHostPort(in.Source.Address.String(), in.Source.Port.String())
+		if t.trackProcesses.Load() && in.Source.Address.Family().IsIP() {
+			netName := strings.ToLower(in.Source.Network.String())
+			if netName != "tcp" && netName != "udp" {
+				netName = strings.ToLower(dest.Network.String())
+			}
+			if netName == "tcp" || netName == "udp" {
+				dstIP := ""
+				if dest.Address.Family().IsIP() {
+					dstIP = dest.Address.IP().String()
+				}
+				if pid, procName, procPath, err := xnet.FindProcess(
+					netName,
+					in.Source.Address.IP().String(),
+					uint16(in.Source.Port),
+					dstIP,
+					uint16(dest.Port),
+				); err == nil && pid > 0 {
+					r.info.PID = pid
+					r.info.Process = procName
+					r.info.ProcessPath = procPath
+				}
+			}
+		}
 	}
 	if content := session.ContentFromContext(ctx); content != nil {
 		r.info.Protocol = content.Protocol
@@ -113,6 +141,13 @@ func (e *Engine) SetConnectionNode(name, protocol string) {
 		if r.info.Outbound == configgen.TagProxy {
 			r.info.NodeName, r.info.NodeProtocol = name, protocol
 		}
+	}
+}
+
+// SetTrackProcesses 控制是否在连接建立时解析本机套接字所属的应用进程（默认关闭）。
+func (e *Engine) SetTrackProcesses(enabled bool) {
+	if e.connections != nil {
+		e.connections.trackProcesses.Store(enabled)
 	}
 }
 

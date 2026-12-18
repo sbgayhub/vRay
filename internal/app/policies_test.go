@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -393,5 +394,58 @@ proxy-groups:
 	}
 	if !found {
 		t.Fatalf("subscription refresh overwrote the custom group: %+v", svc.state.Snapshot().Groups)
+	}
+}
+
+func TestExitCountryPolicyFiltersNodesByMeasuredExitAndSupportsStrategies(t *testing.T) {
+	svc, _ := newTestService(t)
+	for _, n := range []struct {
+		id, name, country, ip string
+	}{
+		{"jp1", "Tokyo 01", "Japan", "103.152.220.41"},
+		{"jp2", "Osaka 02", "日本", "133.242.10.20"},
+		{"us1", "Fake Tokyo (Actually US)", "United States", "142.171.88.12"},
+	} {
+		p := testProfile()
+		p.ID, p.Name = n.id, n.name
+		if err := svc.AddTestProfile(p, "secret"); err != nil {
+			t.Fatal(err)
+		}
+		d, err := svc.store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.NodeDetails == nil {
+			d.NodeDetails = map[string]store.NodeIPInfo{}
+		}
+		d.NodeDetails[n.id] = store.NodeIPInfo{IP: n.ip, Country: n.country}
+		if err := svc.store.Save(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 创建一个固定出口国家为“日本”的最低延迟策略组，无需手选成员即可自动筛选出 jp1、jp2 并剔除实测在美国的“假东京”节点
+	awaitOperation(t, svc.SavePolicyGroup(PolicyGroupEdit{
+		Name: "日本固定出口组", Type: "url-test", ExitCountry: "日本",
+	}))
+	groups := svc.State().Snapshot().Groups
+	if len(groups) != 1 || groups[0].ExitCountry != "日本" {
+		t.Fatalf("saved country group = %+v", groups)
+	}
+	awaitOperation(t, svc.SetPolicy(groups[0].ID, "", true))
+	if err := svc.connectForTest("jp1"); err != nil {
+		t.Fatalf("connect with country-locked policy failed: %v", err)
+	}
+	if _, hasJP1 := svc.policyCounterNodes[configgen.PolicyNodePrefix+"jp1"]; !hasJP1 {
+		t.Fatalf("jp1 missing from active policy nodes: %v", svc.policyCounterNodes)
+	}
+	if _, hasJP2 := svc.policyCounterNodes[configgen.PolicyNodePrefix+"jp2"]; !hasJP2 {
+		t.Fatalf("jp2 missing from active policy nodes: %v", svc.policyCounterNodes)
+	}
+	if _, hasUS := svc.policyCounterNodes[configgen.PolicyNodePrefix+"us1"]; hasUS {
+		t.Fatalf("US exit node leaked into Japan country-locked group: %v", svc.policyCounterNodes)
 	}
 }

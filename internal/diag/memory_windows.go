@@ -2,15 +2,16 @@ package diag
 
 import (
 	"os"
-	"syscall"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 var (
-	getProcessMemoryInfo = syscall.NewLazyDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
-	queryWorkingSet      = syscall.NewLazyDLL("psapi.dll").NewProc("QueryWorkingSet")
+	psapiDLL             = windows.NewLazySystemDLL("psapi.dll")
+	getProcessMemoryInfo = psapiDLL.NewProc("GetProcessMemoryInfo")
+	queryWorkingSet      = psapiDLL.NewProc("QueryWorkingSet")
 )
 
 type processMemoryCountersEX struct {
@@ -45,6 +46,7 @@ func processMemory() (private, workingSet, privateWorkingSet uint64) {
 	); ok != 0 {
 		private, workingSet, privateWorkingSet = uint64(ex2.Private), uint64(ex2.WS), uint64(ex2.PrivateWS)
 	}
+	runtime.KeepAlive(&ex2)
 
 	// Windows 10 21H2 and earlier do not know PROCESS_MEMORY_COUNTERS_EX2.
 	if workingSet == 0 {
@@ -57,6 +59,7 @@ func processMemory() (private, workingSet, privateWorkingSet uint64) {
 		); ok != 0 {
 			private, workingSet = uint64(ex.Private), uint64(ex.WS)
 		}
+		runtime.KeepAlive(&ex)
 	}
 	if privateWorkingSet == 0 {
 		privateWorkingSet = privateWorkingSetFromPages()

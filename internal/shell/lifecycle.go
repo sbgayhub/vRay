@@ -2,6 +2,7 @@ package shell
 
 import (
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 )
@@ -12,9 +13,9 @@ import (
 // 只有托盘的“退出”菜单项或系统退出才会结束进程。
 type Lifecycle struct {
 	win      *mygo.Window
-	quitting bool
+	quitting atomic.Bool
 	// quitRan 保证退出回调恰好执行一次。
-	quitRan bool
+	quitRan atomic.Bool
 
 	// closeHides 表示关闭窗口时是隐藏窗口而不是退出。没有托盘时必须为
 	// false：藏起来却没有回来的入口，进程就困在没有窗口的状态。
@@ -37,10 +38,9 @@ func (l *Lifecycle) OnQuit(fn func()) { l.onQuit = fn }
 
 // runQuitWork 执行退出回调，至多一次。
 func (l *Lifecycle) runQuitWork() {
-	if l.quitRan {
+	if !l.quitRan.CompareAndSwap(false, true) {
 		return
 	}
-	l.quitRan = true
 	if l.onQuit != nil {
 		l.onQuit()
 	}
@@ -55,7 +55,7 @@ func NewLifecycle(win *mygo.Window) *Lifecycle {
 	}
 
 	win.OnClose(func(e *mygo.CloseEvent) {
-		if l.quitting || !l.closeHides {
+		if l.quitting.Load() || !l.closeHides {
 			// 真正的退出：在进程结束前先还原。
 			l.runQuitWork()
 			return // 放行关闭
@@ -66,16 +66,16 @@ func NewLifecycle(win *mygo.Window) *Lifecycle {
 
 	// 系统发起的退出（菜单、注销）同样不能被拦截。
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		l.quitting = true
+		l.quitting.Store(true)
 		l.runQuitWork()
 	})
 
 	return l
 }
 
-// QuittingPtr 暴露该标记给托盘的“退出”菜单项：它必须先标记为真正退出，
+// QuittingPtr 暴露该原子标记给托盘的“退出”菜单项：它必须先标记为真正退出，
 // 再请求窗口关闭。
-func (l *Lifecycle) QuittingPtr() *bool { return &l.quitting }
+func (l *Lifecycle) QuittingPtr() *atomic.Bool { return &l.quitting }
 
 // CloseHides 设置关闭按钮是否改为隐藏窗口。
 func (l *Lifecycle) CloseHides(hide bool) { l.closeHides = hide }

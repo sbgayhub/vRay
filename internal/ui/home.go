@@ -21,7 +21,7 @@ func homeCard(c *ui.Context, label string, height float32, content func()) ui.El
 	return panel(c, content).Label(label).Padding(16).Gap(10).Height(height).Radius(18)
 }
 
-const homeInfoCardHeight = 152
+const homeInfoCardHeight = 144
 
 type homeActionOptions struct {
 	label, glyph, hint string
@@ -141,7 +141,7 @@ func (r *Root) home(c *ui.Context, snap app.Snapshot) {
 	}
 	width, _ := c.Size()
 	wide := width-r.sidebarWidth()-48 >= 830
-	ui.Column(c).FillWidth().Gap(12).Children(func() {
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		if wide {
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
 				ui.Box(c).Grow(1).Basis(0).Children(func() { r.connectionCard(c, snap) })
@@ -200,7 +200,8 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 		}
 	}
 	busy := snap.Phase == app.PhaseConnecting || snap.Phase == app.PhaseDisconnecting
-	homeCard(c, "首页连接状态", 174, func() {
+	showFlag := snap.Settings.RoutingMode != "direct" && exits.Source != "direct" && exits.Source != "block" && (hasNode || info.Country != "")
+	homeCard(c, "首页连接状态", 164, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			homeHeading(c, "连接状态", "shield")
 			ui.Spacer(c)
@@ -230,7 +231,12 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 				if exits.Source == "block" {
 					name = "连接已拦截"
 				}
-				ui.Text(c, tr(c, name)).Bold().FontSize(25).SingleLine().Tooltip(name)
+				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
+					if showFlag {
+						countryFlag(c, info.Country, 24, 16)
+					}
+					ui.Text(c, tr(c, name)).Bold().FontSize(23).SingleLine().Grow(1).Basis(0).Tooltip(name)
+				})
 				subtitle := "还没有节点，请先导入订阅或分享链接"
 				if hasNode {
 					subtitle = strings.ToUpper(p.Protocol) + " · " + p.Name
@@ -254,7 +260,15 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 						subtitle = groupName + " · " + tr(c, "等待业务连接")
 					}
 				}
-				ui.Text(c, tr(c, subtitle)).FontSize(11).SingleLine().TextColor(t.TextMuted).Tooltip(subtitle)
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr(c, subtitle)).FontSize(11).SingleLine().TextColor(t.TextMuted).Tooltip(subtitle)
+					if len(snap.Profiles) > 0 || len(snap.Groups) > 0 {
+						r.quickSwitchAnchor = textButton(c, "切换 ▾").Label("快捷切换线路").Height(21).Radius(10).FontSize(10)
+						if r.quickSwitchAnchor.Clicked() {
+							r.quickSwitchOpen = !r.quickSwitchOpen
+						}
+					}
+				})
 			})
 			opts := []buttonOption{primary()}
 			if busy {
@@ -303,7 +317,7 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 				button = "更新出口"
 			}
 			if groupName != "" && !hasNode {
-				button = "策略组"
+				button = "策略"
 			}
 			if len(exits.Nodes) > 1 {
 				button = "查看连接"
@@ -320,6 +334,97 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot) {
 		})
 	})
 }
+
+func (r *Root) quickSwitchPopover(c *ui.Context, snap app.Snapshot) {
+	if !r.quickSwitchOpen {
+		return
+	}
+	t := c.Theme()
+	r.popover(c, r.quickSwitchAnchor, &r.quickSwitchOpen, func() {
+		r.vScroll(c).FillWidth().MaxHeight(310).Children(func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				if len(snap.Groups) > 0 {
+					ui.Text(c, tr(c, "按策略出站")).FontSize(10.5).Bold().TextColor(t.TextMuted)
+					for _, g := range snap.Groups {
+						active := snap.Settings.ActiveGroup == g.ID
+						bg := ui.Transparent
+						if active {
+							bg = t.Accent.Alpha(0.14)
+						}
+						btn := ui.ButtonBase(c).Label("快捷切换策略 "+g.Name).FillWidth().Height(30).
+							Padding(0, 8).Radius(8).Background(bg)
+						if btn.Hovered() && !active {
+							btn.Background(t.SurfaceHover)
+						}
+						btn.Children(func() {
+							ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+								if g.ExitCountry != "" {
+									countryFlag(c, g.ExitCountry, 16, 11)
+								} else {
+									ui.Icon(c, icon.Must(policyGlyph(g.Type))).Size(13, 13).TextColor(accentForeground(t))
+								}
+								ui.Text(c, g.Name).FontSize(12).SingleLine().Grow(1).Basis(0)
+								ui.Text(c, policyType(c, g.Type)).FontSize(10).TextColor(t.TextMuted)
+							})
+						})
+						if btn.Clicked() {
+							r.quickSwitchOpen = false
+							r.svc.SetPolicy(g.ID, "", true)
+						}
+					}
+				}
+				if len(snap.Profiles) > 0 {
+					if len(snap.Groups) > 0 {
+						ui.Divider(c)
+					}
+					ui.Text(c, tr(c, "常用单节点直接出站")).FontSize(10.5).Bold().TextColor(t.TextMuted)
+					candidates := make([]app.ProfileView, 0, min(8, len(snap.Profiles)))
+					for _, p := range snap.Profiles {
+						if p.Favorite && len(candidates) < 8 {
+							candidates = append(candidates, p)
+						}
+					}
+					for _, p := range snap.Profiles {
+						if !p.Favorite && len(candidates) < 8 {
+							candidates = append(candidates, p)
+						}
+					}
+					latencies := r.svc.Latencies()
+					for _, p := range candidates {
+						active := snap.Settings.ActiveGroup == "" && snap.Active == p.ID
+						bg := ui.Transparent
+						if active {
+							bg = t.Accent.Alpha(0.14)
+						}
+						info := snap.NodeDetails[p.ID]
+						btn := ui.ButtonBase(c).Label("快捷切换节点 "+p.Name).FillWidth().Height(30).
+							Padding(0, 8).Radius(8).Background(bg)
+						if btn.Hovered() && !active {
+							btn.Background(t.SurfaceHover)
+						}
+						btn.Children(func() {
+							ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+								countryFlag(c, info.Country, 16, 11)
+								ui.Text(c, p.Name).FontSize(12).SingleLine().Grow(1).Basis(0)
+								if lat := app.LatencyLabel(latencies[p.ID]); lat != "" {
+									ui.Text(c, lat).FontSize(10.5).FontFeatures("tnum").TextColor(latencyColor(t, latencies[p.ID]))
+								}
+							})
+						})
+						if btn.Clicked() {
+							r.quickSwitchOpen = false
+							if snap.Settings.ActiveGroup != "" {
+								r.svc.SetPolicy("", "", false)
+							}
+							r.svc.UseProfile(p.ID)
+						}
+					}
+				}
+			})
+		})
+	})
+}
+
 func (r *Root) speedCard(c *ui.Context, snap app.Snapshot, upload bool) {
 	t := c.Theme()
 	label, glyph, prefix, ink := "下载", "arrow-down", "↓ ", t.Accent
@@ -339,7 +444,7 @@ func (r *Root) speedCard(c *ui.Context, snap app.Snapshot, upload bool) {
 		peak = max(peak, v)
 		values[i] = float64(max(0, v))
 	}
-	homeCard(c, "首页"+label+"速度", 174, func() {
+	homeCard(c, "首页"+label+"速度", 164, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Icon(c, icon.Must(glyph)).Size(14, 14).TextColor(ink)
 			ui.Text(c, tr(c, label)).FontSize(12).Grow(1).TextColor(t.TextMuted)
@@ -353,13 +458,13 @@ func (r *Root) speedCard(c *ui.Context, snap app.Snapshot, upload bool) {
 		if snap.Phase == app.PhaseConnected {
 			value = prefix + rateLabel(rate)
 		}
-		ui.Text(c, tr(c, value)).Bold().FontSize(25).SingleLine().Tooltip(value)
+		ui.Text(c, tr(c, value)).Bold().FontSize(23).SingleLine().Tooltip(value)
 		ui.Row(c).FillWidth().Children(func() {
 			ui.Text(c, tr(c, "本次 ")+transferLabel(total)).Grow(1).FontSize(10).TextColor(t.TextMuted)
 			ui.Text(c, "30 s").FontSize(9).TextColor(t.TextMuted).Tooltip(tr(c, "最近 30 秒，每秒更新"))
 		})
 		ui.Spacer(c)
-		ui.Box(c).FillWidth().Height(48).Label(label + "实时曲线").Draw(func(p *ui.Painter, rect ui.Rect) {
+		ui.Box(c).FillWidth().Height(42).Label(label + "实时曲线").Draw(func(p *ui.Painter, rect ui.Rect) {
 			if len(values) < 2 {
 				path := new(ui.Path).MoveTo(rect.X, rect.Y+rect.H-1).LineTo(rect.X+rect.W, rect.Y+rect.H-1)
 				p.StrokePath(path, 1, ink.Alpha(0.25))
@@ -397,7 +502,7 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 	}
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Grow(1).Basis(0).Children(func() {
-			homeCard(c, "首页出站方式", 86, func() {
+			homeCard(c, "首页出站方式", 82, func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					homeHeading(c, "出站方式", "git-branch")
 					if snap.RoutingSaving {
@@ -426,10 +531,14 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 			}).Padding(12, 16).Gap(8)
 		})
 		ui.Box(c).Grow(1).Basis(0).Children(func() {
-			homeCard(c, "首页代理方式", 86, func() {
+			homeCard(c, "首页代理方式", 82, func() {
 				homeHeading(c, "代理方式", "network")
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					for _, mode := range []struct{ name, value string }{{"系统代理", "system-proxy"}, {"TUN", "tun"}} {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					for _, mode := range []struct{ name, value, hint string }{
+						{"系统代理", "system-proxy", "启动本地代理并自动接管操作系统代理"},
+						{"仅代理", "local-proxy", "仅启动本地 HTTP / SOCKS 代理入口供其他软件接入，不修改系统代理也不开启 TUN"},
+						{"TUN", "tun", "通过虚拟网卡透明接管全局应用流量"},
+					} {
 						opts := []buttonOption{}
 						if snap.Mode == mode.value {
 							opts = append(opts, tinted())
@@ -438,7 +547,7 @@ func (r *Root) homeControls(c *ui.Context, snap app.Snapshot) {
 							opts = append(opts, disabled())
 						}
 						if textButton(c, mode.name, opts...).Height(28).Radius(14).FontSize(11).
-							Clicked() && snap.Mode != mode.value {
+							Tooltip(tr(c, mode.hint)).Clicked() && snap.Mode != mode.value {
 							r.svc.SetMode(mode.value)
 						}
 					}
@@ -490,7 +599,11 @@ func (r *Root) localProxyCard(c *ui.Context, snap app.Snapshot) {
 		ui.Row(c).FillWidth().Height(14).AlignItems(ui.Center).Children(func() {
 			state := "未监听"
 			if snap.Phase == app.PhaseConnected {
-				state = tr(c, "已运行 · ") + tr(c, modeLabel(snap.Mode))
+				if snap.Mode == "local-proxy" || snap.Mode == "direct" {
+					state = tr(c, "仅监听入口 · 未接管系统代理")
+				} else {
+					state = tr(c, "已运行 · ") + tr(c, modeLabel(snap.Mode))
+				}
 			}
 			ui.Text(c, tr(c, state)).FontSize(10).Grow(1).SingleLine().TextColor(t.TextMuted)
 			if copied {
@@ -666,7 +779,7 @@ func (r *Root) homeOverview(c *ui.Context, snap app.Snapshot) {
 			rules++
 		}
 	}
-	homeCard(c, "首页运行概览", 126, func() {
+	homeCard(c, "首页运行概览", 118, func() {
 		homeHeading(c, "运行概览", "activity")
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			for _, stat := range []struct {
@@ -701,7 +814,7 @@ func (r *Root) trafficSummary(c *ui.Context, snap app.Snapshot) {
 		upload += u.Upload
 		download += u.Download
 	}
-	homeCard(c, "首页累计流量", 126, func() {
+	homeCard(c, "首页累计流量", 118, func() {
 		homeHeading(c, "流量统计", "layers")
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			for _, v := range []struct {

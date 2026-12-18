@@ -79,6 +79,44 @@ func TestRecoverEffectsFromJournalOnDisk(t *testing.T) {
 	if _, err := os.Stat(svc.paths.Effects()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the journal survived recovery: %v", err)
 	}
+	// 内存中的 effectsJournal 也必须同步清空，避免后续断开连接时重放已恢复的旧条目。
+	if svc.Effects().Pending() {
+		t.Fatal("in-memory effectsJournal retained stale entries after RecoverEffects")
+	}
+}
+
+func TestSaveLoginItemOffDoesNotClearActiveProxyEffects(t *testing.T) {
+	svc, proxy, _ := newEffectService(t)
+	if err := svc.Effects().Record(effects.Entry{Kind: effects.KindSystemProxy, Target: "127.0.0.1:2080"}); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	done := make(chan struct{}, 1)
+	svc.AttachLoginSetter(func(on bool) error {
+		done <- struct{}{}
+		return nil
+	})
+	svc.SaveLoginItem(false)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SaveLoginItem timed out")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		svc.mu.Lock()
+		pending := svc.effectsLocked().Pending()
+		svc.mu.Unlock()
+		if pending {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := svc.RestoreEffects(); err != nil {
+		t.Fatalf("RestoreEffects: %v", err)
+	}
+	if len(proxy.entries()) != 1 {
+		t.Fatalf("active system-proxy effect was lost when toggling login item off: %+v", proxy.entries())
+	}
 }
 
 // 干净启动不做任何事，也不报告任何内容。

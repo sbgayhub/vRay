@@ -225,6 +225,27 @@ func TestMigrationSchemaOneEnablesDailyUpdateChecks(t *testing.T) {
 	}
 }
 
+func TestLoadMissingPortDoesNotWipeOtherSettings(t *testing.T) {
+	s := newStore(t)
+	raw := []byte(`{"schemaVersion":2,"settings":{"language":"en","theme":"dark","termsAcceptedVersion":1,"mode":"direct"}}`)
+	if err := os.WriteFile(s.Path(), raw, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	d, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if d.Settings.MixedPort != DefaultSettings().MixedPort {
+		t.Fatalf("port = %d, want default", d.Settings.MixedPort)
+	}
+	if d.Settings.Language != "en" || d.Settings.Theme != "dark" || d.Settings.TermsAcceptedVersion != 1 {
+		t.Fatalf("existing settings were wiped: %+v", d.Settings)
+	}
+	if d.Settings.Mode != "system-proxy" || d.Settings.RoutingMode != "direct" {
+		t.Fatalf("legacy direct mode not migrated cleanly: %+v", d.Settings)
+	}
+}
+
 // 重复保存是安全的，并会留下有效 JSON。
 func TestSaveIsRepeatableAndValid(t *testing.T) {
 	s := newStore(t)

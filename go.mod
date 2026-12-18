@@ -5,13 +5,17 @@ go 1.27.3
 require (
 	github.com/ELY-Open-Source/CrychicUI v0.0.0-20261027050735-bf15ddf6600a
 	github.com/apernet/quic-go v0.61.1-0.20260806010916-184d081eef3e
-	github.com/egoist/mygo v0.7.1
+	github.com/egoist/mygo v0.7.4
+	github.com/xiyaowong/flagicons v0.0.2
 	github.com/xtls/xray-core v1.260327.1-0.20261029083850-0afec66085a8
 	golang.org/x/sys v0.49.0
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.11
 	gopkg.in/yaml.v2 v2.4.0
 )
+
+// flagicons declares MyGo v0.7.4; the app intentionally builds against its pinned v0.7.1 API.
+replace github.com/egoist/mygo v0.7.4 => github.com/egoist/mygo v0.7.1
 
 require (
 	github.com/andybalholm/brotli v1.2.3 // indirect

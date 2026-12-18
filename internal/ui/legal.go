@@ -66,8 +66,13 @@ func (r *Root) consentDialog(c *ui.Context, snap app.Snapshot) {
 			label := "同意并继续"
 			opts := []buttonOption{primary()}
 			if r.consentSaving != nil {
-				label = "正在保存…"
-				opts = append(opts, disabled())
+				select {
+				case <-r.consentSaving:
+					r.consentSaving = nil
+				default:
+					label = "正在保存…"
+					opts = append(opts, disabled())
+				}
 			}
 			if textButton(c, label, opts...).Clicked() {
 				r.consentSaving = r.svc.AcceptTerms()
@@ -86,7 +91,7 @@ func legalContent(c *ui.Context, compact bool) {
 		height = min(height, viewportHeight-190)
 	}
 	height = max(160, height)
-	ui.Scroll(c).FillWidth().MaxHeight(height).Children(func() {
+	ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(height).Children(func() {
 		ui.Column(c).FillWidth().Gap(9).Children(func() {
 			ui.Text(c, fmt.Sprintf(tr(c, "协议版本 %d"), store.LegalVersion)).FontSize(10).TextColor(t.TextMuted)
 			for _, paragraph := range legalParagraphs {

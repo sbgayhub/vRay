@@ -3,55 +3,28 @@
 package sysproxy
 
 import (
-	"fmt"
+	"errors"
 	"strings"
-	"syscall"
 	"testing"
-	"unsafe"
-)
 
-var (
-	procRegCreateKey = advapi32.NewProc("RegCreateKeyExW")
-	procRegDeleteKey = advapi32.NewProc("RegDeleteKeyW")
+	"golang.org/x/sys/windows/registry"
 )
 
 // createKey 在 HKCU 下创建 path，包括所有中间键。
 func createKey(path string) error {
-	p, err := syscall.UTF16PtrFromString(path)
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
 	if err != nil {
 		return err
 	}
-	var h syscall.Handle
-	var disposition uint32
-	ret, _, _ := procRegCreateKey.Call(
-		hkeyCurrentUser,
-		uintptr(unsafe.Pointer(p)),
-		0, 0, 0,
-		uintptr(keyWrite),
-		0,
-		uintptr(unsafe.Pointer(&h)),
-		uintptr(unsafe.Pointer(&disposition)),
-	)
-	if ret != 0 {
-		return fmt.Errorf("sysproxy: RegCreateKeyEx %s: %w", path, syscall.Errno(ret))
-	}
-	closeKey(h)
-	return nil
+	return k.Close()
 }
 
 // deleteKey 删除一个不含子键的键。
 func deleteKey(path string) error {
-	p, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
+	if err := registry.DeleteKey(registry.CURRENT_USER, path); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
-	ret, _, _ := procRegDeleteKey.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(p)))
-	switch syscall.Errno(ret) {
-	case 0, 2:
-		return nil
-	default:
-		return fmt.Errorf("sysproxy: RegDeleteKey %s: %w", path, syscall.Errno(ret))
-	}
+	return nil
 }
 
 // scratchKey 在 HKCU 下为测试创建注册表键，并在结束后删除。
@@ -128,6 +101,35 @@ func TestWininetRoundTrip(t *testing.T) {
 	}
 	if back.Bypass != "old-bypass" {
 		t.Fatalf("bypass after restore = %q", back.Bypass)
+	}
+}
+
+// 若原本配置了 PAC（AutoConfigURL），启用系统代理时临时清除，恢复时完整写回。
+func TestWininetPreservesAndRestoresAutoConfigURL(t *testing.T) {
+	b := &wininet{Key: scratchKey(t)}
+	if err := b.writeString(valAutoConfigURL, "http://corp.example.com/proxy.pac"); err != nil {
+		t.Fatalf("seed pac: %v", err)
+	}
+	prev, err := b.Enable(Settings{Host: "127.0.0.1", Port: 2080})
+	if err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	cur, err := b.Current()
+	if err != nil {
+		t.Fatalf("Current: %v", err)
+	}
+	if cur.Extra != "" {
+		t.Fatalf("AutoConfigURL remained active during Enable: %s", cur.Extra)
+	}
+	if err := b.Restore(prev); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	back, err := b.Current()
+	if err != nil {
+		t.Fatalf("Current after restore: %v", err)
+	}
+	if !strings.Contains(back.Extra, "http://corp.example.com/proxy.pac") {
+		t.Fatalf("AutoConfigURL not restored: %+v", back)
 	}
 }
 

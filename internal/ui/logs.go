@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/data"
 	"github.com/egoist/mygo/ui"
@@ -17,52 +18,60 @@ import (
 // 此数量的行会浪费帧时间，而且没人会看。
 const logPageMax = 500
 
+func (r *Root) prepareLogs(snap app.Snapshot) logs.Level {
+	configured := logs.ParseLevel(snap.Settings.LogLevel)
+	minLevel := max(configured, r.logLevel)
+	r.ensureLogCache(snap, minLevel)
+	return configured
+}
+
+func (r *Root) copyVisibleLogs(c *ui.Context) {
+	if len(r.logLines) == 0 {
+		return
+	}
+	levelNames := [4]string{"DEBUG", "INFO", "WARN", "ERROR"}
+	var b strings.Builder
+	for i, l := range r.logLines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l.Time)
+		b.WriteString(" [")
+		b.WriteString(levelNames[min(3, int(l.Level))])
+		b.WriteString("] ")
+		b.WriteString(l.Text)
+	}
+	c.WriteClipboard(b.String())
+	r.logCopiedUntil = c.Now().Add(2 * time.Second)
+}
+
 // logsPage 是日志视图：级别筛选、文本筛选和只读列表。
 //
 // 设置决定采集级别。页面只能收窄该阈值，包括设置更改前采集的旧条目。
 func (r *Root) logsPage(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
-	configured := logs.ParseLevel(snap.Settings.LogLevel)
-	minLevel := max(configured, r.logLevel)
-	r.ensureLogCache(snap, minLevel)
+	configured := r.prepareLogs(snap)
 
-	ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			r.levelPicker(c, configured)
-			ui.Spacer(c)
-			ui.Text(c, tr(c, logCountLabel(r.logFiltered, r.logTotal))).
-				TextColor(t.TextMuted).FontSize(t.Rem(0.85))
-		})
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr(c, "采集级别：")+tr(c, configured.Label())+tr(c, "（由设置控制，保存后立即生效）")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, tr(c, "采集级别：")+tr(c, configured.Label())).FontSize(11.5).TextColor(t.TextMuted)
 			ui.Spacer(c)
 			ui.Checkbox(c, &r.logRaw, tr(c, "原始日志"))
-		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Basis(0).Children(func() {
+			ui.Box(c).Width(220).Children(func() {
 				searchInput(c, "搜索日志", &r.logQuery, "过滤日志")
 			})
-			if textButton(c, "清空").Clicked() {
-				r.svc.ClearLogs()
-			}
-			// 诊断包：包含错误报告所需且已经脱敏的信息。按钮会说明文件
-			// 去向，因为默默写入文件的按钮无法让人信任。
-			if snap.DiagnosticSaving {
-				textButton(c, "正在导出…", disabled())
-			} else if textButton(c, "导出诊断包").Clicked() {
-				r.svc.ExportDiagnosticsAsync()
-			}
+			ui.Text(c, tr(c, logCountLabel(r.logFiltered, r.logTotal))).
+				TextColor(t.TextMuted).FontSize(11.5).FontFeatures("tnum")
 		})
 
 		if snap.DiagnosticResult != "" {
-			ui.Text(c, snap.DiagnosticResult).TextColor(t.TextMuted).FontSize(t.Rem(0.8)).MaxLines(2)
+			ui.Text(c, snap.DiagnosticResult).TextColor(t.TextMuted).FontSize(11.5).MaxLines(2)
 		}
 
-		// 写入端跟不上时，缓冲区会丢弃日志行。应明确提示，
-		// 而不是让视图看起来完整却实际并非如此。
 		if dropped := r.svc.DroppedLogs(); dropped > 0 {
 			ui.Text(c, fmt.Sprintf(tr(c, "有 %d 行因写入繁忙未进入界面，文件里通常仍完整"), dropped)).
-				TextColor(t.Warning).FontSize(t.Rem(0.8))
+				TextColor(t.Warning).FontSize(11.5)
 		}
 
 		if len(r.logLines) == 0 {
@@ -74,8 +83,23 @@ func (r *Root) logsPage(c *ui.Context, snap app.Snapshot) {
 			return
 		}
 
-		data.LogList(c, "logs", r.logLines, data.LogListOptions{
-			Levels: [4]string{tr(c, "调试"), tr(c, "信息"), tr(c, "警告"), tr(c, "错误")},
+		levelLabels := [4]string{tr(c, "调试"), tr(c, "信息"), tr(c, "警告"), tr(c, "错误")}
+		levelInks := [4]ui.Color{t.TextMuted, accentForeground(t), t.Warning, t.Danger}
+		listBox := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).
+			Radius(cardRadius).Background(t.Surface).Border(1, t.Border)
+		listState := ui.Local(listBox, "vray.logs.list", func() ui.ListState {
+			return ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}
+		})
+		listBox.Children(func() {
+			r.vList(c, listState, len(r.logLines), func(i int) {
+				l := r.logLines[i]
+				ui.Row(c).FillWidth().Gap(10).Padding(6, 16).FontFeatures("tnum").
+					AlignItems(ui.Baseline).Children(func() {
+					ui.Text(c, l.Time).FontSize(11.5).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
+					ui.Text(c, levelLabels[l.Level]).Bold().FontSize(11.5).TextColor(levelInks[l.Level]).Width(46).Shrink(0).SingleLine()
+					ui.Text(c, l.Text).FontSize(12).Grow(1).Basis(0)
+				})
+			}).Label("logs").Grow(1).Basis(0).Padding(8, 0)
 		})
 	})
 }

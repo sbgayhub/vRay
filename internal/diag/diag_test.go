@@ -179,6 +179,8 @@ func TestMaskAddress(t *testing.T) {
 	cases := map[string]string{
 		"jp1.example.com":   "jp1." + RedactedHost + ".com",
 		"a.b.c.example.org": "a." + RedactedHost + ".org",
+		"mysecretvps.com":   RedactedHost + ".com",
+		"2001:db8::1":       "2001:" + RedactedHost,
 		"203.0.113.9":       "203.x.x.9",
 		"localhost":         RedactedHost,
 		"":                  "",

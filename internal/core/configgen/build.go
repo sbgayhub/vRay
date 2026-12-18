@@ -301,6 +301,44 @@ func buildRouting(in Input) routingConfig {
 		})
 	}
 
+	// 开发者网络放行叠加层：即使在全局代理（global）模式下，也保护本地开发、
+	// 局域网域名、容器、Tailscale 组网与企业 VPN 直连；若用户显式为某个开发/内网目标
+	// 编写了非直连规则（如通过跳板代理访问远端内网），用户的显式规则优先。
+	if in.DevNet != nil && in.Settings.RoutingMode != "direct" {
+		for _, r := range in.Rules {
+			if r.Outbound == TagDirect || (!in.Settings.GeoReady && RuleNeedsGeo(r)) {
+				continue
+			}
+			if len(r.Domains) == 0 && len(r.IPs) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
+				continue
+			}
+			if ruleOverlapsDevNet(r, *in.DevNet) {
+				rules = append(rules, routingRule{
+					Type:        "field",
+					RuleTag:     "rule-" + r.ID,
+					Domain:      r.Domains,
+					IP:          r.IPs,
+					Port:        r.Ports,
+					Process:     r.Process,
+					Network:     strings.Join(r.Networks, ","),
+					OutboundTag: r.Outbound,
+				})
+			}
+		}
+		if len(in.DevNet.Domains) > 0 {
+			rules = append(rules, routingRule{
+				Type: "field", RuleTag: "devnet-domains",
+				Domain: in.DevNet.Domains, OutboundTag: TagDirect,
+			})
+		}
+		if len(in.DevNet.IPs) > 0 {
+			rules = append(rules, routingRule{
+				Type: "field", RuleTag: "devnet-ips",
+				IP: in.DevNet.IPs, OutboundTag: TagDirect,
+			})
+		}
+	}
+
 	// 每种模式下都保留 API、DNS 与局域网路由。全局与直连模式用一条显式的
 	// 应用流量兜底规则绕过用户/Geo 规则。
 	if mode := in.Settings.RoutingMode; mode == "global" || mode == "direct" {
@@ -356,15 +394,60 @@ func buildRouting(in Input) routingConfig {
 
 // buildDNS 保留给定的上游地址；调用方必须传入 IP 形式端点，避免解析
 // 经由隧道形成回环。
-func buildDNS(s Settings) *dnsConfig {
+func buildDNS(s Settings, dev *DevNetOverlay) *dnsConfig {
 	cfg := &dnsConfig{}
 	if s.FakeDNS {
 		cfg.Servers = append(cfg.Servers, dnsServer{Address: "fakedns"})
 	}
+	if dev != nil {
+		for _, sp := range dev.SplitDNS {
+			if sp.Server != "" && len(sp.Domains) > 0 {
+				cfg.Servers = append(cfg.Servers, dnsServer{
+					Address: sp.Server,
+					Domains: sp.Domains,
+				})
+			}
+		}
+		if dev.MeshDNSServer != "" && len(dev.MeshDNSDomain) > 0 {
+			cfg.Servers = append(cfg.Servers, dnsServer{
+				Address: dev.MeshDNSServer,
+				Domains: dev.MeshDNSDomain,
+			})
+		}
+		if len(dev.LocalDNS) > 0 {
+			cfg.Servers = append(cfg.Servers, dnsServer{
+				Address: "localhost",
+				Domains: dev.LocalDNS,
+			})
+		}
+	}
 	for _, addr := range s.DNSServers {
 		cfg.Servers = append(cfg.Servers, dnsServer{Address: addr})
 	}
+	if len(cfg.Servers) == 0 {
+		return nil
+	}
 	return cfg
+}
+
+func ruleOverlapsDevNet(r Rule, dev DevNetOverlay) bool {
+	for _, d := range r.Domains {
+		clean := strings.TrimPrefix(strings.TrimPrefix(d, "domain:"), "full:")
+		for _, dd := range dev.Domains {
+			base := strings.TrimPrefix(strings.TrimPrefix(dd, "domain:"), "full:")
+			if base != "" && (clean == base || strings.HasSuffix(clean, "."+base)) {
+				return true
+			}
+		}
+	}
+	for _, ip := range r.IPs {
+		for _, dip := range dev.IPs {
+			if ip == dip {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dnsHost 去掉 DNS 端点的协议与路径，让 dokodemo 可以拨号。

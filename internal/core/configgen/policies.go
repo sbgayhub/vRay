@@ -9,8 +9,8 @@ type PolicyNode struct {
 	Outbound Outbound
 }
 type PolicyGroup struct {
-	ID, Name, Type, Selected string
-	Members                  []string
+	ID, Name, Type, Selected, Pinned string
+	Members                          []string
 }
 type PolicyLabel struct{ ID, Tag, Name, Protocol string }
 type FallbackPolicy struct {
@@ -18,9 +18,10 @@ type FallbackPolicy struct {
 	Members []string
 }
 type PolicyMetadata struct {
-	Default   PolicyRoute      `json:"default"`
-	Nodes     []PolicyLabel    `json:"nodes,omitempty"`
-	Fallbacks []FallbackPolicy `json:"fallbacks,omitempty"`
+	Default   PolicyRoute       `json:"default"`
+	Nodes     []PolicyLabel     `json:"nodes,omitempty"`
+	Fallbacks []FallbackPolicy  `json:"fallbacks,omitempty"`
+	Pins      map[string]string `json:"pins,omitempty"`
 }
 
 type PolicyRoute struct {
@@ -87,7 +88,7 @@ func applyPolicies(cfg *config, in Input) error {
 		}
 		visiting[id] = true
 		defer delete(visiting, id)
-		if g.Type == "select" {
+		if g.Type == "select" || g.Type == "fixed" {
 			member := g.Selected
 			if member == "" && len(g.Members) > 0 {
 				member = g.Members[0]
@@ -122,6 +123,14 @@ func applyPolicies(cfg *config, in Input) error {
 		}
 		if g.Type == "fallback" {
 			cfg.Policies.Fallbacks = append(cfg.Policies.Fallbacks, FallbackPolicy{Tag: b.Tag, Members: members})
+		}
+		if g.Pinned != "" {
+			if pinnedTarget, pinErr := visit(g.Pinned); pinErr == nil && !pinnedTarget.balanced && seen[pinnedTarget.tag] {
+				if cfg.Policies.Pins == nil {
+					cfg.Policies.Pins = map[string]string{}
+				}
+				cfg.Policies.Pins[b.Tag] = pinnedTarget.tag
+			}
 		}
 		cfg.Routing.Balancers = append(cfg.Routing.Balancers, b)
 		target := policyTarget{tag: b.Tag, kind: g.Type, balanced: true, leaves: members}

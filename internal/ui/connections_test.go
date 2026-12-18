@@ -43,7 +43,7 @@ func TestConnectionsPageRefreshesSelectsAndRemoves(t *testing.T) {
 	e.list = []xcore.Connection{connectionFixture()}
 	tr := ui.NewTester(r.View, 1120, 760)
 	tr.Frame()
-	if !tr.HasText("实时连接") || !tr.HasText("video.googlevideo.com:443") || !tr.HasText("东京 VLESS") {
+	if !tr.HasText("连接") || !tr.HasText("video.googlevideo.com:443") || !tr.HasText("东京 VLESS") {
 		t.Fatal("live connection missing")
 	}
 	if err := tr.Click("查看连接 1"); err != nil {
@@ -112,13 +112,42 @@ func TestConnectionKeepsActualNodeAndDropsPageCache(t *testing.T) {
 	e.list = []xcore.Connection{row}
 	tr := ui.NewTester(r.View, 1120, 760)
 	tr.Frame()
-	if !tr.HasText(row.NodeName) || tr.HasText("东京 VLESS") {
+	listBounds, ok := tr.Find("活动连接列表")
+	if !ok || !tr.HasText(row.NodeName) {
 		t.Fatal("selected profile replaced the actual connection node")
+	}
+	if wrong, found := tr.Find("东京 VLESS"); found && wrong.Y >= listBounds.Y {
+		t.Fatalf("selected profile replaced the actual connection node in list: %+v", wrong)
 	}
 	r.cur, r.route = PageHome, "home"
 	tr.Frame()
 	if r.connections.rows != nil || r.connections.filtered != nil {
 		t.Fatal("inactive page retained destination snapshots")
+	}
+}
+
+func TestConnectionProcessTrackingToggleAndDisplay(t *testing.T) {
+	r, e := newConnectionsRoot(t)
+	row := connectionFixture()
+	row.Process, row.PID, row.ProcessPath = "Code.exe", 9312, `C:\Program Files\VS Code\Code.exe`
+	e.list = []xcore.Connection{row}
+	r.connections.selected = row.ID
+
+	tr := ui.NewTester(r.View, 1120, 760)
+	tr.Frame()
+	if tr.HasText("Code.exe (9312)") {
+		t.Fatal("process info should be hidden while process tracking is disabled by default")
+	}
+	if err := tr.Click("开启进程追踪"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !r.svc.State().Snapshot().Settings.TrackProcesses && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	tr.Frame()
+	if !tr.HasText("Code.exe (9312)") || !tr.HasText("9312") {
+		t.Fatal("process info missing after enabling process tracking")
 	}
 }
 

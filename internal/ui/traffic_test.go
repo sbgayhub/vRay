@@ -41,34 +41,33 @@ func TestHomeHidesRatesWhenIdle(t *testing.T) {
 	}
 }
 
-// 标题栏绝不能显示速率或连接状态。
-func TestTitleBarCarriesNoRates(t *testing.T) {
+// 标题栏常驻状态胶囊在连接后展示当前状态与实时上下行速率，点击可跳回首页。
+func TestTitleBarShowsLiveStatusPillAndNavigatesHome(t *testing.T) {
 	r, svc := newRoot(t)
 	svc.State().Update(func(s *app.Snapshot) {
 		s.Phase = app.PhaseConnected
-		s.Traffic = app.Traffic{UpBps: 123456, DownBps: 654321}
+		s.Traffic = app.Traffic{UpBps: 2048, DownBps: 3 * 1024 * 1024}
 	})
+	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
-	brand, ok := tr.Find("vRay")
+	pill, ok := tr.Find("顶部状态胶囊")
 	if !ok {
-		t.Fatal("the brand is missing")
+		t.Fatal("the titlebar status pill is missing")
 	}
-	// 标题栏区域内的所有绘制内容都属于标题栏。
-	for _, text := range tr.Texts() {
-		rect, found := tr.Find(text)
-		if !found || rect.Y > brand.Y+brand.H {
-			continue
-		}
-		if text == "vRay" || text == "" {
-			continue
-		}
-		switch text {
-		case "─", "□", "❐", "✕", "最小化", "最大化", "还原", "关闭", "外观设置", "切换语言":
-			continue
-		}
-		t.Fatalf("the title bar draws %q; it must hold only the brand and the buttons", text)
+	if pill.Y+pill.H > captionHeight+1 {
+		t.Fatalf("status pill outside titlebar: %+v", pill)
+	}
+	if !tr.HasText("↓ 3.00 MB/s") || !tr.HasText("↑ 2.0 KB/s") {
+		t.Fatal("titlebar status pill does not display live rates while connected")
+	}
+	if err := tr.Click("顶部状态胶囊"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if r.cur != PageHome {
+		t.Fatalf("clicking titlebar status pill navigated to %v, want PageHome", r.cur)
 	}
 }
 

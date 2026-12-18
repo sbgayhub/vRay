@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -307,15 +308,22 @@ func parseShadowsocks(raw string) (store.Profile, *Diagnostic) {
 		methodPass, hostport = dec[:i], dec[i+1:]
 	}
 
-	method, _, ok := strings.Cut(methodPass, ":")
+	method, pass, ok := strings.Cut(methodPass, ":")
 	if !ok || method == "" {
 		return store.Profile{}, &Diagnostic{Field: "method", Message: "缺少加密方式"}
 	}
-	host, portStr, ok := strings.Cut(hostport, ":")
-	if !ok {
-		return store.Profile{}, &Diagnostic{Field: "port", Message: "缺少端口"}
+	if pass == "" {
+		return store.Profile{}, &Diagnostic{Field: "password", Message: "缺少密码"}
 	}
-	port, err := strconv.Atoi(strings.Trim(portStr, "/"))
+	trimmedHostPort := strings.TrimRight(hostport, "/")
+	host, portStr, splitErr := net.SplitHostPort(trimmedHostPort)
+	if splitErr != nil {
+		return store.Profile{}, &Diagnostic{Field: "port", Message: "缺少端口或地址格式无效"}
+	}
+	if host == "" {
+		return store.Profile{}, &Diagnostic{Field: "address", Message: "缺少服务器地址"}
+	}
+	port, err := strconv.Atoi(portStr)
 	if err != nil || port <= 0 || port > 65535 {
 		return store.Profile{}, &Diagnostic{Field: "port", Message: fmt.Sprintf("端口无效：%q", portStr)}
 	}
@@ -333,13 +341,14 @@ func parseShadowsocks(raw string) (store.Profile, *Diagnostic) {
 		Protocol:  store.ProtoShadowsocks,
 		Address:   host,
 		Port:      port,
-		SecretRef: methodPass,
+		SecretRef: pass,
 	}
 	q := url.Values{}
 	if u != nil {
 		q = u.Query()
 	}
-	p.RawOutbound = rawOutbound(name, string(store.ProtoShadowsocks), host, port, methodPass, q)
+	q.Set("method", method)
+	p.RawOutbound = rawOutbound(name, string(store.ProtoShadowsocks), host, port, pass, q)
 	return p, nil
 }
 
@@ -459,8 +468,13 @@ func rawOutbound(name, protocol, host string, port int, secret string, q url.Val
 	// 传输层：普通 tcp 无需字段；其他传输方式还需要 path 或服务名。
 	switch network := q.Get("type"); network {
 	case "", "tcp":
+	case "splithttp":
+		o.Network = "xhttp"
 	case "ws", "httpupgrade", "xhttp", "kcp", "grpc":
 		o.Network = network
+	}
+	if protocol == string(store.ProtoShadowsocks) {
+		o.Method = q.Get("method")
 	}
 	o.Path = q.Get("path")
 	o.Host = q.Get("host")

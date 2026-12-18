@@ -166,6 +166,45 @@ func (s *Service) RefreshSource(id string) <-chan struct{} {
 	return s.refreshSourceIntent(context.Background(), id)
 }
 
+// SetSourceEnabled 直接切换订阅来源的启用状态并写回存储，无需读取凭据库中的 URL。
+func (s *Service) SetSourceEnabled(id string, enabled bool) <-chan struct{} {
+	return s.runAsync(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		d, err := s.store.Load()
+		i := sourceIndex(d, id)
+		if err != nil || i < 0 {
+			s.sourceProblem("找不到订阅")
+			return
+		}
+		src := d.Sources[i]
+		if src.Enabled == enabled {
+			return
+		}
+		src.Enabled = enabled
+		src.Revision++
+		if err := s.store.PutSource(src); err != nil {
+			s.sourceProblem("保存订阅失败")
+			return
+		}
+		if err := s.Load(); err != nil {
+			s.sourceProblem("读取订阅失败")
+		}
+	})
+}
+
+// RefreshAllSources 依次刷新全部已启用的订阅来源。
+func (s *Service) RefreshAllSources() <-chan struct{} {
+	return s.runAsync(func() {
+		sources := s.state.Snapshot().Sources
+		for _, src := range sources {
+			if src.Enabled && !src.Updating {
+				<-s.RefreshSource(src.ID)
+			}
+		}
+	})
+}
+
 func (s *Service) refreshSourceIntent(parent context.Context, id string) <-chan struct{} {
 	done := make(chan struct{})
 	started := false
@@ -270,22 +309,30 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 		originalName := incoming.Name
 		key := profileIdentity(incoming, incoming.SecretRef)
 		incoming.ID, incoming.SourceID = newID(), id
+		reusedRef := ""
 		if pool := old[key]; len(pool) > 0 {
 			previous := pool[0]
 			incoming.ID, incoming.Name, incoming.Favorite = previous.ID, previous.Name, previous.Favorite
+			reusedRef = previous.SecretRef
 			if len(pool) == 1 {
 				delete(old, key)
 			} else {
 				old[key] = pool[1:]
 			}
 		}
-		ref := "profile/" + incoming.ID + "/secret/" + newID()
-		if err := s.secrets.Set(ref, []byte(incoming.SecretRef)); err != nil {
-			cleanup()
-			return fmt.Errorf("保存节点凭据失败")
+		if reusedRef != "" {
+			// profileIdentity 已对凭据做 SHA-256 比对：未变化的节点直接复用原凭据键，
+			// 避免每次定时刷新对系统凭据库执行数百次无意义的写入与删除。
+			incoming.SecretRef = reusedRef
+		} else {
+			ref := "profile/" + incoming.ID + "/secret/" + newID()
+			if err := s.secrets.Set(ref, []byte(incoming.SecretRef)); err != nil {
+				cleanup()
+				return fmt.Errorf("保存节点凭据失败")
+			}
+			newRefs = append(newRefs, ref)
+			incoming.SecretRef = ref
 		}
-		newRefs = append(newRefs, ref)
-		incoming.SecretRef = ref
 		policyNodes[originalName] = incoming.ID
 		incoming.RawOutbound = withoutOutboundSecret(incoming.RawOutbound)
 		profiles = append(profiles, incoming)

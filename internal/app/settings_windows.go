@@ -2,13 +2,36 @@
 
 package app
 
+import (
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/windows"
+)
+
 // tunCheck 检查 Windows 上的 TUN 模式。
-//
-// Windows 没有 root：TUN 入站需要管理员令牌，普通启动的进程没有。
-// 在这里检测令牌意味着为了一行提示链接整套 Windows API，因此检查只报告
-// 它确实知道的事实——TUN 需要提权——而不是猜测令牌状态，并在常见的
-// “以管理员身份运行”场景中猜错。
 func tunCheck() Check {
+	exe, err := os.Executable()
+	hasWintun := err == nil
+	if hasWintun {
+		_, statErr := os.Stat(filepath.Join(filepath.Dir(exe), "wintun.dll"))
+		hasWintun = statErr == nil
+	}
+	elevated := windows.GetCurrentProcessToken().IsElevated()
+	if elevated && hasWintun {
+		return Check{
+			Name:   "TUN 模式",
+			State:  CheckOK,
+			Detail: "当前已具备管理员权限且 wintun.dll 就绪",
+		}
+	}
+	if !hasWintun {
+		return Check{
+			Name:   "TUN 模式",
+			State:  CheckWarn,
+			Detail: "程序旁缺少 wintun.dll，且启用 TUN 时需要管理员权限；系统代理模式仍可用",
+		}
+	}
 	return Check{
 		Name:   "TUN 模式",
 		State:  CheckWarn,

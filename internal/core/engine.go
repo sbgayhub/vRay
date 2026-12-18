@@ -7,6 +7,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/stats"
 
 	// 只注册客户端需要的能力。
 	_ "github.com/sbgayhub/vray/internal/core/distro"
@@ -67,6 +69,7 @@ type Engine struct {
 	policyCancel    func()
 	policyDone      chan struct{}
 	policyRoute     configgen.PolicyRoute
+	policyPins      map[string]string
 	certificateMu   sync.Mutex
 	certificatePins map[string]string
 	connections     *connectionTracker
@@ -128,6 +131,42 @@ func (e *Engine) Running() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.inst != nil
+}
+
+// Version 返回内嵌 Xray 内核版本号。
+func (e *Engine) Version() string {
+	return core.Version()
+}
+
+// Counters 直接在进程内读取 Xray stats.Manager 的原子计数器，无需经过回环 TCP + gRPC。
+func (e *Engine) Counters(_ context.Context, names []string, reset bool) (map[string]int64, error) {
+	e.mu.Lock()
+	inst := e.inst
+	e.mu.Unlock()
+	if inst == nil {
+		return nil, fmt.Errorf("内核未运行")
+	}
+	out := make(map[string]int64, len(names))
+	mgr, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager)
+	if !ok || mgr == nil {
+		for _, name := range names {
+			out[name] = 0
+		}
+		return out, nil
+	}
+	for _, name := range names {
+		c := mgr.GetCounter(name)
+		if c == nil {
+			out[name] = 0
+			continue
+		}
+		if reset {
+			out[name] = c.Set(0)
+		} else {
+			out[name] = c.Value()
+		}
+	}
+	return out, nil
 }
 
 // Start 校验 cfg 并用它启动 Xray。
@@ -243,6 +282,7 @@ func (e *Engine) Stop() (err error) {
 		e.policyCancel = nil
 		e.policyDone = nil
 	}
+	e.policyPins = nil
 	closeErr := e.inst.Close() // 幂等操作
 	e.inst = nil
 

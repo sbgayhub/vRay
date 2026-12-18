@@ -31,12 +31,29 @@ func TestSettingsPageShowsStoredValues(t *testing.T) {
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
 	for _, want := range []string{
-		"连接", "代理模式", "本地端口", "日志级别", "延迟测试",
-		"并行数量", "单节点超时（毫秒）", "窗口", "数据目录",
-		"选择数据目录", "环境自检", "保存",
+		"常规与代理", "开发者网络", "观测与测速", "存储与自检", "更新与关于",
+		"代理模式", "系统代理", "仅代理", "TUN", "本地端口", "桌面窗口与开机启动", "保存",
 	} {
 		if !tr.HasText(want) {
 			t.Fatalf("%q is not on screen", want)
+		}
+	}
+	if err := tr.Click("设置分类 观测与测速"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	for _, want := range []string{"追踪实时连接所属应用 / 进程", "并行数量", "单节点超时（毫秒）", "日志级别"} {
+		if !tr.HasText(want) {
+			t.Fatalf("%q is not on telemetry tab", want)
+		}
+	}
+	if err := tr.Click("设置分类 存储与自检"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	for _, want := range []string{"数据目录", "选择数据目录", "环境自检"} {
+		if !tr.HasText(want) {
+			t.Fatalf("%q is not on storage tab", want)
 		}
 	}
 	// 用户将看到的端口是已存储的端口。
@@ -174,24 +191,21 @@ func TestSettingsDraftIsNotResetBySnapshotChanges(t *testing.T) {
 		t.Fatalf("mode = %q", got)
 	}
 
-	// 用户选择一种模式。
-	r.settingsF.mode = "tun"
-
 	// 页面背后的已存储设置发生了变化。
-	svc.SetMode("direct")
+	svc.SetMode("tun")
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && svc.State().Snapshot().Settings.Mode != "direct" {
+	for time.Now().Before(deadline) && svc.State().Snapshot().Settings.Mode != "tun" {
 		time.Sleep(5 * time.Millisecond)
 	}
 	tr.Frame()
-	if got := r.settingsF.mode; got != "tun" {
-		t.Fatalf("the draft was reset to %q, want the user's tun to stand", got)
+	if got := r.settingsF.mode; got != "system-proxy" {
+		t.Fatalf("the draft was reset to %q, want the user's draft to stand", got)
 	}
 
 	// Reload 是采用已存储值的显式方式。
 	r.settingsF.Reload(svc.State().Snapshot())
-	if got := r.settingsF.mode; got != "direct" {
-		t.Fatalf("after Reload the draft is %q, want direct", got)
+	if got := r.settingsF.mode; got != "tun" {
+		t.Fatalf("after Reload the draft is %q, want tun", got)
 	}
 }
 
@@ -199,9 +213,12 @@ func TestSettingsDraftIsNotResetBySnapshotChanges(t *testing.T) {
 func TestSelfCheckRendersWords(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+	r.settingsF.tab = "storage"
 	r.checks = svc.SelfCheck()
 
 	tr := ui.NewTester(r.View, 960, 900)
+	tr.Frame()
+	r.settingsF.tab = "storage"
 	tr.Frame()
 	if !tr.HasText("运行平台") {
 		t.Fatal("the platform check is missing")
@@ -298,6 +315,8 @@ func TestChoosingDataDirectoryPersistsAndRequestsRestart(t *testing.T) {
 
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
+	r.settingsF.tab = "storage"
+	tr.Frame()
 	if !tr.HasText("数据目录已设置，正在重启并迁移文件…") {
 		t.Fatal("设置页没有说明数据目录正在等待迁移")
 	}
@@ -313,6 +332,8 @@ func TestDataDirectorySectionExplainsFixedMode(t *testing.T) {
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
 
 	tr := ui.NewTester(r.View, 960, 900)
+	tr.Frame()
+	r.settingsF.tab = "storage"
 	tr.Frame()
 	if !tr.HasText("VRAY_DATA") {
 		t.Fatal("固定模式的原因没有显示")

@@ -13,17 +13,28 @@ const projectURL = "https://github.com/sbgayhub/vray"
 
 func (r *Root) aboutSettingsSection(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
-	section(c, "关于与支持", func() {
+	settingsCard(c, "shield", "关于与支持", nil, func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(38, 38).Shrink(0).Radius(12).Center().Background(t.Accent.Alpha(.10)).Children(func() {
 				ui.Icon(c, icon.Must("shield")).Size(19, 19).TextColor(accentForeground(t))
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 				ui.Text(c, "vRay "+appVersion()).Bold().FontSize(13)
-				ui.Text(c, tr(c, "原生、轻量的 Xray 客户端")).FontSize(11).TextColor(t.TextMuted)
+				meta := tr(c, "原生、轻量的 Xray 客户端") + " · " + runtime.GOOS + "/" + runtime.GOARCH
+				if snap.CoreVer != "" {
+					meta += " · Xray " + snap.CoreVer
+				}
+				ui.Text(c, meta).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted)
 			})
 		})
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, tr(c, "导出的诊断包会自动脱敏全部节点凭据、订阅链接与主机二级域名，可安全用于故障反馈。")).
+			FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
+		ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+			if snap.DiagnosticSaving {
+				textButton(c, "正在导出…", disabled())
+			} else if textButton(c, "导出诊断包").Clicked() {
+				r.svc.ExportDiagnosticsAsync()
+			}
 			if textButton(c, "检查更新").Clicked() {
 				r.updateOpen = true
 				r.svc.CheckForUpdates()

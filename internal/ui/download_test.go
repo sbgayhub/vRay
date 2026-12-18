@@ -31,8 +31,15 @@ func TestDownloadSpeedUIShowsSavedResultAndManualControls(t *testing.T) {
 				if !found || button.Y < captionHeight || button.Y > 100 || button.X+button.W > float32(width) {
 					t.Fatalf("download action is not in page heading: %+v", button)
 				}
-				if !tr.HasText("6.25 MB/s") || !tr.HasText("重新测试下载速度") || !tr.HasText("延迟测速") {
+				if !tr.HasText("6.25 MB/s") || !tr.HasText("延迟测速") {
 					t.Fatal("saved speed or manual measurement controls are missing")
+				}
+				if err := tr.Click("tokyo"); err != nil {
+					t.Fatal(err)
+				}
+				tr.Frame()
+				if !tr.HasText("重新测试下载速度") {
+					t.Fatal("drawer manual speed retest control is missing")
 				}
 				if out := os.Getenv("VRAY_DOWNLOAD_PREVIEW"); out != "" {
 					if err := os.MkdirAll(out, 0o755); err != nil {

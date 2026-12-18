@@ -40,7 +40,7 @@ func (r *Root) importCard(c *ui.Context, snap app.Snapshot) {
 	completed := r.importAttempted && !snap.ImportBusy && snap.ImportAdded > 0 &&
 		r.importText == r.importSubmittedText && r.importName == r.importSubmittedName
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
-		ui.Scroll(c).FillWidth().MaxHeight(max(240, height-150)).Children(func() {
+		r.vScroll(c).FillWidth().MaxHeight(max(240, height-150)).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(40, 40).Shrink(0).Radius(13).Center().Background(t.Accent.Alpha(.10)).Children(func() {

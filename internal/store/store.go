@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/sbgayhub/vray/internal/devnet"
 )
 
 // SchemaVersion 是磁盘文件的当前布局版本。
@@ -104,26 +106,28 @@ type Source struct {
 
 // Settings 保存非机密的用户偏好。
 type Settings struct {
-	ActiveGroup          string    `json:"activeGroup,omitempty"`
-	Language             string    `json:"language,omitempty"`
-	LookupKeyConfigured  bool      `json:"ipLookupConfigured,omitempty"`
-	Accent               string    `json:"accent,omitempty"`      // system 或自定义 #rrggbb
-	Theme                string    `json:"theme,omitempty"`       // 主题：system | light | dark
-	Material             string    `json:"material,omitempty"`    // 材质：none | mica | micaAlt | acrylic | liquidGlass
-	Mode                 string    `json:"mode"`                  // 模式：system-proxy | tun | direct
-	RoutingMode          string    `json:"routingMode,omitempty"` // 路由：rule | global | direct
-	MixedPort            int       `json:"mixedPort"`
-	ActiveProfile        string    `json:"activeProfile,omitempty"`
-	CloseToTray          bool      `json:"closeToTray"`
-	OpenAtLogin          bool      `json:"openAtLogin"`
-	AutoReconnect        bool      `json:"autoReconnect"`
-	AutoUpdateChecks     bool      `json:"autoUpdateChecks"`
-	TermsAcceptedVersion int       `json:"termsAcceptedVersion,omitempty"`
-	TermsAcceptedAt      time.Time `json:"termsAcceptedAt,omitempty"`
-	LogLevel             string    `json:"logLevel"`
-	ProbeURL             string    `json:"probeUrl"`
-	LatencyConcurrency   int       `json:"latencyConcurrency,omitempty"`
-	LatencyTimeoutMS     int       `json:"latencyTimeoutMs,omitempty"`
+	ActiveGroup          string         `json:"activeGroup,omitempty"`
+	Language             string         `json:"language,omitempty"`
+	LookupKeyConfigured  bool           `json:"ipLookupConfigured,omitempty"`
+	Accent               string         `json:"accent,omitempty"`      // system 或自定义 #rrggbb
+	Theme                string         `json:"theme,omitempty"`       // 主题：system | light | dark
+	Material             string         `json:"material,omitempty"`    // 材质：none | mica | micaAlt | acrylic | liquidGlass
+	Mode                 string         `json:"mode"`                  // 模式：system-proxy | local-proxy | tun
+	RoutingMode          string         `json:"routingMode,omitempty"` // 路由：rule | global | direct
+	MixedPort            int            `json:"mixedPort"`
+	ActiveProfile        string         `json:"activeProfile,omitempty"`
+	CloseToTray          bool           `json:"closeToTray"`
+	OpenAtLogin          bool           `json:"openAtLogin"`
+	AutoReconnect        bool           `json:"autoReconnect"`
+	AutoUpdateChecks     bool           `json:"autoUpdateChecks"`
+	TrackProcesses       bool           `json:"trackProcesses,omitempty"`
+	DevNet               *devnet.Config `json:"devNet,omitempty"`
+	TermsAcceptedVersion int            `json:"termsAcceptedVersion,omitempty"`
+	TermsAcceptedAt      time.Time      `json:"termsAcceptedAt,omitempty"`
+	LogLevel             string         `json:"logLevel"`
+	ProbeURL             string         `json:"probeUrl"`
+	LatencyConcurrency   int            `json:"latencyConcurrency,omitempty"`
+	LatencyTimeoutMS     int            `json:"latencyTimeoutMs,omitempty"`
 }
 
 // DefaultSettings 是文件新建时使用的默认值。
@@ -161,14 +165,16 @@ type Data struct {
 
 // PolicyGroup 保存限定在单个订阅内的稳定节点/分组引用。
 type PolicyGroup struct {
-	ID       string   `json:"id"`
-	SourceID string   `json:"sourceId"`
-	Name     string   `json:"name"`
-	Type     string   `json:"type"`
-	Members  []string `json:"members"`
-	Selected string   `json:"selected,omitempty"`
-	URL      string   `json:"url,omitempty"`
-	Interval int      `json:"interval,omitempty"`
+	ID          string   `json:"id"`
+	SourceID    string   `json:"sourceId"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	ExitCountry string   `json:"exitCountry,omitempty"`
+	Members     []string `json:"members"`
+	Selected    string   `json:"selected,omitempty"`
+	Pinned      string   `json:"pinned,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Interval    int      `json:"interval,omitempty"`
 }
 
 // Rule 是规则页编辑的一条用户路由规则。
@@ -270,8 +276,27 @@ func (f *File) load() (Data, error) {
 	if err := migrate(&d); err != nil {
 		return Data{}, err
 	}
-	if d.Settings.MixedPort == 0 {
-		d.Settings = DefaultSettings()
+	defaults := DefaultSettings()
+	if d.Settings == (Settings{}) {
+		d.Settings = defaults
+	}
+	if d.Settings.MixedPort <= 0 || d.Settings.MixedPort > 65535 {
+		d.Settings.MixedPort = defaults.MixedPort
+	}
+	if d.Settings.Mode == "direct" {
+		d.Settings.Mode = defaults.Mode
+		if d.Settings.RoutingMode == "" {
+			d.Settings.RoutingMode = "direct"
+		}
+	}
+	if d.Settings.Mode == "" {
+		d.Settings.Mode = defaults.Mode
+	}
+	if d.Settings.LogLevel == "" {
+		d.Settings.LogLevel = defaults.LogLevel
+	}
+	if d.Settings.ProbeURL == "" {
+		d.Settings.ProbeURL = defaults.ProbeURL
 	}
 	if d.Settings.Theme == "" {
 		d.Settings.Theme = "system"
@@ -359,6 +384,10 @@ func (f *File) write(d Data) error {
 	if _, err := tmp.Write(raw); err != nil {
 		tmp.Close()
 		return fmt.Errorf("存储：写入失败：%w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("存储：刷盘失败：%w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("存储：关闭失败：%w", err)

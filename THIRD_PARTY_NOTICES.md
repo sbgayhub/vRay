@@ -14,6 +14,7 @@ release blocker (see `scripts/check-notices.sh`).
 |---|---|---|
 | `github.com/xtls/xray-core` | v1.260327.1-0.20261029083850-0afec66085a8 | MPL-2.0 |
 | `github.com/egoist/mygo` | v0.7.1 | MIT |
+| `github.com/xiyaowong/flagicons` | v0.0.2 | MIT |
 | `github.com/ELY-Open-Source/CrychicUI` | v0.0.0-20261027050735-bf15ddf6600a | MIT |
 
 ### MPL-2.0 and what it means here
@@ -37,6 +38,33 @@ exact binary that ships.
 
 - Project: <https://www.wintun.net/>
 - Licence: WireGuard's Wintun is distributed under the MIT licence.
+
+## Country flags
+
+github.com/xiyaowong/flagicons embeds the 4:3 and square country flag SVGs from
+lipis/flag-icons. The upstream flag asset licence is reproduced below.
+
+### MIT License (flag-icons)
+
+Copyright (c) 2013 Panayiotis Lipiridis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Icon and font assets
 
@@ -62,7 +90,7 @@ compares this table with the build in both directions and
 | `github.com/andybalholm/brotli` | v1.2.3 |
 | `github.com/apernet/quic-go` | v0.61.1-0.20260806010916-184d081eef3e |
 | `github.com/ebitengine/purego` | v0.11.1 |
-| `github.com/egoist/mygo` | v0.7.1 |
+| `github.com/egoist/mygo` | v0.7.4 |
 | `github.com/ghodss/yaml` | v1.0.1-0.20220118164431-d8423dcdf344 |
 | `github.com/go-text/typesetting` | v0.3.5 |
 | `github.com/google/gopacket` | v1.1.19 |
@@ -87,6 +115,7 @@ compares this table with the build in both directions and
 | `github.com/refraction-networking/utls` | v1.8.3-0.20260301010127-aa6edf4b11af |
 | `github.com/robfig/cron/v3` | v3.0.1 |
 | `github.com/wlynxg/anet` | v0.0.5 |
+| `github.com/xiyaowong/flagicons` | v0.0.2 |
 | `github.com/xtls/reality` | v0.0.0-20261014101318-83f621788ca8 |
 | `github.com/xtls/xray-core` | v1.260327.1-0.20261029083850-0afec66085a8 |
 | `github.com/yuin/gopher-lua` | v1.1.2 |

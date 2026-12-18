@@ -33,6 +33,8 @@ func (r *Root) popupIsOpen(kind string) bool {
 		return r.languageOpen
 	case "外观设置":
 		return r.lookOpen
+	case "快捷切换":
+		return r.quickSwitchOpen
 	case "节点操作":
 		return r.nodeMore
 	case "编辑节点":
@@ -65,6 +67,8 @@ func (r *Root) dismissPopup(kind string) {
 		r.languageOpen = false
 	case "外观设置":
 		r.lookOpen = false
+	case "快捷切换":
+		r.quickSwitchOpen = false
 	case "节点操作":
 		r.nodeMore = false
 	case "编辑节点":
@@ -161,6 +165,8 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 		width, height = 288, 420
 		if kind == "节点操作" {
 			width, height = 192, 112
+		} else if kind == "快捷切换" {
+			width, height = 310, 360
 		}
 	}
 	limit := max(240, int(parentHeight)-48)
@@ -203,6 +209,7 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 }
 
 func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
+	r.bindRootScrollWatcher(c)
 	host.fitContent()
 	snap := r.svc.State().Snapshot()
 	setUILanguage(c, snap.Settings.Language)
@@ -258,6 +265,8 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 			r.languagePopover(c, snap)
 		case "外观设置":
 			r.appearancePopover(c, snap)
+		case "快捷切换":
+			r.quickSwitchPopover(c, snap)
 		case "编辑节点":
 			r.editDialog(c)
 		case "策略组编辑":

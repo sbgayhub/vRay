@@ -49,6 +49,10 @@ func TestSettingsExposeUpdateAboutAndLegalEntries(t *testing.T) {
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
 	tester := ui.NewTester(r.View, 1120, 760)
 	tester.Advance(time.Second)
+	if err := tester.Click("设置分类 更新与关于"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
 
 	for _, text := range []string{
 		"软件更新",

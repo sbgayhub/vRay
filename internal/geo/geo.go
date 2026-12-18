@@ -194,7 +194,10 @@ func (d *Downloader) run(ctx context.Context) error {
 
 // fetch 下载一个文件，在发布方提供校验和时进行验证，然后将其移动到目标位置。
 func (d *Downloader) fetch(ctx context.Context, name string) error {
-	wantSum, _ := d.checksum(ctx, name) // 缺少校验和不会导致失败
+	wantSum, sumErr := d.checksum(ctx, name)
+	if sumErr != nil && d.sourceOf() == DefaultSource {
+		return fmt.Errorf("地理数据：无法获取官方校验和 %s：%w", name, sumErr)
+	}
 
 	url := d.sourceOf() + "/" + name
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -222,6 +225,7 @@ func (d *Downloader) fetch(ctx context.Context, name string) error {
 	hasher := sha256.New()
 	total := resp.ContentLength
 	var done int64
+	var lastReport time.Time
 
 	buf := make([]byte, 64*1024)
 	for {
@@ -233,7 +237,11 @@ func (d *Downloader) fetch(ctx context.Context, name string) error {
 			}
 			hasher.Write(buf[:n])
 			done += int64(n)
-			d.setStatus(Status{State: "downloading", File: name, Done: done, Total: total})
+			now := time.Now()
+			if lastReport.IsZero() || now.Sub(lastReport) >= 100*time.Millisecond || (total > 0 && done >= total) {
+				lastReport = now
+				d.setStatus(Status{State: "downloading", File: name, Done: done, Total: total})
+			}
 		}
 		if readErr == io.EOF {
 			break

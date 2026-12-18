@@ -134,6 +134,42 @@ func (s *Service) TestDownload(id string) <-chan struct{} {
 	return done
 }
 
+// TestDownloads 按顺序逐个测量给定节点的单连接下载速度，避免多节点同时抢占同一本地下行带宽导致结果失真。
+// 调用 CancelDownload 可随时中止剩余队列。
+func (s *Service) TestDownloads(ids []string) <-chan struct{} {
+	done := make(chan struct{})
+	if len(ids) == 0 {
+		close(done)
+		return done
+	}
+	s.viewMu.Lock()
+	batchGen := s.downloadGeneration + 1
+	s.viewMu.Unlock()
+	go func() {
+		defer close(done)
+		for idx, id := range ids {
+			if id == "" {
+				continue
+			}
+			if idx > 0 {
+				s.viewMu.RLock()
+				canceled := s.downloadCancel == nil || s.downloadGeneration < batchGen
+				s.viewMu.RUnlock()
+				if canceled {
+					return
+				}
+			}
+			<-s.TestDownload(id)
+			s.state.mu.RLock()
+			lastErr := s.state.snap.NodeSpeeds[id].Error
+			s.state.mu.RUnlock()
+			if strings.Contains(lastErr, "已取消") {
+				return
+			}
+		}
+	}()
+	return done
+}
 func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, limits downloadLimits, progress func(int64, time.Duration)) (store.DownloadSpeed, error) {
 	endpoint := s.downloadEndpoint
 	if endpoint == "" {
@@ -222,6 +258,7 @@ func (s *Service) recordDownloadBytes(id string, bytes int64) {
 	if bytes <= 0 {
 		return
 	}
+	s.trafficDirty.Store(true)
 	s.state.Update(func(sn *Snapshot) {
 		for _, profile := range sn.Profiles {
 			if profile.ID == id {

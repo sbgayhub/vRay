@@ -12,7 +12,6 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/data"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 
-	"github.com/ELY-Open-Source/CrychicUI/navigation"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -27,12 +26,12 @@ type Page int
 const (
 	PageHome Page = iota
 	PageNodes
-	PageConnections
+	PageGroups
 	PageSources
 	PageRules
-	PageSettings
+	PageConnections
 	PageLogs
-	PageGroups
+	PageSettings
 )
 
 // pageRoutes 将页面映射到其侧边栏 ID、图标和标签。
@@ -40,24 +39,17 @@ var pageRoutes = []struct {
 	ID    string
 	Icon  string
 	Label string
+	Group int
 }{
-	{"home", "house", "首页"},
-	{"nodes", "server", "节点"},
-	{"connections", "network", "实时连接"},
-	{"sources", "download", "订阅"},
-	{"rules", "git-branch", "规则"},
-	{"settings", "settings", "设置"},
-	{"logs", "scroll-text", "日志"},
-	{"groups", "layers", "策略组"},
+	{"home", "house", "首页", 0},
+	{"nodes", "server", "节点", 0},
+	{"groups", "layers", "策略", 0},
+	{"sources", "download", "订阅", 0},
+	{"rules", "git-branch", "规则", 0},
+	{"connections", "network", "连接", 1},
+	{"logs", "scroll-text", "日志", 1},
+	{"settings", "settings", "设置", 1},
 }
-
-var navigationItems = func() []navigation.NavItem {
-	items := make([]navigation.NavItem, len(pageRoutes))
-	for i, route := range pageRoutes {
-		items[i] = navigation.NavItem{Label: route.Label, Icon: route.Icon}
-	}
-	return items
-}()
 
 // Root 表示整个窗口：标题栏、侧边栏和当前页面。
 type Root struct {
@@ -65,6 +57,10 @@ type Root struct {
 	languageAnchor                      ui.Element
 	languageSaving                      <-chan struct{}
 	appliedLanguage                     string
+	scrollActiveUntil                   time.Time
+	statusCopiedUntil                   time.Time
+	quickSwitchOpen                     bool
+	quickSwitchAnchor                   ui.Element
 	connections                         connectionBrowser
 	win                                 *mygo.Window
 	svc                                 *app.Service
@@ -81,7 +77,12 @@ type Root struct {
 	lookAnchor                          ui.Element
 	lookSaving                          <-chan struct{}
 	selectedNode                        string
+	nodeDrawerOpen                      bool
+	nodeSort                            string
 	nodeMore                            bool
+	nodeSource                          string
+	nodeCollapsed                       map[string]bool
+	nodeListState                       ui.ListState
 	chartIndex                          int
 	homeCopiedUntil                     time.Time
 	homeInspectionID                    string
@@ -117,9 +118,10 @@ type Root struct {
 
 	// 页面筛选只能收窄已配置的采集阈值。logRaw 用于在中文描述与
 	// 保留的核心消息之间切换。
-	logQuery string
-	logLevel logs.Level
-	logRaw   bool
+	logQuery       string
+	logLevel       logs.Level
+	logRaw         bool
+	logCopiedUntil time.Time
 
 	// 日志页的显示缓存：签名（条目数+最新一条）与过滤条件都不变时，
 	// 每帧直接复用 logLines，跳过全量复制与逐行 Describe。
@@ -140,7 +142,10 @@ type Root struct {
 	// editF 是节点编辑对话框的状态；参见 edit.go。
 	editF editForm
 	// ruleF 是规则编辑器的状态；参见 rules.go。
-	ruleF ruleForm
+	ruleF         ruleForm
+	ruleFilter    string
+	ruleSearch    string
+	ruleSimTarget string
 	// settingsF 是设置草稿；checks 是最近一次自检结果。
 	settingsF settingsForm
 	checks    []app.Check
@@ -174,6 +179,7 @@ func (r *Root) Attach(w *mygo.Window) {
 
 // View 绘制一帧。
 func (r *Root) View(c *ui.Context) {
+	r.bindRootScrollWatcher(c)
 	if r.cur == PageHome {
 		c.After(time.Second)
 		r.svc.RefreshDashboard()
@@ -214,38 +220,43 @@ func (r *Root) View(c *ui.Context) {
 
 	ui.Column(c).Fill().Children(func() {
 		r.titlebar(c, snap)
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			r.sidebar(c)
-			ui.Column(c).Grow(1).Basis(0).Children(func() {
-				if r.cur == PageNodes || r.cur == PageConnections || r.cur == PageGroups || r.cur == PageSettings {
-					ui.Column(c).Fill().Padding(24).Gap(20).Children(func() {
+		ui.Row(c).Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			r.sidebar(c, snap)
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+				switch r.cur {
+				case PageNodes, PageConnections, PageGroups, PageLogs, PageSettings:
+					if r.cur == PageLogs {
+						r.prepareLogs(snap)
+					}
+					ui.Column(c).Fill().MinHeight(0).Padding(14, 24, 10, 24).Gap(12).Children(func() {
 						r.pageHeader(c, snap)
-						if r.cur == PageConnections {
+						switch r.cur {
+						case PageConnections:
 							r.connectionsPage(c, snap)
-						} else if r.cur == PageGroups {
+						case PageGroups:
 							r.groupsPage(c, snap)
-						} else if r.cur == PageSettings {
-							ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-								ui.Column(c).FillWidth().Children(func() {
-									r.settingsPage(c, snap)
-								})
-							})
-						} else {
+						case PageLogs:
+							r.logsPage(c, snap)
+						case PageSettings:
+							r.settingsPage(c, snap)
+						default:
 							r.nodes(c, snap)
 						}
 					})
-					return
-				}
-				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-					ui.Column(c).FillWidth().Padding(c.Theme().Space(6)).Children(func() {
-						r.drawPage(c, snap)
+				default:
+					r.vScroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+						ui.Column(c).FillWidth().Padding(16, 24).Children(func() {
+							r.drawPage(c, snap)
+						})
 					})
-				})
+				}
 			})
 		})
+		r.statusBar(c, snap)
 	})
 
 	// 最后绘制，使对话框覆盖页面而不是位于其下方。
+	r.quickSwitchPopover(c, snap)
 	r.editDialog(c)
 	r.ruleDialog(c)
 	r.policyGroupEditorDialog(c, snap)
@@ -261,10 +272,10 @@ func (r *Root) View(c *ui.Context) {
 	r.syncNativePopup(snap.Version)
 }
 
-// titlebar 包含品牌、更新入口、锚定的外观选择器和窗口控件。
-// 连接状态与流量信息保留在内容区。
+// titlebar 包含品牌、跨页面常驻状态与实时网速胶囊、更新入口、语言切换、外观选择器和窗口控件。
 func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
+	w, _ := c.Size()
 	// 按钮延伸到窗口右上角，与系统标题栏按钮一致，因此这一行只在左侧留白，
 	// 按钮高度等于整个标题栏。
 	ui.Row(c).
@@ -272,13 +283,20 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 		FillWidth().
 		Padding(0, 0).
 		AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).
+		BorderColor(t.Border.Alpha(0.65)).
 		DragWindow().
 		Children(func() {
 			ui.Row(c).Padding(0, t.Space(3)).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icon.Must("shield")).Size(16, 16)
+				ui.Box(c).Size(19, 19).Radius(5).Center().Background(t.Accent).Children(func() {
+					ui.Icon(c, icon.Must("shield")).Size(11, 11).TextColor(t.AccentText)
+				})
 				ui.Text(c, "vRay").Bold()
 			})
 			ui.Spacer(c)
+			if w >= 680 {
+				r.titleStatusPill(c, snap, w >= 880)
+			}
 			r.updateTitleButton(c, snap)
 			r.languageButton(c)
 			r.lookAnchor = ui.ButtonBase(c).Label("外观设置").Tooltip(tr(c, "主题、材质与强调色")).Size(40, captionHeight).
@@ -306,6 +324,63 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 			}
 			r.windowButtons(c, snap)
 		})
+}
+
+func (r *Root) titleStatusPill(c *ui.Context, snap app.Snapshot, showRates bool) {
+	t := c.Theme()
+	node, hasNode := dashboardNode(snap)
+	info := snap.NodeDetails[node.ID]
+	groupName := ""
+	for _, g := range snap.Groups {
+		if g.ID == snap.Settings.ActiveGroup {
+			groupName = g.Name
+			break
+		}
+	}
+	dotColor := t.TextMuted.Alpha(0.6)
+	if snap.Phase == app.PhaseConnected {
+		dotColor = t.Success
+	} else if snap.Phase == app.PhaseConnecting {
+		dotColor = t.Accent
+	} else if snap.Phase == app.PhaseFailed {
+		dotColor = t.Danger
+	}
+	target := node.Name
+	if groupName != "" {
+		if hasNode && node.Name != "" {
+			target = groupName + " · " + node.Name
+		} else {
+			target = groupName
+		}
+	}
+	statusText := tr(c, phaseLabel(snap.Phase))
+	if target != "" {
+		statusText += " · " + target
+	}
+
+	pill := ui.ButtonBase(c).Label("顶部状态胶囊").Tooltip(tr(c, "点击返回首页仪表盘")).
+		Height(24).Padding(0, 10).Margin(0, 6).Radius(12).
+		Background(t.Surface).Border(1, t.Border)
+	if pill.Hovered() {
+		pill.Background(t.SurfaceHover)
+	}
+	pill.Children(func() {
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor)
+			if snap.Settings.RoutingMode != "direct" && info.Country != "" {
+				countryFlag(c, info.Country, 16, 11)
+			}
+			ui.Text(c, statusText).FontSize(11).SingleLine().MaxWidth(210).TextColor(t.TextMuted)
+			if showRates && snap.Phase == app.PhaseConnected {
+				ui.Box(c).Width(1).Height(12).Background(t.Border)
+				ui.Text(c, "↓ "+rateLabel(snap.Traffic.DownBps)).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+				ui.Text(c, "↑ "+rateLabel(snap.Traffic.UpBps)).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+			}
+		})
+	})
+	if pill.Clicked() {
+		r.cur, r.route = PageHome, pageRoutes[PageHome].ID
+	}
 }
 
 // windowButtons 绘制最小化、最大化或还原，以及关闭按钮。
@@ -385,69 +460,280 @@ func (r *Root) captionButton(c *ui.Context, glyph, name string, destructive bool
 // 而主题中没有对应颜色。
 var closeHover = ui.RGB(196, 43, 28)
 
+const statusBarHeight = 28
+
+// statusBar 绘制底部技术状态栏：监听入口复制、Geo 状态、开发者网络与进程追踪快捷跳转、内核版本与内存占用。
+func (r *Root) statusBar(c *ui.Context, snap app.Snapshot) {
+	t := c.Theme()
+	w, _ := c.Size()
+	copied := c.Now().Before(r.statusCopiedUntil)
+	port := snap.Settings.MixedPort
+
+	ui.Row(c).Label("底部状态栏").FillWidth().Height(statusBarHeight).Shrink(0).
+		Padding(0, 14).AlignItems(ui.Center).
+		Background(t.Surface.Alpha(0.72)).
+		BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.65)).
+		Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				entryText := fmt.Sprintf("127.0.0.1:%d (%s)", port, tr(c, modeLabel(snap.Mode)))
+				if snap.Mode == "tun" {
+					entryText = "TUN (utun7)"
+				}
+				proxyBtn := ui.ButtonBase(c).Label("状态栏复制代理地址").
+					Tooltip(tr(c, "点击复制本地代理地址")).
+					Height(22).Padding(0, 6).Radius(5).Background(ui.Transparent)
+				if proxyBtn.Hovered() && snap.Mode != "tun" {
+					proxyBtn.Background(t.SurfaceHover)
+				}
+				proxyBtn.Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, entryText).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+						if snap.Mode != "tun" && port > 0 {
+							tag := tr(c, "[复制]")
+							if copied {
+								tag = tr(c, "[已复制]")
+							}
+							ui.Text(c, tag).FontSize(10.5).SingleLine().TextColor(accentForeground(t))
+						}
+					})
+				})
+				if proxyBtn.Clicked() && snap.Mode != "tun" && port > 0 {
+					c.WriteClipboard(fmt.Sprintf("127.0.0.1:%d", port))
+					r.statusCopiedUntil = c.Now().Add(2 * time.Second)
+				}
+
+				if w >= 860 {
+					ui.Text(c, "·").FontSize(10.5).TextColor(t.TextMuted)
+					geoStatus := tr(c, "Geo 未就绪")
+					if snap.GeoReady {
+						geoStatus = tr(c, "GeoIP / GeoSite 已就绪")
+					} else if snap.GeoState == "downloading" {
+						geoStatus = tr(c, "Geo 下载中")
+					}
+					ui.Text(c, geoStatus).FontSize(10.5).SingleLine().TextColor(t.TextMuted)
+				}
+
+				ui.Text(c, "·").FontSize(10.5).TextColor(t.TextMuted)
+				devBtn := ui.ButtonBase(c).Label("状态栏开发者网络").
+					Tooltip(tr(c, "点击配置开发者网络放行")).
+					Height(22).Padding(0, 6).Radius(5).Background(ui.Transparent)
+				if devBtn.Hovered() {
+					devBtn.Background(t.SurfaceHover)
+				}
+				devBtn.Children(func() {
+					ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr(c, "开发者网络：")).FontSize(10.5).SingleLine().TextColor(t.TextMuted)
+						stateText, ink := tr(c, "已放行"), t.Success
+						if !snap.Settings.DevNet.Enabled {
+							stateText, ink = tr(c, "已关闭"), t.TextMuted
+						}
+						ui.Text(c, stateText).FontSize(10.5).Bold().SingleLine().TextColor(ink)
+					})
+				})
+				if devBtn.Clicked() {
+					r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+					r.settingsF.tab = "devnet"
+					r.settingsF.search = ""
+				}
+
+				if w >= 940 {
+					ui.Text(c, "·").FontSize(10.5).TextColor(t.TextMuted)
+					procBtn := ui.ButtonBase(c).Label("状态栏进程追踪").
+						Tooltip(tr(c, "点击前往连接页查看进程追踪")).
+						Height(22).Padding(0, 6).Radius(5).Background(ui.Transparent)
+					if procBtn.Hovered() {
+						procBtn.Background(t.SurfaceHover)
+					}
+					procBtn.Children(func() {
+						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, tr(c, "进程追踪：")).FontSize(10.5).SingleLine().TextColor(t.TextMuted)
+							stateText, ink := tr(c, "未开启"), t.TextMuted
+							if snap.Settings.TrackProcesses {
+								stateText, ink = tr(c, "已开启"), t.Success
+							}
+							ui.Text(c, stateText).FontSize(10.5).Bold().SingleLine().TextColor(ink)
+						})
+					})
+					if procBtn.Clicked() {
+						r.cur, r.route = PageConnections, pageRoutes[PageConnections].ID
+					}
+				}
+			})
+
+			ui.Spacer(c)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				coreVer := snap.CoreVer
+				if coreVer == "" {
+					coreVer = "core"
+				}
+				ui.Text(c, "Xray "+coreVer).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+				if w >= 780 && !snap.Dashboard.At.IsZero() {
+					ws := snap.Dashboard.Memory.PrivateWorkingSetBytes
+					if ws == 0 {
+						ws = snap.Dashboard.Memory.WorkingSetBytes
+					}
+					if ws > 0 {
+						ui.Text(c, "·").FontSize(10.5).TextColor(t.TextMuted)
+						mem := fmt.Sprintf("%s · Go %s", transferLabel(int64(ws)), transferLabel(int64(snap.Dashboard.Memory.HeapAllocBytes)))
+						ui.Text(c, mem).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+					}
+				}
+			})
+		})
+}
+
+func (r *Root) navBadgeCount(p Page, snap app.Snapshot) (int, bool) {
+	switch p {
+	case PageNodes:
+		return len(snap.Profiles), len(snap.Profiles) > 0
+	case PageGroups:
+		return len(snap.Groups), len(snap.Groups) > 0
+	case PageSources:
+		return len(snap.Sources), len(snap.Sources) > 0
+	case PageRules:
+		return len(snap.Rules), len(snap.Rules) > 0
+	case PageConnections:
+		n := snap.Dashboard.Connections
+		if r.cur == PageConnections {
+			n = len(r.connections.rows)
+		}
+		return n, n > 0
+	default:
+		return 0, false
+	}
+}
+
+func routeLabel(c *ui.Context, p Page) string {
+	route := pageRoutes[p]
+	if route.ID == "connections" {
+		lang := *ui.Local(c.Root(), "vray.language", func() string { return "zh-Hans" })
+		if lang == "en" {
+			return tr(c, "实时连接")
+		}
+	}
+	return tr(c, route.Label)
+}
+
 // sidebar 绘制导航。
-func (r *Root) sidebar(c *ui.Context) {
+func (r *Root) sidebar(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	ui.Column(c).Label("侧边导航栏").Width(r.sidebarWidth()).Shrink(0).FillHeight().
-		Padding(12, 6).Children(func() {
-		ui.Column(c).Fill().Radius(18).Background(t.Surface).Border(1, t.Border).
-			Padding(12, 8).Gap(8).Children(func() {
-			name, glyph := "折叠导航栏", "panel-left-close"
+		MinHeight(0).Padding(10, 6).Children(func() {
+		ui.Column(c).Fill().MinHeight(0).Radius(16).Background(t.Surface).Border(1, t.Border).
+			Padding(10, 8).Gap(8).Children(func() {
+			headerRow := ui.Row(c).FillWidth().AlignItems(ui.Center)
 			if r.navCollapsed {
-				name, glyph = "展开导航栏", "panel-left-open"
+				headerRow.Center()
+			} else {
+				headerRow.Padding(0, 4)
 			}
-			toggle := ui.ButtonBase(c).Label(name).Tooltip(tr(c, name)).Size(36, 32).Center().
-				Radius(8).Background(ui.Transparent).Expanded(!r.navCollapsed).Children(func() {
-				ui.Icon(c, icon.Must(glyph)).Size(17, 17).TextColor(t.TextMuted)
+			headerRow.Children(func() {
+				if !r.navCollapsed {
+					ui.Text(c, tr(c, "导航菜单")).FontSize(10.5).TextColor(t.TextMuted).Grow(1)
+				}
+				name, glyph := "折叠导航栏", "panel-left-close"
+				if r.navCollapsed {
+					name, glyph = "展开导航栏", "panel-left-open"
+				}
+				toggle := ui.ButtonBase(c).Label(name).Tooltip(tr(c, name)).Size(32, 28).Center().
+					Radius(8).Background(ui.Transparent).Expanded(!r.navCollapsed).Children(func() {
+					ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(t.TextMuted)
+				})
+				if toggle.Hovered() {
+					toggle.Background(t.SurfaceHover)
+				}
+				if toggle.Clicked() {
+					r.navCollapsed = !r.navCollapsed
+					c.After(time.Millisecond)
+				}
 			})
-			if toggle.Hovered() {
-				toggle.Background(t.SurfaceHover)
-			}
-			if toggle.Clicked() {
-				r.navCollapsed = !r.navCollapsed
-				c.After(time.Millisecond)
-			}
+
 			active := int(r.cur)
-			if r.navCollapsed {
-				ui.Column(c).Label("主导航").FillWidth().Gap(3).FocusGroup(ui.Vertical).Children(func() {
-					for i, route := range pageRoutes {
-						c.Key(route.ID)
-						ink, bg := t.TextMuted, ui.Transparent
-						if i == active {
-							ink, bg = t.Accent, t.Accent.Alpha(0.12)
-						}
-						button := ui.ButtonBase(c).Label(tr(c, route.Label)).Tooltip(tr(c, route.Label)).Checked(i == active).
-							FillWidth().Height(36).Center().Radius(10).Background(bg).Children(func() {
-							ui.Icon(c, icon.Must(route.Icon)).Size(16, 16).TextColor(ink)
+			r.vScroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+				ui.Column(c).Label("主导航").FillWidth().Gap(10).FocusGroup(ui.Vertical).Children(func() {
+					groupTitles := [2]string{"连接与分流", "观测与系统"}
+					for grp := range 2 {
+						ui.Column(c).FillWidth().Gap(2).Children(func() {
+							if !r.navCollapsed {
+								ui.Row(c).FillWidth().Padding(0, 8, 3, 8).Children(func() {
+									ui.Text(c, tr(c, groupTitles[grp])).FontSize(10.5).TextColor(t.TextMuted)
+								})
+							}
+							for i, route := range pageRoutes {
+								if route.Group != grp {
+									continue
+								}
+								c.Key(route.ID)
+								isActive := i == active
+								ink, iconInk, bg := t.TextMuted, t.TextMuted, ui.Transparent
+								if isActive {
+									ink, iconInk, bg = t.Text, accentForeground(t), t.Accent.Alpha(0.14)
+								}
+								label := routeLabel(c, Page(i))
+								btn := ui.ButtonBase(c).Label(label).Checked(isActive).
+									FillWidth().Height(33).Radius(8).Background(bg)
+								if r.navCollapsed {
+									btn.Tooltip(label).Center()
+								} else {
+									btn.Padding(0, 9)
+								}
+								if isActive && !r.navCollapsed {
+									btn.Draw(func(p *ui.Painter, box ui.Rect) {
+										p.Fill(ui.Rect{X: box.X, Y: box.Y + 7, W: 3, H: max(0, box.H-14)}, t.Accent, 1.5)
+									})
+								}
+								btn.Children(func() {
+									if r.navCollapsed {
+										ui.Icon(c, icon.Must(route.Icon)).Size(16, 16).TextColor(iconInk)
+										return
+									}
+									ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
+										ui.Icon(c, icon.Must(route.Icon)).Size(15, 15).TextColor(iconInk)
+										txt := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(ink)
+										if isActive {
+											txt.Bold()
+										}
+										ui.Spacer(c)
+										if cnt, ok := r.navBadgeCount(Page(i), snap); ok {
+											ui.Text(c, fmt.Sprint(cnt)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted)
+										}
+									})
+								})
+								if btn.Hovered() && !isActive {
+									btn.Background(t.SurfaceHover)
+								}
+								if btn.Clicked() {
+									r.cur, r.route = Page(i), route.ID
+								}
+							}
 						})
-						if button.Hovered() && i != active {
-							button.Background(t.SurfaceHover)
-						}
-						if button.Clicked() {
-							r.cur, r.route = Page(i), route.ID
-						}
 					}
 				})
-			} else {
-				items := make([]navigation.NavItem, len(navigationItems))
-				for i, item := range navigationItems {
-					items[i] = navigation.NavItem{Label: tr(c, item.Label), Icon: item.Icon}
-				}
-				if navigation.SideNav(c, "主导航", items, &active).FillWidth().Padding(0).Changed() {
-					r.cur, r.route = Page(active), pageRoutes[active].ID
-				}
-			}
-			ui.Spacer(c)
-			footer := ui.Row(c).FillWidth().Padding(10).Gap(8).AlignItems(ui.Center)
-			if r.navCollapsed {
-				footer.Padding(10, 0).Center()
-			}
-			footer.Children(func() {
-				ui.Icon(c, icon.Must("shield")).Size(16, 16).TextColor(t.Accent)
-				if !r.navCollapsed {
-					ui.Text(c, tr(c, "原生 · 轻盈 · 自由")).FontSize(11).TextColor(t.TextMuted)
-				}
 			})
+
+			if r.navCollapsed {
+				ui.Row(c).FillWidth().Padding(6, 0).Center().Children(func() {
+					ui.Icon(c, icon.Must("shield")).Size(15, 15).TextColor(t.Accent)
+				})
+			} else {
+				ui.Column(c).FillWidth().Padding(8, 9).Gap(4).Radius(10).
+					Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.75)).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr(c, "代理方式")).FontSize(10.5).TextColor(t.TextMuted)
+						ui.Spacer(c)
+						ui.Text(c, tr(c, modeLabel(snap.Mode))).FontSize(10.5).Bold().SingleLine()
+					})
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr(c, "监听入口")).FontSize(10.5).TextColor(t.TextMuted)
+						ui.Spacer(c)
+						listen := fmt.Sprintf("127.0.0.1:%d", snap.Settings.MixedPort)
+						if snap.Mode == "tun" {
+							listen = "utun7 (TUN)"
+						}
+						ui.Text(c, listen).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
+					})
+				})
+			}
 		})
 	})
 }
@@ -456,7 +742,7 @@ func (r *Root) sidebarWidth() float32 {
 	if r.navCollapsed {
 		return 64
 	}
-	return 172
+	return 176
 }
 
 // drawPage 绘制当前页面的内容。
@@ -592,9 +878,9 @@ func buttonLabel(p app.Phase) string {
 func modeLabel(mode string) string {
 	switch mode {
 	case "tun":
-		return "TUN（全局）"
-	case "direct":
-		return "直连"
+		return "TUN"
+	case "local-proxy", "direct":
+		return "仅代理"
 	default:
 		return "系统代理"
 	}

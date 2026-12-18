@@ -217,22 +217,51 @@ func TestParseTrojan(t *testing.T) {
 
 // ss 链接的 SIP002 形式和旧版 base64 形式都能解析。
 func TestParseShadowsocksForms(t *testing.T) {
-	userinfo := base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pass"))
+	userinfo := base64.StdEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:pass"))
 
 	sip002 := "ss://" + userinfo + "@hk.example.com:8388#HK"
-	legacy := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pass@hk.example.com:8388")) + "#HK"
+	legacy := "ss://" + base64.StdEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:pass@hk.example.com:8388")) + "#HK"
+	ipv6 := "ss://" + userinfo + "@[2001:db8::1]:8388#HK6"
 
-	for name, link := range map[string]string{"sip002": sip002, "legacy": legacy} {
-		p, err := parseLinkForTest(link)
+	for name, tc := range map[string]struct {
+		link string
+		host string
+	}{
+		"sip002": {sip002, "hk.example.com"},
+		"legacy": {legacy, "hk.example.com"},
+		"ipv6":   {ipv6, "2001:db8::1"},
+	} {
+		p, err := parseLinkForTest(tc.link)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if p.Protocol != store.ProtoShadowsocks || p.Port != 8388 || p.Address != "hk.example.com" {
+		if p.Protocol != store.ProtoShadowsocks || p.Port != 8388 || p.Address != tc.host {
 			t.Fatalf("%s: got %+v", name, p)
 		}
-		if !strings.HasPrefix(p.SecretRef, "aes-256-gcm:") {
-			t.Fatalf("%s: method/pass = %q", name, p.SecretRef)
+		if p.SecretRef != "pass" {
+			t.Fatalf("%s: secret = %q, want pass", name, p.SecretRef)
 		}
+		var got configgen.Outbound
+		if err := json.Unmarshal(p.RawOutbound, &got); err != nil {
+			t.Fatalf("%s: RawOutbound decode: %v", name, err)
+		}
+		if got.Method != "chacha20-ietf-poly1305" || got.Secret != "pass" {
+			t.Fatalf("%s: outbound method/secret = %q/%q", name, got.Method, got.Secret)
+		}
+	}
+}
+
+func TestParseSplitHTTPMapsToXHTTP(t *testing.T) {
+	p, err := parseLinkForTest("vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=splithttp&path=%2Fx&security=tls&sni=x.example.com#X")
+	if err != nil {
+		t.Fatalf("ParseLink: %v", err)
+	}
+	var got configgen.Outbound
+	if err := json.Unmarshal(p.RawOutbound, &got); err != nil {
+		t.Fatalf("RawOutbound decode: %v", err)
+	}
+	if got.Network != "xhttp" || got.Path != "/x" {
+		t.Fatalf("got network=%q path=%q", got.Network, got.Path)
 	}
 }
 

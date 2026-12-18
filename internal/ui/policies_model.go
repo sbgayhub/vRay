@@ -100,13 +100,88 @@ func indexPolicies(snap app.Snapshot) policyIndex {
 			continue
 		}
 		index.used[id] = true
-		if g.Type == "select" {
+		if g.Type == "select" || g.Type == "fixed" {
 			queue = append(queue, policySelection(g))
+		} else if g.Pinned != "" {
+			queue = append(queue, g.Pinned)
 		} else {
-			queue = append(queue, g.Members...)
+			queue = append(queue, effectivePolicyMembers(snap, g)...)
 		}
 	}
 	return index
+}
+
+// effectivePolicyMembers 返回策略组在考虑 ExitCountry 出口国家锁定后的实际候选成员列表。
+func effectivePolicyMembers(snap app.Snapshot, g store.PolicyGroup) []string {
+	target := strings.TrimSpace(g.ExitCountry)
+	if target == "" {
+		return g.Members
+	}
+	var out []string
+	if len(g.Members) == 0 {
+		for _, p := range snap.Profiles {
+			if app.MatchExitCountry(snap.NodeDetails[p.ID].Country, target) {
+				out = append(out, p.ID)
+			}
+		}
+		return out
+	}
+	for _, id := range g.Members {
+		if app.MatchExitCountry(snap.NodeDetails[id].Country, target) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+var countryNameHints = map[string][]string{
+	"JP": {"tokyo", "osaka", "japan", "tyo", "osa", "日本", "东京", "大阪"},
+	"HK": {"hong kong", "hongkong", "hkg", "香港"},
+	"SG": {"singapore", "sgp", "新加坡", "狮城"},
+	"US": {"america", "los angeles", "san jose", "seattle", "lax", "sjc", "美国", "洛杉矶", "圣何塞"},
+	"KR": {"seoul", "korea", "icn", "韩国", "首尔"},
+	"TW": {"taipei", "taiwan", "tpe", "台湾", "台北"},
+	"GB": {"london", "britain", "lon", "英国", "伦敦"},
+	"DE": {"frankfurt", "germany", "fra", "德国", "法兰克福"},
+}
+
+// excludedDriftNodes 找出名称疑似目标国家、但实测出口 IP 落在其他国家而被自动拦截剔除的漂移节点。
+func excludedDriftNodes(snap app.Snapshot, g store.PolicyGroup) []app.ProfileView {
+	code := resolveCountryCode(g.ExitCountry)
+	hints := countryNameHints[code]
+	if code == "UN" || len(hints) == 0 {
+		return nil
+	}
+	var drifted []app.ProfileView
+	check := func(p app.ProfileView) {
+		info := snap.NodeDetails[p.ID]
+		if info.IP == "" || info.Country == "" || app.MatchExitCountry(info.Country, g.ExitCountry) {
+			return
+		}
+		lower := strings.ToLower(p.Name)
+		for _, kw := range hints {
+			if strings.Contains(lower, kw) {
+				drifted = append(drifted, p)
+				return
+			}
+		}
+	}
+	if len(g.Members) == 0 {
+		for _, p := range snap.Profiles {
+			check(p)
+		}
+		return drifted
+	}
+	byID := make(map[string]app.ProfileView, len(snap.Profiles))
+	for _, p := range snap.Profiles {
+		byID[p.ID] = p
+	}
+	for _, id := range g.Members {
+		if p, ok := byID[id]; ok {
+			check(p)
+		}
+	}
+	return drifted
 }
 
 // policiesIndex 返回当前状态的策略索引，并按状态版本号缓存。
@@ -155,7 +230,7 @@ func (index policyIndex) path(id string) []string {
 	seen := map[string]bool{}
 	for range 64 {
 		g, ok := index.groups[id]
-		if !ok || g.Type != "select" {
+		if !ok || (g.Type != "select" && g.Type != "fixed") {
 			break
 		}
 		if seen[id] {
@@ -201,10 +276,11 @@ func (index policyIndex) filterGroups(groups []store.PolicyGroup, query string) 
 	return result
 }
 
-func (b *policyBrowser) filterMembers(index policyIndex, g store.PolicyGroup, latencies map[string]app.Latency) []string {
+func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g store.PolicyGroup, latencies map[string]app.Latency) []string {
 	q := strings.ToLower(strings.TrimSpace(b.memberQuery))
-	result := make([]string, 0, len(g.Members))
-	for _, id := range g.Members {
+	pool := effectivePolicyMembers(snap, g)
+	result := make([]string, 0, len(pool))
+	for _, id := range pool {
 		_, isGroup := index.groups[id]
 		_, isNode := index.nodes[id]
 		if b.memberKind == "groups" && !isGroup {
@@ -214,7 +290,8 @@ func (b *policyBrowser) filterMembers(index policyIndex, g store.PolicyGroup, la
 			continue
 		}
 		p := index.nodes[id]
-		search := index.name(id) + " " + p.Protocol + " " + p.Address + " " + index.sources[p.SourceID]
+		info := snap.NodeDetails[id]
+		search := index.name(id) + " " + p.Protocol + " " + p.Address + " " + index.sources[p.SourceID] + " " + info.IP + " " + info.Country
 		if q == "" || strings.Contains(strings.ToLower(search), q) {
 			result = append(result, id)
 		}

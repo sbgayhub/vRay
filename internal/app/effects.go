@@ -73,19 +73,19 @@ func (s *Service) restorer() effects.Restorer {
 func (s *Service) RecoverEffects() ([]effects.Entry, error) {
 	s.mu.Lock()
 	j := s.effectsLocked()
-	s.mu.Unlock()
-
 	entries := j.Entries()
 	if len(entries) == 0 {
+		s.mu.Unlock()
 		return nil, nil
 	}
-	recovered, err := effects.RecoverFromCrash(s.paths.Effects(), s.restorer())
-	if len(recovered) > 0 {
+	err := j.RestoreAll(s.restorer())
+	s.mu.Unlock()
+	if len(entries) > 0 {
 		s.state.Update(func(sn *Snapshot) {
-			sn.Recovered = len(recovered)
+			sn.Recovered = len(entries)
 		})
 	}
-	return recovered, err
+	return entries, err
 }
 
 // RestoreEffects 撤销全部已记录的变更，可重复执行。
@@ -97,24 +97,11 @@ func (s *Service) RestoreEffects() error {
 }
 
 // SaveLoginItem 记录用户的开机自启选择并立即应用。
-//
-// 与其他变更一样记入日志：卸载后遗留的自启项虽是小事，但属同类问题，
-// 用同一套机制处理，只需在一处做对。
 func (s *Service) SaveLoginItem(on bool) {
 	go func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
-		j := s.effectsLocked()
-		if on {
-			// 先记录后变更：两步之间崩溃只会留下一条撤销“未发生之事”
-			// 的日志，无害；反过来则会留下无人知晓的自启项。
-			_ = j.Record(effects.Entry{
-				Kind:    effects.KindSystemProxy,
-				Target:  "login-item",
-				Restore: "remove",
-			})
-		}
 		if s.loginSetter != nil {
 			if err := s.loginSetter(on); err != nil {
 				s.setProblem("LOGIN_ITEM_FAILED", "设置开机自启失败", err)
@@ -130,10 +117,6 @@ func (s *Service) SaveLoginItem(on bool) {
 		if err := s.store.SetSettings(d.Settings); err != nil {
 			s.setProblem("STORE_ERROR", "保存设置失败", err)
 			return
-		}
-		if !on {
-			// 已关闭：对应的日志记录不再需要。
-			_ = j.Clear()
 		}
 		if err := s.Load(); err != nil {
 			s.setProblem("STORE_ERROR", "读取配置失败", err)

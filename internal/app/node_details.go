@@ -71,6 +71,10 @@ func (s *Service) cancelNodeLookup() {
 func (s *Service) CancelInspection() {
 	s.viewMu.Lock()
 	defer s.viewMu.Unlock()
+	if s.batchInspectCancel != nil {
+		s.batchInspectCancel()
+		s.batchInspectCancel = nil
+	}
 	if s.inspectCancel != nil {
 		s.inspectCancel()
 		s.inspectCancel = nil
@@ -83,6 +87,69 @@ func (s *Service) CancelInspection() {
 		s.downloadCancel()
 		s.downloadCancel = nil
 	}
+}
+
+// CancelNodeLookup 停止单个与批量的节点出口 IP 查询。
+func (s *Service) CancelNodeLookup() {
+	s.viewMu.Lock()
+	if s.batchInspectCancel != nil {
+		s.batchInspectCancel()
+		s.batchInspectCancel = nil
+	}
+	if s.inspectCancel != nil {
+		s.inspectCancel()
+		s.inspectCancel = nil
+	}
+	s.viewMu.Unlock()
+}
+
+// InspectNodes 顺序批量查询给定节点列表中尚未查询出口 IP 的节点。
+func (s *Service) InspectNodes(ids []string) <-chan struct{} {
+	done := make(chan struct{})
+	targets := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			targets = append(targets, id)
+		}
+	}
+	if len(targets) == 0 || s.noResolve {
+		close(done)
+		return done
+	}
+	s.CancelNodeLookup()
+	ctx, cancel := context.WithCancel(context.Background())
+	s.viewMu.Lock()
+	s.batchInspectCancel = cancel
+	s.viewMu.Unlock()
+	go func() {
+		defer func() {
+			cancel()
+			s.viewMu.Lock()
+			s.batchInspectCancel = nil
+			s.viewMu.Unlock()
+			close(done)
+		}()
+		for _, id := range targets {
+			if ctx.Err() != nil {
+				return
+			}
+			snap := s.state.Snapshot()
+			if snap.NodeDetails[id].IP != "" {
+				continue
+			}
+			wait := s.InspectNode(id)
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				s.cancelNodeLookup()
+				return
+			}
+		}
+	}()
+	return done
 }
 
 // InspectNode 请求外部服务观察经由选中节点到达的请求。同时只运行一个
@@ -101,9 +168,13 @@ func (s *Service) InspectNode(id string) <-chan struct{} {
 		return done
 	}
 	s.cancelNodeLookup()
+	now := time.Now()
 	s.viewMu.RLock()
-	limited := time.Now().Before(s.ipRetryAt)
+	primaryLimited := now.Before(s.ipRetryAt)
+	fallbackLimited := now.Before(s.ipFallbackRetryAt)
+	customEndpoint := s.ipEndpoint != ""
 	s.viewMu.RUnlock()
+	limited := primaryLimited && (customEndpoint || fallbackLimited)
 	if limited {
 		s.state.Update(func(sn *Snapshot) {
 			if sn.NodeDetails == nil {
@@ -250,14 +321,23 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 		return info, fmt.Errorf("无法建立节点查询通道，请检查节点配置")
 	}
 	defer cleanup()
-	result, err := s.fetchIPDetails(client, req, info)
-	if err == nil || ctx.Err() != nil || s.ipEndpoint != "" {
-		return result, err
+	s.viewMu.RLock()
+	skipPrimary := time.Now().Before(s.ipRetryAt)
+	s.viewMu.RUnlock()
+	var result IPDetails
+	if !skipPrimary {
+		result, err = s.fetchIPDetails(client, req, info, false)
+		if err == nil || ctx.Err() != nil || s.ipEndpoint != "" {
+			return result, err
+		}
 	}
 	s.viewMu.RLock()
-	limited := time.Now().Before(s.ipRetryAt)
+	limited := time.Now().Before(s.ipFallbackRetryAt)
 	s.viewMu.RUnlock()
 	if limited {
+		if err == nil {
+			err = fmt.Errorf("IP 数据源达到查询限额，稍后再试")
+		}
 		return result, err
 	}
 	// 某些出口无法访问 ipapi.is。通过同一强制节点传输查询另一个服务商；
@@ -266,10 +346,10 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	if err != nil {
 		return info, fmt.Errorf("无法创建备用 IP 查询")
 	}
-	return s.fetchIPDetails(client, req, info)
+	return s.fetchIPDetails(client, req, info, true)
 }
 
-func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IPDetails) (IPDetails, error) {
+func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IPDetails, isFallback bool) (IPDetails, error) {
 	response, err := client.Do(req)
 	if err != nil {
 		return info, fmt.Errorf("无法通过此节点查询出口 IP，请检查节点连接后重试")
@@ -281,7 +361,11 @@ func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IP
 			delay = time.Duration(min(seconds, 86400)) * time.Second
 		}
 		s.viewMu.Lock()
-		s.ipRetryAt = time.Now().Add(delay)
+		if isFallback {
+			s.ipFallbackRetryAt = time.Now().Add(delay)
+		} else {
+			s.ipRetryAt = time.Now().Add(delay)
+		}
 		s.viewMu.Unlock()
 	}
 	if response.StatusCode != http.StatusOK {

@@ -2,14 +2,18 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/form"
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/devnet"
 )
 
 // settingsForm 是设置页面的可编辑副本。
@@ -17,6 +21,8 @@ import (
 // 它采用副本而非实时绑定：页面显示已存储的值，用户编辑草稿，保存时写入。
 // 直接编辑快照会让输入到一半的端口进入重连流程。
 type settingsForm struct {
+	tab                string
+	search             string
 	lookupKey          string
 	pending            bool
 	mode               string
@@ -29,6 +35,16 @@ type settingsForm struct {
 	openLogin          bool
 	autoRecon          bool
 	autoUpdate         bool
+	trackProcesses     bool
+	devNet             devnet.Config
+	devNetExtraInput   string
+	devNetShell        string
+	devNetDetected     []devnet.DetectedNetwork
+	devNetProbed       bool
+	devNetProbing      bool
+	devNetProbeCh      <-chan []devnet.DetectedNetwork
+	envCopiedUntil     time.Time
+	pathCopiedUntil    time.Time
 
 	// loaded 表示草稿已填充过一次。此后草稿归用户所有：参见 sync。
 	loaded bool
@@ -56,7 +72,16 @@ func (f *settingsForm) Reload(snap app.Snapshot) {
 }
 
 func (f *settingsForm) fromSnapshot(snap app.Snapshot) {
+	if f.tab == "" {
+		f.tab = "general"
+	}
+	if f.devNetShell == "" {
+		f.devNetShell = "powershell"
+	}
 	f.mode = snap.Settings.Mode
+	if f.mode == "" {
+		f.mode = "system-proxy"
+	}
 	f.port = strconv.Itoa(snap.Settings.MixedPort)
 	f.logLevel = snap.Settings.LogLevel
 	f.probeURL = snap.Settings.ProbeURL
@@ -66,6 +91,9 @@ func (f *settingsForm) fromSnapshot(snap app.Snapshot) {
 	f.openLogin = snap.Settings.OpenAtLogin
 	f.autoRecon = snap.Settings.AutoReconnect
 	f.autoUpdate = snap.Settings.AutoUpdateChecks
+	f.trackProcesses = snap.Settings.TrackProcesses
+	f.devNet = snap.Settings.DevNet
+	f.devNet.Extras = append([]string(nil), snap.Settings.DevNet.Extras...)
 	f.loaded = true
 }
 
@@ -74,6 +102,8 @@ func (f *settingsForm) view() app.SettingsView {
 	port, _ := strconv.Atoi(strings.TrimSpace(f.port))
 	latencyConcurrency, _ := strconv.Atoi(strings.TrimSpace(f.latencyConcurrency))
 	latencyTimeoutMS, _ := strconv.Atoi(strings.TrimSpace(f.latencyTimeoutMS))
+	dn := f.devNet
+	dn.Extras = append([]string(nil), f.devNet.Extras...)
 	return app.SettingsView{
 		Mode:               f.mode,
 		MixedPort:          port,
@@ -85,7 +115,48 @@ func (f *settingsForm) view() app.SettingsView {
 		OpenAtLogin:        f.openLogin,
 		AutoReconnect:      f.autoRecon,
 		AutoUpdateChecks:   f.autoUpdate,
+		TrackProcesses:     f.trackProcesses,
+		DevNet:             dn,
 	}
+}
+
+func (f *settingsForm) firstProblem() string {
+	if p := f.portProblem(); p != "" {
+		return p
+	}
+	if p := f.latencyConcurrencyProblem(); p != "" {
+		return p
+	}
+	if p := f.latencyTimeoutProblem(); p != "" {
+		return p
+	}
+	return ""
+}
+
+func (f *settingsForm) isDirty(snap app.Snapshot) bool {
+	if !f.loaded {
+		return false
+	}
+	if f.firstProblem() != "" {
+		return true
+	}
+	cur := f.view()
+	saved := snap.Settings
+	if cur.Mode != saved.Mode || cur.MixedPort != saved.MixedPort || cur.LogLevel != saved.LogLevel ||
+		cur.ProbeURL != saved.ProbeURL || cur.LatencyConcurrency != saved.LatencyConcurrency ||
+		cur.LatencyTimeoutMS != saved.LatencyTimeoutMS || cur.CloseToTray != saved.CloseToTray ||
+		cur.OpenAtLogin != saved.OpenAtLogin || cur.AutoReconnect != saved.AutoReconnect ||
+		cur.AutoUpdateChecks != saved.AutoUpdateChecks || cur.TrackProcesses != saved.TrackProcesses {
+		return true
+	}
+	a, b := cur.DevNet, saved.DevNet
+	if a.Enabled != b.Enabled || a.Loopback != b.Loopback || a.LAN != b.LAN || a.DevTLD != b.DevTLD ||
+		a.Containers != b.Containers || a.Rebind != b.Rebind || a.Mesh != b.Mesh ||
+		a.EasyTier != b.EasyTier || a.ZeroTier != b.ZeroTier || a.VPN != b.VPN ||
+		!slices.Equal(a.Extras, b.Extras) {
+		return true
+	}
+	return false
 }
 
 // portProblem 在端口可用时返回 ""。
@@ -141,6 +212,16 @@ func (f *settingsForm) latencyTimeoutProblem() string {
 func (r *Root) syncSettings(snap app.Snapshot) {
 	f := &r.settingsF
 	f.sync(snap)
+	if f.devNetProbeCh != nil {
+		select {
+		case detected := <-f.devNetProbeCh:
+			f.devNetDetected = detected
+			f.devNetProbeCh = nil
+			f.devNetProbing = false
+			f.devNetProbed = true
+		default:
+		}
+	}
 	if f.pending && !snap.SettingsSaving {
 		f.pending = false
 		f.result = "已保存"
@@ -150,12 +231,26 @@ func (r *Root) syncSettings(snap app.Snapshot) {
 	}
 }
 
+func (r *Root) triggerDevNetProbe() {
+	f := &r.settingsF
+	if f.devNetProbing {
+		return
+	}
+	f.devNetProbing = true
+	extras := append([]string(nil), f.devNet.Extras...)
+	ch := make(chan []devnet.DetectedNetwork, 1)
+	f.devNetProbeCh = ch
+	state := r.svc.State()
+	go func() {
+		customNICs := devnet.CustomInterfacesFromExtras(extras)
+		ch <- devnet.ProbeLocal(customNICs...)
+		state.Update(func(*app.Snapshot) {})
+	}()
+}
+
 func (r *Root) settingsSave() {
 	f := &r.settingsF
-	if f.pending ||
-		f.portProblem() != "" ||
-		f.latencyConcurrencyProblem() != "" ||
-		f.latencyTimeoutProblem() != "" {
+	if f.pending || f.firstProblem() != "" {
 		return
 	}
 	r.svc.SaveSettings(f.view())
@@ -170,89 +265,539 @@ func (r *Root) settingsCancel(snap app.Snapshot) {
 	r.dataRoot.clear()
 }
 
-// settingsPage 绘制设置页面。
+func (f *settingsForm) showCard(tabID string, keywords string) bool {
+	q := strings.ToLower(strings.TrimSpace(f.search))
+	if q == "" {
+		if f.tab == "" {
+			return tabID == "general"
+		}
+		return f.tab == tabID
+	}
+	return strings.Contains(strings.ToLower(keywords), q)
+}
+
+// settingsPage 绘制清爽无编号的分页签设置页面。
 func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	f := &r.settingsF
+	if f.tab == "" {
+		f.tab = "general"
+	}
+	if (f.tab == "devnet" || strings.TrimSpace(f.search) != "") && !f.devNetProbed && !f.devNetProbing {
+		r.triggerDevNetProbe()
+	}
 
-	ui.Column(c).FillWidth().Gap(t.Space(4)).Children(func() {
-		section(c, "连接", func() {
-			form.FieldGroup(c, tr(c, "代理模式"), form.FieldGroupOptions{
-				Help: tr(c, "系统代理只影响遵守系统代理的程序；TUN 接管全部流量，需要提权"),
-			}, func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					r.choiceButton(c, &f.mode, "system-proxy", "系统代理")
-					r.choiceButton(c, &f.mode, "tun", "TUN")
-					r.choiceButton(c, &f.mode, "direct", "直连")
-				})
+	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(c).Gap(2).Padding(2).Radius(9).Background(t.Background.Alpha(0.55)).Border(1, t.Border).Wrap().Children(func() {
+				for _, tab := range []struct{ id, label string }{
+					{"general", "常规与代理"},
+					{"devnet", "开发者网络"},
+					{"telemetry", "观测与测速"},
+					{"storage", "存储与自检"},
+					{"about", "更新与关于"},
+				} {
+					active := strings.TrimSpace(f.search) == "" && f.tab == tab.id
+					bg, ink := ui.Transparent, t.TextMuted
+					if active {
+						bg, ink = t.Surface, t.Text
+					}
+					btn := ui.ButtonBase(c).Label("设置分类 "+tab.label).Height(27).Padding(0, 11).
+						Radius(7).Background(bg)
+					if btn.Hovered() && !active {
+						btn.Background(t.SurfaceHover)
+					}
+					btn.Children(func() {
+						txt := ui.Text(c, tr(c, tab.label)).FontSize(11.5).SingleLine().TextColor(ink)
+						if active {
+							txt.Bold()
+						}
+					})
+					if btn.Clicked() {
+						f.tab = tab.id
+						f.search = ""
+					}
+				}
 			})
-
-			form.FieldGroup(c, tr(c, "本地端口"), form.FieldGroupOptions{
-				Help:  tr(c, "系统代理模式下 HTTP 与 SOCKS 共用的监听端口"),
-				Error: f.portProblem(),
-			}, func() {
-				ui.TextInput(c, &f.port).Width(120).Placeholder("2080")
+			ui.Spacer(c)
+			ui.Box(c).Width(236).Children(func() {
+				searchInput(c, "搜索设置", &f.search, "搜索设置项 (如 EasyTier / 端口 / 日志)...")
 			})
-
-			ui.Checkbox(c, &f.autoRecon, tr(c, "断线后自动重连"))
 		})
 
-		section(c, "诊断", func() {
-			form.FieldGroup(c, tr(c, "日志级别"), form.FieldGroupOptions{
-				Help: tr(c, "统一控制内核日志采集，保存后立即生效；日志页只能进一步筛选。调试会记录更多连接细节。"),
-			}, func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					for _, level := range []string{"debug", "info", "warning", "error", "none"} {
-						r.choiceButton(c, &f.logLevel, level, logLevelName(level))
+		r.vScroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 8, 0).Children(func() {
+				shown := 0
+
+				if f.showCard("general", "连接 代理模式 系统代理 仅代理 TUN 本地端口 2080 HTTP SOCKS5 断线后自动重连") {
+					shown++
+					r.settingsProxySection(c)
+				}
+				if f.showCard("general", "窗口 桌面窗口与开机启动 关闭窗口时留在托盘继续运行 开机时自动启动") {
+					shown++
+					r.settingsWindowSection(c)
+				}
+				if f.showCard("devnet", "开发者网络直连放行 Tailscale EasyTier ZeroTier Docker WSL VPN NO_PROXY 内网 局域网 MagicDNS") {
+					shown++
+					r.settingsDevNetSection(c)
+				}
+				if f.showCard("telemetry", "实时连接追踪与出口情报 进程 追踪应用 PID ipapi.is IP 信息查询 密钥") {
+					shown++
+					r.settingsTelemetrySection(c, snap)
+				}
+				if f.showCard("telemetry", "延迟测试 诊断 日志级别 连通性探测地址 204 并行数量 单节点超时 毫秒") {
+					shown++
+					r.settingsProbeAndLogSection(c)
+				}
+				if f.showCard("storage", "数据目录 存储 迁移 便携 portable VRAY_DATA vray.json") {
+					shown++
+					r.dataDirectorySection(c, snap)
+				}
+				if f.showCard("storage", "环境自检 运行自检 平台 geoip geosite 端口 wintun") {
+					shown++
+					r.selfCheckCard(c, snap)
+				}
+				if f.showCard("about", "软件更新 自动检查更新 版本 发布") {
+					shown++
+					r.updateSettingsSection(c, snap)
+				}
+				if f.showCard("about", "关于与支持 免责声明与使用协议 诊断包 GitHub Xray") {
+					shown++
+					r.aboutSettingsSection(c, snap)
+				}
+
+				if shown == 0 {
+					r.emptyState(c, "没有匹配的设置项", "换个搜索词试试，或点击上方分类页签浏览全部设置。")
+				}
+			})
+		})
+	})
+}
+
+func settingsCard(c *ui.Context, glyph, title string, badge func(), body func()) {
+	t := c.Theme()
+	layout.Card(c, func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon.Must(glyph)).Size(15, 15).TextColor(accentForeground(t))
+			ui.Text(c, tr(c, title)).Bold().FontSize(13.5)
+			ui.Spacer(c)
+			if badge != nil {
+				badge()
+			}
+		})
+		body()
+	}).FillWidth().Padding(17, 20).Gap(13).Radius(cardRadius).Background(t.Surface).Border(1, t.Border)
+}
+
+func (r *Root) settingsProxySection(c *ui.Context) {
+	t := c.Theme()
+	f := &r.settingsF
+	w, _ := c.Size()
+	settingsCard(c, "network", "代理接管与本地监听", func() {
+		pillBadge(c, "127.0.0.1 : "+strings.TrimSpace(f.port), t.TextMuted)
+	}, func() {
+		ui.Text(c, tr(c, "代理模式")).Bold().FontSize(12).TextColor(t.TextMuted)
+		modes := []struct{ value, title, desc string }{
+			{"system-proxy", "系统代理", "启动本地混合端口并自动配置操作系统代理，支持 PAC 备份与异常退出恢复。"},
+			{"local-proxy", "仅代理", "仅监听本地 HTTP / SOCKS5 入口供浏览器扩展或终端工具接入，不改系统设置、不开 TUN。"},
+			{"tun", "TUN", "创建虚拟网卡透明接管全局应用流量，需要管理员权限与 wintun 支持。"},
+		}
+		drawCard := func(m struct{ value, title, desc string }) {
+			chosen := f.mode == m.value
+			bg, border := t.Background.Alpha(0.45), t.Border
+			if chosen {
+				bg, border = t.Accent.Alpha(0.13), t.Accent
+			}
+			card := ui.ButtonBase(c).Label(m.title).Grow(1).Basis(0).Padding(12, 13).
+				Radius(11).Background(bg).Border(1, border).Checked(chosen)
+			if card.Hovered() && !chosen {
+				card.Background(t.SurfaceHover)
+			}
+			card.Children(func() {
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr(c, m.title)).Bold().FontSize(13).SingleLine()
+						ui.Spacer(c)
+						radioBg, radioBorder := ui.Transparent, t.TextMuted
+						if chosen {
+							radioBg, radioBorder = t.Accent, t.Accent
+						}
+						ui.Box(c).Size(15, 15).Radius(7.5).Center().Background(radioBg).Border(1.5, radioBorder).Children(func() {
+							if chosen {
+								ui.Box(c).Size(5, 5).Radius(2.5).Background(ui.RGB(255, 255, 255))
+							}
+						})
+					})
+					ui.Text(c, tr(c, m.desc)).FontSize(11).TextColor(t.TextMuted).MaxLines(3)
+				})
+			})
+			if card.Clicked() {
+				f.mode = m.value
+			}
+		}
+		if w-r.sidebarWidth() >= 660 {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				for _, m := range modes {
+					drawCard(m)
+				}
+			})
+		} else {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				for _, m := range modes {
+					drawCard(m)
+				}
+			})
+		}
+
+		ui.Divider(c)
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Column(c).Grow(1).Basis(220).Gap(3).Children(func() {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr(c, "本地端口")).Bold().FontSize(13)
+					pillBadge(c, "HTTP + SOCKS5", t.TextMuted)
+				})
+				ui.Text(c, tr(c, "系统代理与仅代理模式共用的本地回环端口（1–65535，默认 2080）。")).FontSize(11.5).TextColor(t.TextMuted)
+				if prob := f.portProblem(); prob != "" {
+					ui.Text(c, tr(c, prob)).FontSize(11).TextColor(t.Danger)
+				}
+			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "127.0.0.1 :").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+				ui.TextInput(c, &f.port).Label("本地端口").Width(96).Placeholder("2080")
+			})
+		})
+
+		ui.Divider(c)
+		settingsToggleRow(c, "断线后自动重连", "网络切换或设备休眠唤醒导致连接中断时自动尝试重连。", &f.autoRecon)
+	})
+}
+
+func (r *Root) settingsWindowSection(c *ui.Context) {
+	f := &r.settingsF
+	settingsCard(c, "house", "桌面窗口与开机启动", nil, func() {
+		settingsToggleRow(c, "关闭窗口时留在托盘继续运行", "点击窗口关闭按钮仅隐藏界面而不断开代理连接；可通过托盘菜单退出。", &f.closeTray)
+		ui.Divider(c)
+		settingsToggleRow(c, "开机时自动启动", "登录系统后静默驻留系统托盘，不自动弹出主窗口打断工作。", &f.openLogin)
+	})
+}
+
+func settingsToggleRow(c *ui.Context, title, help string, value *bool) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+		infoBtn := ui.ButtonBase(c).Label(title).Grow(1).Basis(0).Background(ui.Transparent)
+		infoBtn.Children(func() {
+			ui.Column(c).FillWidth().Gap(3).Children(func() {
+				ui.Text(c, tr(c, title)).Bold().FontSize(13)
+				ui.Text(c, tr(c, help)).FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
+			})
+		})
+		if infoBtn.Clicked() {
+			*value = !*value
+		}
+		if toggleSwitch(c, title+" 开关", *value, false) {
+			*value = !*value
+		}
+	})
+}
+
+func (r *Root) settingsDevNetSection(c *ui.Context) {
+	t := c.Theme()
+	f := &r.settingsF
+	w, _ := c.Size()
+
+	activeCount := 0
+	for _, on := range []bool{
+		f.devNet.Loopback, f.devNet.LAN, f.devNet.DevTLD, f.devNet.Containers,
+		f.devNet.Rebind, f.devNet.Mesh, f.devNet.EasyTier, f.devNet.ZeroTier, f.devNet.VPN,
+	} {
+		if on {
+			activeCount++
+		}
+	}
+
+	settingsCard(c, "git-branch", "开发者网络直连放行", func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if f.devNet.Enabled {
+				pillBadge(c, fmt.Sprintf(tr(c, "已启用 · %d 项场景生效"), activeCount), t.Success)
+			} else {
+				pillBadge(c, "已关闭", t.TextMuted)
+			}
+			if toggleSwitch(c, "启用开发者网络直连放行", f.devNet.Enabled, false) {
+				f.devNet.Enabled = !f.devNet.Enabled
+			}
+		})
+	}, func() {
+		ui.Text(c, tr(c, "开启系统代理、TUN 或全局出站模式后，自动保护本地开发服务器、Docker / K8s 容器、局域网主机、Tailscale / EasyTier / ZeroTier 异地组网与公司 VPN 走原有路径直连，且内网域名不经海外 DoH 解析。显式指向代理的自定义规则优先。")).
+			FontSize(11.5).TextColor(t.TextMuted).MaxLines(3)
+		ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+			for _, path := range []struct{ tag, text string }{
+				{"路径 A", "系统代理绕过列表"},
+				{"路径 B", "终端与 IDE NO_PROXY"},
+				{"路径 C", "Xray 规则与全局直连叠加层"},
+				{"路径 D", "内网与 MagicDNS 本机 DNS 分流"},
+			} {
+				ui.Row(c).Padding(3, 8).Radius(5).Gap(5).AlignItems(ui.Center).
+					Background(t.Background.Alpha(0.55)).Border(1, t.Border.Alpha(0.75)).Children(func() {
+					ui.Text(c, tr(c, path.tag)).Bold().FontSize(10.5).TextColor(t.TextMuted)
+					ui.Text(c, tr(c, path.text)).FontSize(10.5).SingleLine()
+				})
+			}
+		})
+	})
+
+	settingsCard(c, "globe", "本机实时推导的组网与专网接口", func() {
+		label := "重新探测接口"
+		opts := []buttonOption{}
+		if f.devNetProbing {
+			label = "探测中…"
+			opts = append(opts, disabled())
+		}
+		if textButton(c, label, opts...).Height(25).FontSize(11).Clicked() {
+			r.triggerDevNetProbe()
+		}
+	}, func() {
+		if len(f.devNetDetected) == 0 {
+			msg := "当前未检测到活动的 Tailscale / EasyTier / ZeroTier / 容器或 VPN 虚拟网卡；启动组网软件后点击右上角即可自动推导。"
+			if f.devNetProbing {
+				msg = "正在扫描本机活动网卡与系统路由表…"
+			}
+			ui.Text(c, tr(c, msg)).FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
+			return
+		}
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			for _, det := range f.devNetDetected {
+				ui.Row(c).FillWidth().Padding(9, 12).Radius(10).Gap(10).AlignItems(ui.Center).
+					Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.75)).Children(func() {
+					ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+						ui.Row(c).Gap(7).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, devNetKindLabel(c, det.Kind)).Bold().FontSize(12)
+							pillBadge(c, det.Interface, accentForeground(t))
+						})
+						cidrs := strings.Join(det.CIDRs, " · ")
+						if len(det.RouteCIDRs) > 0 {
+							cidrs += " + " + tr(c, "路由 ") + strings.Join(det.RouteCIDRs, ", ")
+						}
+						ui.Text(c, cidrs).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).MaxLines(2)
+					})
+					if det.DNS != "" {
+						pillBadge(c, "DNS "+det.DNS, t.Success)
+					} else {
+						pillBadge(c, "直连放行", t.Success)
 					}
 				})
-			})
+			}
+		})
+	})
 
-			form.FieldGroup(c, tr(c, "连通性探测地址"), form.FieldGroupOptions{
-				Help: tr(c, "用于判断代理是否可用，一般是返回 204 的地址"),
-			}, func() {
-				ui.TextInput(c, &f.probeURL).FillWidth()
+	type scenarioItem struct {
+		title, badge, desc, tags string
+		flag                     *bool
+	}
+	scenarios := []scenarioItem{
+		{"本机回环", "", "本机开发端口直通，不绕经代理混合端口", "localhost · *.localhost · 127.0.0.0/8 · ::1", &f.devNet.Loopback},
+		{"局域网与内网域名", "", "私网地址与内网后缀直连，并交由本机 DNS 解析", "192.168.0.0/16 · 10.0.0.0/8 · .local · .lan · .corp", &f.devNet.LAN},
+		{"本地开发专用后缀", "", "兼容 Valet / Caddy / dnsmasq，不含 .dev 等公网域", ".test · .example · .invalid", &f.devNet.DevTLD},
+		{"容器与集群环境", "", "Docker Desktop、WSL2 网桥与本地 K8s 服务域名", "host.docker.internal · .docker · .svc · .cluster.local", &f.devNet.Containers},
+		{"本地回环公共泛域名", "", "保留公共 DNS 解析 127.0.0.1，连接流量直连本机", "nip.io · sslip.io · lvh.me · localtest.me", &f.devNet.Rebind},
+		{"Tailscale / Headscale", "自动探测", "CGNAT 网段与子网路由直连，MagicDNS 分流至 100.100.100.100", "100.64.0.0/10 · fd7a:115c:a1e0::/48 · *.ts.net", &f.devNet.Mesh},
+		{"EasyTier 异地组网", "自动识别自定义网段", "从网卡与路由表自动读取任意自定义网段及子网代理，*.et.net 分流至 100.100.100.101", "自动推导自定义网段 + 子网代理 · *.et.net", &f.devNet.EasyTier},
+		{"ZeroTier 异地组网", "自动识别自定义网段", "从 ZeroTier / zt* 网卡与路由表自动提取 Central 自定义网段及 Managed Routes", "自动推导自定义网段 + 托管路由 · *.zt", &f.devNet.ZeroTier},
+		{"企业 VPN 与其他专网", "自动探测", "自动识别活跃 WireGuard / NetBird / Nebula / OpenVPN 非默认路由专网子网", "自动推导隧道网卡路由", &f.devNet.VPN},
+	}
+
+	settingsCard(c, "layers", "放行场景目录", func() {
+		ui.Text(c, tr(c, "EasyTier / ZeroTier 自定义网段由网卡和路由表自动推导，无需手填")).FontSize(10.5).TextColor(t.TextMuted)
+	}, func() {
+		cols := 1
+		if w-r.sidebarWidth() >= 660 {
+			cols = 2
+		}
+		for start := 0; start < len(scenarios); start += cols {
+			end := min(len(scenarios), start+cols)
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				for idx := start; idx < end; idx++ {
+					sc := scenarios[idx]
+					on := f.devNet.Enabled && *sc.flag
+					tile := ui.Row(c).Grow(1).Basis(0).Padding(11, 13).Radius(11).Gap(10).AlignItems(ui.Start).
+						Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8))
+					if !on {
+						tile.Opacity(0.62)
+					}
+					tile.Children(func() {
+						ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+								ui.Text(c, tr(c, sc.title)).Bold().FontSize(12.5)
+								if sc.badge != "" {
+									pillBadge(c, sc.badge, accentForeground(t))
+								}
+							})
+							ui.Text(c, tr(c, sc.desc)).FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+							ui.Text(c, tr(c, sc.tags)).FontSize(10).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+						})
+						if toggleSwitch(c, "切换放行场景 "+sc.title, *sc.flag, false) {
+							*sc.flag = !*sc.flag
+							if *sc.flag && !f.devNet.Enabled {
+								f.devNet.Enabled = true
+							}
+						}
+					})
+				}
+				if cols == 2 && end-start == 1 {
+					ui.Box(c).Grow(1).Basis(0)
+				}
 			})
+		}
+	})
+
+	settingsCard(c, "scroll-text", "补充放行项与终端环境变量", nil, func() {
+		ui.Text(c, tr(c, "本机装有虚拟网卡时无需在此手填网段；仅当使用 EasyTier --no-tun 无网卡模式、旁路由组网，或改了非标网卡名（填 iface:网卡名）时在此补充。")).
+			FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c, &f.devNetExtraInput).Label("补充放行项").Grow(1).
+				Placeholder(tr(c, "输入旁路由网段（如 10.126.126.0/24）、内网后缀（.corp.cn）或自定义网卡（iface:my-et0）"))
+			opts := []buttonOption{primary()}
+			if strings.TrimSpace(f.devNetExtraInput) == "" {
+				opts = append(opts, disabled())
+			}
+			if textButton(c, "添加放行项", opts...).Height(32).Clicked() {
+				val := strings.TrimSpace(f.devNetExtraInput)
+				if val != "" && !slices.Contains(f.devNet.Extras, val) {
+					f.devNet.Extras = append(f.devNet.Extras, val)
+					if strings.HasPrefix(strings.ToLower(val), "iface:") || strings.HasPrefix(strings.ToLower(val), "nic:") {
+						r.triggerDevNetProbe()
+					}
+				}
+				f.devNetExtraInput = ""
+			}
+		})
+		if len(f.devNet.Extras) > 0 {
+			ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+				removeAt := -1
+				for i, item := range f.devNet.Extras {
+					idx := i
+					ui.Row(c).Padding(3, 8).Radius(6).Gap(6).AlignItems(ui.Center).
+						Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
+						ui.Text(c, item).FontSize(11).FontFeatures("tnum")
+						if homeIconButton(c, homeActionOptions{
+							label: "移除放行项 " + item, glyph: "x", hint: "移除此放行项",
+						}) {
+							removeAt = idx
+						}
+					})
+				}
+				if removeAt >= 0 {
+					f.devNet.Extras = slices.Delete(f.devNet.Extras, removeAt, removeAt+1)
+				}
+			})
+		}
+
+		ui.Divider(c)
+		port, err := strconv.Atoi(strings.TrimSpace(f.port))
+		if err != nil || port <= 0 || port > 65535 {
+			port = 2080
+		}
+		plan := devnet.Compile(f.devNet, f.devNetDetected)
+		snippet := devnet.EnvSnippet(f.devNetShell, "127.0.0.1", port, plan)
+		copied := c.Now().Before(f.envCopiedUntil)
+
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, tr(c, "终端与 CLI 代理环境变量（自动附带完整 NO_PROXY）")).Bold().FontSize(12.5)
+			ui.Spacer(c)
+			ui.Row(c).Gap(2).Padding(2).Radius(7).Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
+				for _, sh := range []struct{ id, label string }{
+					{"powershell", "PowerShell"},
+					{"bash", "Bash / Zsh"},
+					{"cmd", "CMD"},
+				} {
+					active := f.devNetShell == sh.id
+					bg, ink := ui.Transparent, t.TextMuted
+					if active {
+						bg, ink = t.Surface, t.Text
+					}
+					b := ui.ButtonBase(c).Label("切换终端类型 "+sh.label).Height(23).Padding(0, 8).Radius(5).Background(bg)
+					b.Children(func() {
+						txt := ui.Text(c, sh.label).FontSize(10.5).SingleLine().TextColor(ink)
+						if active {
+							txt.Bold()
+						}
+					})
+					if b.Clicked() {
+						f.devNetShell = sh.id
+					}
+				}
+			})
+			copyLabel := "复制命令"
+			if copied {
+				copyLabel = "✓ 已复制"
+			}
+			if textButton(c, copyLabel, tinted()).Height(26).FontSize(11).Clicked() {
+				c.WriteClipboard(snippet)
+				f.envCopiedUntil = c.Now().Add(2 * time.Second)
+			}
+		})
+		ui.Box(c).FillWidth().Padding(10, 12).Radius(9).Background(t.Background.Alpha(0.65)).Border(1, t.Border).Children(func() {
+			ui.Text(c, snippet).FontSize(11).FontFeatures("tnum").MaxLines(4)
+		})
+	})
+}
+
+func devNetKindLabel(c *ui.Context, kind string) string {
+	switch kind {
+	case "tailscale":
+		return tr(c, "Tailscale 组网")
+	case "easytier":
+		return tr(c, "EasyTier 组网")
+	case "zerotier":
+		return tr(c, "ZeroTier 组网")
+	case "container":
+		return tr(c, "容器与 WSL2 网桥")
+	case "vpn":
+		return tr(c, "企业专网 VPN")
+	default:
+		return tr(c, "自定义专网网卡")
+	}
+}
+
+func (r *Root) settingsTelemetrySection(c *ui.Context, snap app.Snapshot) {
+	t := c.Theme()
+	f := &r.settingsF
+	settingsCard(c, "activity", "实时连接追踪与出口情报", nil, func() {
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr(c, "追踪实时连接所属应用 / 进程")).Bold().FontSize(13)
+					pillBadge(c, "默认关闭", t.TextMuted)
+				})
+				ui.Text(c, tr(c, "开启后在「连接」页实时解析本机套接字对应的进程名、PID 与可执行路径，支持按应用筛选及一键生成进程规则；关闭时无系统表查询开销。")).
+					FontSize(11.5).TextColor(t.TextMuted).MaxLines(3)
+			})
+			if toggleSwitch(c, "追踪实时连接所属应用", f.trackProcesses, false) {
+				f.trackProcesses = !f.trackProcesses
+			}
 		})
 
-		section(c, "延迟测试", func() {
-			form.FieldGroup(c, tr(c, "并行数量"), form.FieldGroupOptions{
-				Help:  tr(c, "同时探测的节点数。数值越大，测速越快，但会占用更多网络连接。"),
-				Error: tr(c, f.latencyConcurrencyProblem()),
-			}, func() {
-				ui.TextInput(c, &f.latencyConcurrency).Width(120).Placeholder("8")
+		ui.Divider(c)
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr(c, "出口 IP 查询密钥 (ipapi.is)")).Bold().FontSize(13)
+				if snap.Settings.LookupKeyConfigured {
+					pillBadge(c, "已配置", t.Success)
+				}
 			})
-
-			form.FieldGroup(c, tr(c, "单节点超时（毫秒）"), form.FieldGroupOptions{
-				Help:  tr(c, "单个节点建立 TCP 连接的最长等待时间。超时后标记为失败。"),
-				Error: tr(c, f.latencyTimeoutProblem()),
-			}, func() {
-				ui.TextInput(c, &f.latencyTimeoutMS).Width(120).Placeholder("5000")
-			})
-		})
-
-		section(c, "窗口", func() {
-			ui.Checkbox(c, &f.closeTray, tr(c, "关闭窗口时留在托盘继续运行"))
-			ui.Checkbox(c, &f.openLogin, tr(c, "开机时自动启动"))
-		})
-		r.dataDirectorySection(c, snap)
-		r.updateSettingsSection(c, snap)
-		r.aboutSettingsSection(c, snap)
-		section(c, "IP 信息查询", func() {
-			ui.Text(c, tr(c, "可选：配置 ipapi.is 密钥以获取完整的网络类型和信誉评分。")).FontSize(12).TextColor(t.TextMuted)
-			ui.TextInput(c, &f.lookupKey).Password().FillWidth().Label("IP 查询密钥").Placeholder(tr(c, "不填写时使用匿名查询"))
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Text(c, tr(c, "可选：配置密钥可获取完整网络类型（住宅 / 原生 ISP / 数据中心）与信誉评分；不填写时使用匿名查询并支持 ipwho.is 回退。")).
+				FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.TextInput(c, &f.lookupKey).Password().Width(240).Label("IP 查询密钥").Placeholder(tr(c, "输入密钥更新…"))
 				opts := []buttonOption{}
 				if strings.TrimSpace(f.lookupKey) == "" {
 					opts = append(opts, disabled())
 				}
-				if textButton(c, "保存查询密钥", opts...).Clicked() {
+				if textButton(c, "保存查询密钥", opts...).Height(32).Clicked() {
 					r.svc.SaveIPLookupKey(f.lookupKey)
 					f.lookupKey = ""
 				}
 				if snap.Settings.LookupKeyConfigured {
-					ui.Text(c, tr(c, "已配置")).TextColor(t.Success).FontSize(12)
-					if textButton(c, "移除密钥").Clicked() {
+					if textButton(c, "移除密钥", dangerous()).Height(32).Clicked() {
 						r.svc.SaveIPLookupKey("")
 					}
 				}
@@ -261,17 +806,68 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 				ui.Text(c, snap.Problem.Message).FontSize(12).TextColor(t.Danger)
 			}
 		})
+	})
+}
 
-		r.selfCheckCard(c, snap)
+func (r *Root) settingsProbeAndLogSection(c *ui.Context) {
+	t := c.Theme()
+	f := &r.settingsF
+	settingsCard(c, "gauge", "延迟测试与内核日志", nil, func() {
+		form.FieldGroup(c, tr(c, "连通性探测地址"), form.FieldGroupOptions{
+			Help: tr(c, "供自动策略周期性检验代理链路可用性与往返延迟（HTTP 204）"),
+		}, func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.TextInput(c, &f.probeURL).Label("连通性探测地址").FillWidth()
+				ui.Row(c).Gap(6).Wrap().Children(func() {
+					for _, preset := range []struct{ name, url string }{
+						{"Gstatic", "https://www.gstatic.com/generate_204"},
+						{"Cloudflare", "https://cp.cloudflare.com/generate_204"},
+						{"Apple", "http://www.apple.com/library/test/success.html"},
+					} {
+						if textButton(c, preset.name).Height(24).FontSize(10.5).Clicked() {
+							f.probeURL = preset.url
+						}
+					}
+				})
+			})
+		})
+
+		ui.Divider(c)
+		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Wrap().Children(func() {
+			ui.Box(c).Grow(1).Basis(220).Children(func() {
+				form.FieldGroup(c, tr(c, "并行数量"), form.FieldGroupOptions{
+					Help:  tr(c, "同时探测的节点数（1–64）"),
+					Error: tr(c, f.latencyConcurrencyProblem()),
+				}, func() {
+					ui.TextInput(c, &f.latencyConcurrency).Label("并行数量").Width(120).Placeholder("8")
+				})
+			})
+			ui.Box(c).Grow(1).Basis(220).Children(func() {
+				form.FieldGroup(c, tr(c, "单节点超时（毫秒）"), form.FieldGroupOptions{
+					Help:  tr(c, "建立 TCP 连接的最长等待时间（1–60000 毫秒）"),
+					Error: tr(c, f.latencyTimeoutProblem()),
+				}, func() {
+					ui.TextInput(c, &f.latencyTimeoutMS).Label("单节点超时（毫秒）").Width(120).Placeholder("5000")
+				})
+			})
+		})
+
+		ui.Divider(c)
+		form.FieldGroup(c, tr(c, "日志级别"), form.FieldGroupOptions{
+			Help: tr(c, "统一控制内核日志采集，保存后立即生效；日志页只能在此基础上进一步收窄筛选。"),
+		}, func() {
+			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Wrap().Children(func() {
+				for _, level := range []string{"debug", "info", "warning", "error", "none"} {
+					r.choiceButton(c, &f.logLevel, level, logLevelName(level))
+				}
+			})
+		})
 	})
 }
 
 // section 是带标题的字段区块。
 func section(c *ui.Context, title string, body func()) {
-	layout.Card(c, func() {
-		ui.Text(c, tr(c, title)).Bold()
-		body()
-	}).FillWidth().Padding(20).Gap(12).Radius(cardRadius).Background(c.Theme().Surface)
+	settingsCard(c, "settings", title, nil, body)
 }
 
 // choiceButton 是小范围单选行中的一个按钮。
@@ -318,47 +914,51 @@ func logLevelName(level string) string {
 // 使状态不只依赖颜色。
 func (r *Root) selfCheckCard(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
+	w, _ := c.Size()
 	if snap.Checks != nil {
 		r.checks = snap.Checks
 	}
 
-	ui.Column(c).
-		FillWidth().
-		Gap(t.Space(2)).
-		Padding(t.Space(5)).
-		Radius(cardRadius).
-		Background(t.Surface).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr(c, "环境自检")).Bold()
-				ui.Spacer(c)
-				if snap.Checking {
-					textButton(c, "检查中…", disabled())
-				} else if textButton(c, "运行自检").Clicked() {
-					r.svc.RunSelfCheck()
+	settingsCard(c, "shield", "环境自检", func() {
+		if snap.Checking {
+			textButton(c, "检查中…", disabled()).Height(26).FontSize(11)
+		} else if textButton(c, "运行自检").Height(26).FontSize(11).Clicked() {
+			r.svc.RunSelfCheck()
+		}
+	}, func() {
+		if len(r.checks) == 0 {
+			ui.Text(c, tr(c, "还没有运行过自检。")).
+				TextColor(t.TextMuted).FontSize(t.Rem(0.85))
+			return
+		}
+
+		cols := 1
+		if w-r.sidebarWidth() >= 660 {
+			cols = 2
+		}
+		for start := 0; start < len(r.checks); start += cols {
+			end := min(len(r.checks), start+cols)
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				for _, check := range r.checks[start:end] {
+					ui.Row(c).Grow(1).Basis(0).Padding(10, 12).Radius(10).Gap(10).AlignItems(ui.Start).
+						Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8)).Children(func() {
+						label, colour := checkLabel(check.State, t)
+						pillBadge(c, label, colour)
+						ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+							ui.Text(c, check.Name).Bold().FontSize(12)
+							if check.Detail != "" {
+								ui.Text(c, check.Detail).TextColor(t.TextMuted).
+									FontSize(11).MaxLines(2).Tooltip(check.Detail)
+							}
+						})
+					})
+				}
+				if cols == 2 && end-start == 1 {
+					ui.Box(c).Grow(1).Basis(0)
 				}
 			})
-
-			if len(r.checks) == 0 {
-				ui.Text(c, tr(c, "还没有运行过自检。")).
-					TextColor(t.TextMuted).FontSize(t.Rem(0.85))
-				return
-			}
-
-			for _, check := range r.checks {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					label, colour := checkLabel(check.State, t)
-					ui.Text(c, tr(c, label)).TextColor(colour).FontSize(t.Rem(0.8)).Width(32)
-					ui.Column(c).Gap(0).Children(func() {
-						ui.Text(c, check.Name).FontSize(t.Rem(0.85))
-						if check.Detail != "" {
-							ui.Text(c, check.Detail).TextColor(t.TextMuted).
-								FontSize(t.Rem(0.75)).MaxLines(2)
-						}
-					})
-				})
-			}
-		})
+		}
+	})
 }
 
 // checkLabel 将检查状态转换为文字和颜色。文字承载含义；

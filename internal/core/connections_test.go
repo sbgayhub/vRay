@@ -330,3 +330,76 @@ func TestConnectionsRemainDuringTCPHalfClose(t *testing.T) {
 	_ = conn.Close()
 	waitConnections(t, e, 0)
 }
+
+func TestConnectionProcessTrackingDefaultOffAndToggleable(t *testing.T) {
+	release := make(chan struct{})
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_, _ = io.WriteString(c, "ok")
+				<-release
+			}(c)
+		}
+	}()
+	defer close(release)
+
+	port := freePort(t)
+	e := New()
+	defer e.Stop()
+	if err := e.Start(proxyConfig(port)); err != nil {
+		t.Fatal(err)
+	}
+
+	openViaProxy := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		_, _ = fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", l.Addr(), l.Addr())
+		r := bufio.NewReader(c)
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		buf := make([]byte, 2)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// 默认关闭时不查询进程表
+	c1 := openViaProxy()
+	liveOff := waitConnections(t, e, 1)
+	if liveOff[0].PID != 0 || liveOff[0].Process != "" {
+		t.Fatalf("process tracking should be off by default: %+v", liveOff[0])
+	}
+	_ = c1.Close()
+	waitConnections(t, e, 0)
+
+	// 开启后实时解析当前连接所属进程
+	e.SetTrackProcesses(true)
+	c2 := openViaProxy()
+	defer c2.Close()
+	liveOn := waitConnections(t, e, 1)
+	if liveOn[0].PID <= 0 || liveOn[0].Process == "" {
+		t.Fatalf("expected process name & PID when tracking enabled, got: %+v", liveOn[0])
+	}
+}

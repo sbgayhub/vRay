@@ -51,13 +51,9 @@ func parseClash(text string) Result {
 			Interval int      `yaml:"interval"`
 		} `yaml:"proxy-groups"`
 	}
-	if err := yaml.UnmarshalStrict([]byte(text), &document); err != nil {
-		// 完整的 Clash 配置包含许多其他顶层选项。解析支持的节点和策略组部分，
-		// 忽略这些选项。
-		if err := yaml.Unmarshal([]byte(text), &document); err != nil {
-			result.Diagnostics = append(result.Diagnostics, Diagnostic{Field: "format", Message: "Clash 订阅格式无效"})
-			return result
-		}
+	if err := yaml.Unmarshal([]byte(text), &document); err != nil {
+		result.Diagnostics = append(result.Diagnostics, Diagnostic{Field: "format", Message: "Clash 订阅格式无效"})
+		return result
 	}
 	for i, p := range document.Proxies {
 		protocol := strings.ToLower(p.Type)
@@ -81,9 +77,20 @@ func parseClash(text string) Result {
 			result.Diagnostics = append(result.Diagnostics, Diagnostic{Line: i + 1, Field: "node", Message: "节点缺少名称、服务器、端口或凭据"})
 			continue
 		}
+		network := p.Network
+		if network == "splithttp" {
+			network = "xhttp"
+		}
+		wsHost := ""
+		for k, v := range p.WS.Headers {
+			if strings.EqualFold(k, "Host") {
+				wsHost = v
+				break
+			}
+		}
 		o := configgen.Outbound{Name: p.Name, Protocol: protocol, Address: p.Server, Port: p.Port, Secret: secret,
-			Method: p.Cipher, Network: p.Network, SNI: p.SNI, Fingerprint: p.Fingerprint, Flow: p.Flow,
-			ALPN: strings.Join(p.ALPN, ","), AllowInsecure: p.SkipCert, Path: p.WS.Path, Host: p.WS.Headers["Host"], Service: p.GRPC.Service}
+			Method: p.Cipher, Network: network, SNI: p.SNI, Fingerprint: p.Fingerprint, Flow: p.Flow,
+			ALPN: strings.Join(p.ALPN, ","), AllowInsecure: p.SkipCert, Path: p.WS.Path, Host: wsHost, Service: p.GRPC.Service}
 		if o.SNI == "" {
 			o.SNI = p.ServerName
 		}

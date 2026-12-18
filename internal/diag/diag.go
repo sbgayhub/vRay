@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"regexp"
 	"sort"
 	"strings"
@@ -201,6 +202,17 @@ func MaskAddress(host string) string {
 	if host == "" {
 		return ""
 	}
+	bare := strings.Trim(host, "[]")
+	if ipv4Re.MatchString(bare) {
+		parts := strings.Split(bare, ".")
+		return parts[0] + ".x.x." + parts[3]
+	}
+	if ip := net.ParseIP(bare); ip != nil {
+		if prefix, _, ok := strings.Cut(bare, ":"); ok && prefix != "" {
+			return prefix + ":" + RedactedHost
+		}
+		return RedactedHost
+	}
 	if ipv4Re.MatchString(host) {
 		parts := strings.Split(host, ".")
 		return parts[0] + ".x.x." + parts[3]
@@ -208,6 +220,10 @@ func MaskAddress(host string) string {
 	label, rest, ok := strings.Cut(host, ".")
 	if !ok {
 		return RedactedHost
+	}
+	// 二段根域名（如 secret-vps.com）不能同时保留首段与顶级域，否则等同于未脱敏。
+	if !strings.Contains(rest, ".") {
+		return RedactedHost + "." + rest
 	}
 	return label + "." + RedactedHost + "." + lastLabel(rest)
 }
@@ -223,21 +239,27 @@ func ScrubReport(r *Report) {
 	// 每个节点的真实地址无论出现在哪里都会被替换：失败消息会点名无法
 	// 访问的主机，日志又会再点一次。保留它们会抵消节点列表的脱敏。
 	real := make([]string, len(r.Nodes))
+	uniqueAddrs := make([]string, 0, len(r.Nodes))
 	for i := range r.Nodes {
 		real[i] = r.Nodes[i].Address
 		if real[i] == "" {
 			continue
 		}
-		masked := MaskAddress(real[i])
+		uniqueAddrs = append(uniqueAddrs, real[i])
+	}
+	// 长地址优先替换，避免短域名先替换掉子域名的后缀部分导致前缀泄漏。
+	sort.Slice(uniqueAddrs, func(i, j int) bool { return len(uniqueAddrs[i]) > len(uniqueAddrs[j]) })
+	for _, addr := range uniqueAddrs {
+		masked := MaskAddress(addr)
 		if r.Problem != nil {
-			r.Problem.Message = strings.ReplaceAll(r.Problem.Message, real[i], masked)
-			r.Problem.Detail = strings.ReplaceAll(r.Problem.Detail, real[i], masked)
+			r.Problem.Message = strings.ReplaceAll(r.Problem.Message, addr, masked)
+			r.Problem.Detail = strings.ReplaceAll(r.Problem.Detail, addr, masked)
 		}
 		for c := range r.Checks {
-			r.Checks[c].Detail = strings.ReplaceAll(r.Checks[c].Detail, real[i], masked)
+			r.Checks[c].Detail = strings.ReplaceAll(r.Checks[c].Detail, addr, masked)
 		}
 		for l := range r.Logs {
-			r.Logs[l].Text = strings.ReplaceAll(r.Logs[l].Text, real[i], masked)
+			r.Logs[l].Text = strings.ReplaceAll(r.Logs[l].Text, addr, masked)
 		}
 	}
 	for i := range r.Sources {

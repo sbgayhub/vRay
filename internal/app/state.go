@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/telemetry"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
@@ -26,13 +27,8 @@ const (
 	PhaseFailed        Phase = "failed"
 )
 
-// Traffic 保存 UI 绘制的速率与累计流量。
-type Traffic struct {
-	UpBps     int64 `json:"upBps"`
-	DownBps   int64 `json:"downBps"`
-	TotalUp   int64 `json:"totalUp"`
-	TotalDown int64 `json:"totalDown"`
-}
+// Traffic is re-exported from telemetry for the UI-facing snapshot contract.
+type Traffic = telemetry.Traffic
 
 // Problem 是 UI 可展示的失败，使用稳定代码索引。
 type Problem struct {

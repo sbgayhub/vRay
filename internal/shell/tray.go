@@ -8,10 +8,12 @@ package shell
 import (
 	"embed"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/locales"
 )
 
 // IconIdle 返回未连接托盘图标在嵌入文件系统中的路径，供探测命令使用。
@@ -36,15 +38,18 @@ const (
 // Tray 是系统托盘图标及其菜单。
 type Tray struct {
 	tray *mygo.Tray
+	menu *mygo.Menu
 	win  *mygo.Window
 	svc  *app.Service
 
 	// quitting 由“退出”菜单项和应用退出事件置位，使关闭流程能放行。
-	quitting *bool
+	quitting *atomic.Bool
 
 	// 状态跟随快照更新的菜单项。
 	statusItem *mygo.MenuItem
 	toggleItem *mygo.MenuItem
+	showItem   *mygo.MenuItem
+	quitItem   *mygo.MenuItem
 
 	// lastIcon 与 lastTip 避免冗余的原生调用：Windows 上 SetIcon 会重建
 	// 图标，从而产生闪烁。
@@ -57,13 +62,14 @@ type Tray struct {
 }
 
 // NewTray 创建托盘图标与菜单。必须在 App.WhenReady 中调用。
-func NewTray(win *mygo.Window, svc *app.Service, quitting *bool) (*Tray, error) {
+func NewTray(win *mygo.Window, svc *app.Service, quitting *atomic.Bool) (*Tray, error) {
 	t := &Tray{win: win, svc: svc, quitting: quitting}
 
 	icon, err := readIcon(iconIdle)
 	if err != nil {
 		return nil, err
 	}
+	t.menu = t.buildMenu()
 
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:             "dev.sbgayhub.vray",
@@ -71,7 +77,7 @@ func NewTray(win *mygo.Window, svc *app.Service, quitting *bool) (*Tray, error) 
 		IconIsTemplate: false,
 		Title:          "vRay",
 		ToolTip:        "vRay 未连接",
-		Menu:           t.buildMenu(),
+		Menu:           t.menu,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("外壳：创建托盘失败：%w", err)
@@ -94,12 +100,12 @@ func (t *Tray) buildMenu() *mygo.Menu {
 		Click: func(*mygo.MenuItem, *mygo.Window) { t.svc.Toggle() },
 	}
 
-	show := &mygo.MenuItem{
+	t.showItem = &mygo.MenuItem{
 		ID:    "show",
 		Label: "打开主窗口",
 		Click: func(*mygo.MenuItem, *mygo.Window) { t.showWindow() },
 	}
-	quit := &mygo.MenuItem{
+	t.quitItem = &mygo.MenuItem{
 		ID:    "quit",
 		Label: "退出",
 		Click: func(*mygo.MenuItem, *mygo.Window) { t.quit() },
@@ -108,10 +114,10 @@ func (t *Tray) buildMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		t.statusItem,
 		mygo.Separator(),
-		show,
+		t.showItem,
 		t.toggleItem,
 		mygo.Separator(),
-		quit,
+		t.quitItem,
 	})
 }
 
@@ -140,14 +146,22 @@ func (t *Tray) Refresh(snap app.Snapshot) {
 		}
 	}
 
-	tip := "vRay · " + statusText(snap)
+	lang := snap.Settings.Language
+	status := statusTextIn(lang, snap)
+	tip := "vRay · " + status
 	if tip != t.lastTip {
 		t.tray.SetToolTip(tip)
 		t.lastTip = tip
 	}
 
-	setLabel(t.statusItem, statusText(snap))
-	setLabel(t.toggleItem, toggleText(snap))
+	changed := false
+	changed = setLabel(t.statusItem, status) || changed
+	changed = setLabel(t.toggleItem, locales.Translate(lang, toggleText(snap))) || changed
+	changed = setLabel(t.showItem, locales.Translate(lang, "打开主窗口")) || changed
+	changed = setLabel(t.quitItem, locales.Translate(lang, "退出")) || changed
+	if changed && t.menu != nil {
+		t.tray.SetMenu(t.menu)
+	}
 }
 
 // Destroy 移除图标，可安全地重复调用。
@@ -173,7 +187,7 @@ func (t *Tray) showWindow() {
 // quit 请求真正关闭窗口。
 func (t *Tray) quit() {
 	if t.quitting != nil {
-		*t.quitting = true
+		t.quitting.Store(true)
 	}
 	t.Destroy()
 	if t.win != nil {
@@ -185,6 +199,10 @@ func (t *Tray) quit() {
 
 // statusText 生成菜单与提示文字中的连接状态描述。
 func statusText(snap app.Snapshot) string {
+	return statusTextIn("", snap)
+}
+
+func statusTextIn(lang string, snap app.Snapshot) string {
 	switch snap.Phase {
 	case app.PhaseConnected:
 		name := snap.Active
@@ -195,20 +213,20 @@ func statusText(snap app.Snapshot) string {
 			}
 		}
 		if name == "" {
-			return "已连接"
+			return locales.Translate(lang, "已连接")
 		}
-		return "已连接 · " + name
+		return locales.Translate(lang, "已连接") + " · " + name
 	case app.PhaseConnecting:
-		return "连接中…"
+		return locales.Translate(lang, "连接中…")
 	case app.PhaseDisconnecting:
-		return "断开中…"
+		return locales.Translate(lang, "断开中…")
 	case app.PhaseFailed:
 		if snap.Problem != nil {
-			return "失败：" + snap.Problem.Message
+			return locales.Translate(lang, "失败：") + locales.Translate(lang, snap.Problem.Message)
 		}
-		return "连接失败"
+		return locales.Translate(lang, "连接失败")
 	default:
-		return "未连接"
+		return locales.Translate(lang, "未连接")
 	}
 }
 
@@ -225,13 +243,12 @@ func toggleText(snap app.Snapshot) string {
 }
 
 // setLabel 仅在文字变化时重命名菜单项。
-func setLabel(item *mygo.MenuItem, label string) {
+func setLabel(item *mygo.MenuItem, label string) bool {
 	if item == nil || item.Label == label {
-		return
+		return false
 	}
-	// MenuItem 没有 SetLabel，因此直接写字段并由托盘重建菜单。MyGO 对
-	// 结构性变化的建议就是重建，文字变化也属于此类。
 	item.Label = label
+	return true
 }
 
 // readIcon 读取一个内嵌图标。
