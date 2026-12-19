@@ -58,9 +58,7 @@ func (r *Root) updateSettingsSection(c *ui.Context, snap app.Snapshot) {
 	status, colour := updateStatus(c, snap.Update)
 	settingsCard(c, "download", "软件更新", nil, func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Box(c).Size(40, 40).Shrink(0).Radius(11).Center().Background(t.Accent).Children(func() {
-				ui.Icon(c, lucide.Shield()).Size(20, 20).TextColor(t.AccentText)
-			})
+			brandIcon(c, 40)
 			ui.Column(c).Grow(1).Basis(220).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, "vRay "+appVersion()).Bold().FontSize(15.5)

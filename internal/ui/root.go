@@ -348,9 +348,7 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 		DragWindow().
 		Children(func() {
 			ui.Row(c).Padding(0, t.Space(3)).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(19, 19).Radius(5).Center().Background(t.Accent).Children(func() {
-					ui.Icon(c, lucide.Shield()).Size(11, 11).TextColor(t.AccentText)
-				})
+				brandIcon(c, 19)
 				ui.Text(c, "vRay").Bold()
 			})
 			ui.Spacer(c)
@@ -767,7 +765,7 @@ func (r *Root) sidebar(c *ui.Context, snap app.Snapshot) {
 
 			if r.navCollapsed {
 				ui.Row(c).FillWidth().Padding(6, 0).Center().Children(func() {
-					ui.Icon(c, lucide.Shield()).Size(15, 15).TextColor(t.Accent)
+					brandIcon(c, 18)
 				})
 			} else {
 				ui.Column(c).FillWidth().Padding(8, 9).Gap(4).Radius(10).

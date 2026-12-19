@@ -2,7 +2,27 @@ package ui
 
 import (
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func TestBrandAppIconRenders(t *testing.T) {
+	if brandAppIcon == nil {
+		t.Fatal("brandAppIcon is nil")
+	}
+	if unsupported := brandAppIcon.Unsupported(); len(unsupported) > 0 {
+		t.Fatalf("brandAppIcon uses unsupported SVG features: %v", unsupported)
+	}
+	tester := ui.NewTester(func(ctx *ui.Context) {
+		ui.Row(ctx).Fill().Center().Children(func() {
+			brandIcon(ctx, 40)
+		})
+	}, 64, 64)
+	tester.Frame()
+	if tester.Image() == nil || !hasInk(tester.Image()) {
+		t.Fatal("brandIcon drew nothing")
+	}
+}
 
 // 全应用使用的 Cyenoch/mygoicons/lucide 图标必须全部非空并可解析。
 func TestUsedIconsExist(t *testing.T) {

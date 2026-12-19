@@ -1,9 +1,4 @@
-// icongen 生成 vRay 的应用图标与托盘图标。
-//
-// 所有图标都出自同一套几何定义（圆角方形 + 粗笔 V 形 + 状态色），
-// 保证应用图标、任务栏图标和托盘四态图标视觉一致。
-// 以 4×4 超采样渲染，缩小后边缘平滑，无需外部依赖。
-//
+// icongen 生成 vRay 的应用图标与系统托盘图标。
 // 用法：go run ./tools/icongen -out <仓库根目录>
 package main
 
@@ -16,32 +11,126 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 )
 
-// supersample 是每条边的采样倍数，16 个子采样点足以消除锯齿。
 const supersample = 4
 
-// rgb 构造一个不透明的颜色。
-func rgb(r, g, b uint8) color.RGBA {
-	return color.RGBA{R: r, G: g, B: b, A: 255}
+type linearColor struct {
+	red, green, blue float64
 }
 
-// palette 是一个图标使用的渐变端点与前景色。
+type vec2 struct {
+	px, py float64
+}
+
 type palette struct {
-	from, to color.RGBA
-	mark     color.RGBA
+	bgTopLeft     linearColor
+	bgMid         linearColor
+	bgBottomRight linearColor
+	tipGlow       linearColor
+	shadow        linearColor
+	facetStart    linearColor
+	facetEnd      linearColor
+	crease        linearColor
+	wingBase      linearColor
+	wingTip       linearColor
+	rimTop        linearColor
+	rimBottom     linearColor
+}
+
+type badgeOptions struct {
+	halfExtent float64
+	template   bool
 }
 
 var (
-	// 应用与品牌托盘：深空蓝到天蓝的对角渐变，白色标记。
-	brandPal = palette{from: rgb(30, 58, 158), to: rgb(14, 165, 233), mark: rgb(255, 255, 255)}
-	// 四种运行状态：灰（未连接）、绿（已连接）、琥珀（连接中）、红（失败）。
-	idlePal     = palette{from: rgb(71, 85, 105), to: rgb(100, 116, 139), mark: rgb(255, 255, 255)}
-	activePal   = palette{from: rgb(21, 128, 61), to: rgb(34, 197, 94), mark: rgb(255, 255, 255)}
-	startingPal = palette{from: rgb(217, 119, 6), to: rgb(245, 158, 11), mark: rgb(255, 255, 255)}
-	failedPal   = palette{from: rgb(220, 38, 38), to: rgb(239, 68, 68), mark: rgb(255, 255, 255)}
-	// macOS 模板托盘：纯黑形状，系统负责随菜单栏着色。
-	templatePal = palette{from: rgb(0, 0, 0), to: rgb(0, 0, 0), mark: rgb(0, 0, 0)}
+	brandPal = palette{
+		bgTopLeft:     srgbHex(56, 138, 255),
+		bgMid:         srgbHex(34, 92, 232),
+		bgBottomRight: srgbHex(15, 31, 84),
+		tipGlow:       srgbHex(56, 217, 248),
+		shadow:        srgbHex(6, 15, 48),
+		facetStart:    srgbHex(56, 189, 248),
+		facetEnd:      srgbHex(165, 243, 252),
+		crease:        srgbHex(14, 116, 190),
+		wingBase:      srgbHex(232, 242, 255),
+		wingTip:       srgbHex(255, 255, 255),
+		rimTop:        srgbHex(255, 255, 255),
+		rimBottom:     srgbHex(125, 211, 252),
+	}
+	idlePal = palette{
+		bgTopLeft:     srgbHex(123, 139, 161),
+		bgMid:         srgbHex(82, 96, 117),
+		bgBottomRight: srgbHex(37, 48, 65),
+		tipGlow:       srgbHex(148, 163, 184),
+		shadow:        srgbHex(15, 23, 42),
+		facetStart:    srgbHex(148, 163, 184),
+		facetEnd:      srgbHex(226, 232, 240),
+		crease:        srgbHex(51, 65, 85),
+		wingBase:      srgbHex(241, 245, 249),
+		wingTip:       srgbHex(255, 255, 255),
+		rimTop:        srgbHex(255, 255, 255),
+		rimBottom:     srgbHex(203, 213, 225),
+	}
+	activePal = palette{
+		bgTopLeft:     srgbHex(52, 211, 153),
+		bgMid:         srgbHex(16, 185, 129),
+		bgBottomRight: srgbHex(6, 95, 70),
+		tipGlow:       srgbHex(110, 231, 183),
+		shadow:        srgbHex(2, 44, 34),
+		facetStart:    srgbHex(110, 231, 183),
+		facetEnd:      srgbHex(209, 250, 229),
+		crease:        srgbHex(4, 120, 87),
+		wingBase:      srgbHex(236, 253, 245),
+		wingTip:       srgbHex(255, 255, 255),
+		rimTop:        srgbHex(255, 255, 255),
+		rimBottom:     srgbHex(167, 243, 208),
+	}
+	startingPal = palette{
+		bgTopLeft:     srgbHex(251, 191, 36),
+		bgMid:         srgbHex(245, 158, 11),
+		bgBottomRight: srgbHex(146, 64, 14),
+		tipGlow:       srgbHex(253, 230, 138),
+		shadow:        srgbHex(69, 26, 3),
+		facetStart:    srgbHex(252, 211, 77),
+		facetEnd:      srgbHex(254, 243, 199),
+		crease:        srgbHex(180, 83, 9),
+		wingBase:      srgbHex(255, 251, 235),
+		wingTip:       srgbHex(255, 255, 255),
+		rimTop:        srgbHex(255, 255, 255),
+		rimBottom:     srgbHex(253, 230, 138),
+	}
+	failedPal = palette{
+		bgTopLeft:     srgbHex(248, 113, 113),
+		bgMid:         srgbHex(239, 68, 68),
+		bgBottomRight: srgbHex(127, 29, 29),
+		tipGlow:       srgbHex(252, 165, 165),
+		shadow:        srgbHex(69, 10, 10),
+		facetStart:    srgbHex(252, 165, 165),
+		facetEnd:      srgbHex(254, 226, 226),
+		crease:        srgbHex(185, 28, 28),
+		wingBase:      srgbHex(254, 242, 242),
+		wingTip:       srgbHex(255, 255, 255),
+		rimTop:        srgbHex(255, 255, 255),
+		rimBottom:     srgbHex(254, 202, 202),
+	}
+
+	aeroMainWing = []vec2{
+		{0.208, 0.330},
+		{0.352, 0.330},
+		{0.474, 0.548},
+		{0.680, 0.242},
+		{0.806, 0.208},
+		{0.478, 0.772},
+	}
+	aeroFacet = []vec2{
+		{0.474, 0.548},
+		{0.806, 0.208},
+		{0.625, 0.618},
+		{0.478, 0.772},
+	}
 )
 
 func main() {
@@ -49,31 +138,22 @@ func main() {
 	flag.Parse()
 	root := *out
 
-	// 应用图标：1024²，圆角方形 + V 形 + 顶点光点 + 左上高光。
 	if err := writeIcon(filepath.Join(root, "resources", "icon.png"), 1024, brandPal, badgeOptions{
-		radius:  0.225,
-		stroke:  0.085,
-		highlit: true,
-		dot:     true,
+		halfExtent: 0.472,
 	}); err != nil {
 		exit(err)
 	}
-	// Windows/Linux 彩色托盘图标：与品牌一致。
 	if err := writeIcon(filepath.Join(root, "resources", "tray.png"), 32, brandPal, badgeOptions{
-		radius: 0.24,
-		stroke: 0.13,
+		halfExtent: 0.488,
 	}); err != nil {
 		exit(err)
 	}
-	// macOS 模板托盘：黑色轮廓 + 黑色 V。
-	if err := writeIcon(filepath.Join(root, "resources", "tray-template.png"), 32, templatePal, badgeOptions{
-		radius:  0.24,
-		stroke:  0.13,
-		outline: true,
+	if err := writeIcon(filepath.Join(root, "resources", "tray-template.png"), 32, palette{}, badgeOptions{
+		halfExtent: 0.488,
+		template:   true,
 	}); err != nil {
 		exit(err)
 	}
-	// 托盘四态。
 	states := []struct {
 		name string
 		pal  palette
@@ -83,11 +163,10 @@ func main() {
 		{"tray-starting", startingPal},
 		{"tray-failed", failedPal},
 	}
-	for _, st := range states {
-		path := filepath.Join(root, "internal", "shell", "icons", st.name+".png")
-		if err := writeIcon(path, 32, st.pal, badgeOptions{
-			radius: 0.24,
-			stroke: 0.13,
+	for _, state := range states {
+		path := filepath.Join(root, "internal", "shell", "icons", state.name+".png")
+		if err := writeIcon(path, 32, state.pal, badgeOptions{
+			halfExtent: 0.488,
 		}); err != nil {
 			exit(err)
 		}
@@ -100,158 +179,277 @@ func exit(err error) {
 	os.Exit(1)
 }
 
-// badgeOptions 描述一枚徽章图标的几何参数，比例均为边长的占比。
-type badgeOptions struct {
-	radius  float64 // 圆角半径占比
-	stroke  float64 // V 形笔画宽度占比
-	dot     bool    // 是否绘制顶点光点
-	highlit bool    // 是否绘制左上高光斜带
-	outline bool    // 只描边不填充（macOS 模板图标）
-}
-
-// writeIcon 渲染一枚图标并写为 PNG。
 func writeIcon(path string, size int, pal palette, opts badgeOptions) error {
 	img := renderBadge(size, pal, opts)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	file, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return png.Encode(f, img)
+	defer file.Close()
+	encoder := png.Encoder{CompressionLevel: png.BestCompression}
+	return encoder.Encode(file, img)
 }
 
-// renderBadge 以超采样渲染徽章：圆角渐变底 + 白色 V 形标记。
-func renderBadge(size int, pal palette, opts badgeOptions) *image.RGBA {
-	out := image.NewRGBA(image.Rect(0, 0, size, size))
+func renderBadge(size int, pal palette, opts badgeOptions) *image.NRGBA {
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	fsize := float64(size)
+	workers := runtime.NumCPU()
+	rowsPerWorker := (size + workers - 1) / workers
+	var waitGroup sync.WaitGroup
 
-	// V 形的两条骨架：左上臂、右下顶点、右上臂。
-	armY, midY, topInset := 0.27, 0.72, 0.20
-	left := pt{topInset, armY}
-	apex := pt{0.5, midY}
-	right := pt{1 - topInset, armY}
-	half := opts.stroke / 2
-
-	// 顶点光点：位于 V 形开口的中央上方，像一颗信号源。
-	dotC := pt{0.5, 0.40}
-	dotR := opts.stroke * 0.62
-
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			// 在输出像素内取 4×4 个子采样，统计覆盖并混合颜色。
-			var accR, accG, accB, accA float64
-			for sy := 0; sy < supersample; sy++ {
-				for sx := 0; sx < supersample; sx++ {
-					u := (float64(x) + (float64(sx)+0.5)/supersample) / float64(size)
-					v := (float64(y) + (float64(sy)+0.5)/supersample) / float64(size)
-					c, a := shade(u, v, pal, opts, left, apex, right, half, dotC, dotR)
-					accR += float64(c.R) * a
-					accG += float64(c.G) * a
-					accB += float64(c.B) * a
-					accA += a
+	for worker := 0; worker < workers; worker++ {
+		rowStart := worker * rowsPerWorker
+		rowEnd := min(size, rowStart+rowsPerWorker)
+		if rowStart >= rowEnd {
+			continue
+		}
+		waitGroup.Add(1)
+		go func(startY, endY int) {
+			defer waitGroup.Done()
+			invSample := 1.0 / float64(supersample)
+			sampleCount := float64(supersample * supersample)
+			for row := startY; row < endY; row++ {
+				for colIdx := 0; colIdx < size; colIdx++ {
+					var accR, accG, accB, accA float64
+					for subY := 0; subY < supersample; subY++ {
+						for subX := 0; subX < supersample; subX++ {
+							coordU := (float64(colIdx) + (float64(subX)+0.5)*invSample) / fsize
+							coordV := (float64(row) + (float64(subY)+0.5)*invSample) / fsize
+							sampleCol, sampleAlpha := shadeSample(coordU, coordV, fsize, pal, opts)
+							accR += sampleCol.red * sampleAlpha
+							accG += sampleCol.green * sampleAlpha
+							accB += sampleCol.blue * sampleAlpha
+							accA += sampleAlpha
+						}
+					}
+					alpha := clamp01(accA / sampleCount)
+					if alpha <= 1e-5 {
+						continue
+					}
+					out.SetNRGBA(colIdx, row, color.NRGBA{
+						R: uint8(math.Round(linearToSRGB(accR/accA) * 255)),
+						G: uint8(math.Round(linearToSRGB(accG/accA) * 255)),
+						B: uint8(math.Round(linearToSRGB(accB/accA) * 255)),
+						A: uint8(math.Round(alpha * 255)),
+					})
 				}
 			}
-			n := float64(supersample * supersample)
-			if accA == 0 {
-				continue
-			}
-			out.SetRGBA(x, y, color.RGBA{
-				R: uint8(math.Round(accR / accA)),
-				G: uint8(math.Round(accG / accA)),
-				B: uint8(math.Round(accB / accA)),
-				A: uint8(math.Round(accA / n * 255)),
-			})
-		}
+		}(rowStart, rowEnd)
 	}
+	waitGroup.Wait()
 	return out
 }
 
-// shade 返回子采样点 (u,v) 处的颜色与覆盖率（0 到 1）。
-//
-// 内部使用以中心为原点的 [-0.5,0.5] 坐标，便于表达圆角与笔画。
-func shade(u, v float64, pal palette, opts badgeOptions, left, apex, right pt, half float64, dotC pt, dotR float64) (color.RGBA, float64) {
-	x, y := u-0.5, v-0.5
-
-	if !inRoundedRect(x, y, 0.5, opts.radius) {
-		return color.RGBA{}, 0
+func shadeSample(coordU, coordV, size float64, pal palette, opts badgeOptions) (linearColor, float64) {
+	centered := vec2{coordU - 0.5, coordV - 0.5}
+	scale := opts.halfExtent / 0.472
+	scaledCentered := vec2{centered.px / scale, centered.py / scale}
+	distSquircle := sdSquircle(scaledCentered, 0.472, 4.8) * scale
+	tileAlpha := coverageAA(distSquircle, size)
+	if tileAlpha <= 0 {
+		return linearColor{}, 0
 	}
-	if opts.outline {
-		// 模板图标：只保留圆角边框，V 形在边框内保持实心。
-		border := 0.07
-		if inRoundedRect(x, y, 0.5-border, opts.radius*0.72) {
-			if distToSeg(x, y, left, apex) <= half || distToSeg(x, y, apex, right) <= half {
-				return pal.mark, 1
-			}
-			return color.RGBA{}, 0
+
+	localUV := vec2{0.5 + scaledCentered.px, 0.5 + scaledCentered.py}
+	cornerRadius := 0.017
+	distMain := (sdPolygon(localUV, aeroMainWing) - cornerRadius) * scale
+	distFacet := (sdPolygon(localUV, aeroFacet) - cornerRadius*0.85) * scale
+
+	if opts.template {
+		borderWidth := 0.062
+		outerAlpha := tileAlpha
+		innerMask := coverageAA(distSquircle+borderWidth, size)
+		ringAlpha := clamp01(outerAlpha - innerMask)
+		mainAlpha := coverageAA(distMain, size)
+		facetAlpha := coverageAA(distFacet, size) * (1.0 - mainAlpha) * 0.46
+		markAlpha := clamp01(mainAlpha + facetAlpha)
+		return linearColor{}, clamp01(math.Max(ringAlpha, markAlpha*outerAlpha))
+	}
+
+	diag := clamp01((localUV.px*0.58 + localUV.py*0.72) / 1.30)
+	bg := mixLinear(pal.bgTopLeft, pal.bgMid, smoothstep(0.0, 0.52, diag))
+	bg = mixLinear(bg, pal.bgBottomRight, smoothstep(0.42, 1.0, diag))
+
+	tipDist := hypotVec(vec2{localUV.px - 0.76, localUV.py - 0.22})
+	bg = addLinear(bg, pal.tipGlow, 0.26*math.Exp(-tipDist*tipDist/(2*0.28*0.28)))
+
+	shadowPos := vec2{localUV.px - 0.004, localUV.py - 0.026}
+	distShadow := smoothMin(
+		sdPolygon(shadowPos, aeroMainWing)-cornerRadius,
+		sdPolygon(shadowPos, aeroFacet)-cornerRadius*0.85,
+		0.015,
+	)
+	shadowFactor := math.Exp(-math.Pow(math.Max(distShadow, 0)/0.050, 1.6))
+	bg = mixLinear(bg, pal.shadow, 0.44*shadowFactor)
+
+	alphaFacet := coverageAA(distFacet, size)
+	if alphaFacet > 0 {
+		facetT := clamp01((0.78 - localUV.py) / 0.56)
+		facetCol := mixLinear(pal.facetStart, pal.facetEnd, facetT)
+		seam := math.Exp(-math.Pow(math.Max(distMain/scale, 0)/0.028, 1.4))
+		facetCol = mixLinear(facetCol, pal.crease, 0.48*seam)
+		bg = blendOver(bg, facetCol, alphaFacet*0.78)
+	}
+
+	alphaMain := coverageAA(distMain, size)
+	if alphaMain > 0 {
+		wingT := clamp01((0.76 - localUV.py) / 0.55)
+		wingCol := mixLinear(pal.wingBase, pal.wingTip, smoothstep(0.0, 0.65, wingT))
+		inwardMain := -distMain
+		rimWidth := math.Max(1.3/1024.0, 0.9/size)
+		if inwardMain > 0 && inwardMain < rimWidth*2.4 {
+			profile := math.Exp(-math.Pow((inwardMain-rimWidth*0.5)/(rimWidth*0.55), 2))
+			wingCol = blendOver(wingCol, pal.wingTip, profile*0.60)
 		}
-		return pal.mark, 1
+		bg = blendOver(bg, wingCol, alphaMain)
 	}
 
-	// 底色：沿对角线插值的渐变。
-	base := lerp(pal.from, pal.to, clamp01((u+v)/2))
+	bg = applyGlassRim(bg, scaledCentered, distSquircle, size, pal.rimTop, pal.rimBottom, 0.36, 0.20)
+	return bg, tileAlpha
+}
 
-	// V 形标记：两条粗线段的并集，笔画端点自然圆头。
-	if distToSeg(x, y, left, apex) <= half || distToSeg(x, y, apex, right) <= half {
-		return pal.mark, 1
+func applyGlassRim(base linearColor, pos vec2, distSquircle, size float64, topCol, bottomCol linearColor, topStrength, bottomStrength float64) linearColor {
+	rimWidth := math.Max(1.8/1024.0, 1.0/size)
+	inward := -distSquircle
+	if inward > 0 && inward < rimWidth*3.0 {
+		profile := math.Exp(-math.Pow((inward-rimWidth*0.55)/(rimWidth*0.55), 2.0))
+		dirTop := clamp01((-pos.px*0.45 - pos.py*0.85 + 0.35) / 0.85)
+		dirBottom := clamp01((pos.px*0.35 + pos.py*0.85 - 0.15) / 0.85)
+		base = blendOver(base, topCol, profile*dirTop*topStrength)
+		base = blendOver(base, bottomCol, profile*dirBottom*bottomStrength)
 	}
-	if opts.dot && dist(x, y, dotC) <= dotR {
-		return pal.mark, 1
+	return base
+}
+
+func sdSquircle(pos vec2, halfExtent, exponent float64) float64 {
+	absX := math.Abs(pos.px)
+	absY := math.Abs(pos.py)
+	if absX < 1e-7 && absY < 1e-7 {
+		return -halfExtent
 	}
-	if opts.highlit {
-		// 左上高光：一条柔和的斜向亮带，增加体积感。
-		band := (x + y*0.6 + 0.5) / 1.1
-		if band > 0.18 && band < 0.30 {
-			k := 1 - math.Abs((band-0.24)/0.06)
-			return lerp(base, rgb(255, 255, 255), 0.10*k), 1
+	powX := math.Pow(absX, exponent)
+	powY := math.Pow(absY, exponent)
+	sumPow := powX + powY
+	radius := math.Pow(sumPow, 1.0/exponent)
+	gradX := math.Pow(absX, exponent-1)
+	gradY := math.Pow(absY, exponent-1)
+	grad := math.Hypot(gradX, gradY) / math.Pow(sumPow, 1.0-1.0/exponent)
+	if grad < 1e-7 {
+		return radius - halfExtent
+	}
+	return (radius - halfExtent) / grad
+}
+
+func sdPolygon(pos vec2, vertices []vec2) float64 {
+	count := len(vertices)
+	firstDelta := subVec(pos, vertices[0])
+	minDistSq := dotVec(firstDelta, firstDelta)
+	sign := 1.0
+	prevIdx := count - 1
+	for idx := 0; idx < count; idx++ {
+		edge := subVec(vertices[prevIdx], vertices[idx])
+		rel := subVec(pos, vertices[idx])
+		edgeLenSq := dotVec(edge, edge)
+		var proj float64
+		if edgeLenSq > 0 {
+			proj = clamp01(dotVec(rel, edge) / edgeLenSq)
 		}
+		closest := subVec(rel, mulVec(edge, proj))
+		distSq := dotVec(closest, closest)
+		if distSq < minDistSq {
+			minDistSq = distSq
+		}
+		cond1 := pos.py >= vertices[idx].py
+		cond2 := pos.py < vertices[prevIdx].py
+		cond3 := edge.px*rel.py > edge.py*rel.px
+		if (cond1 && cond2 && cond3) || (!cond1 && !cond2 && !cond3) {
+			sign = -sign
+		}
+		prevIdx = idx
 	}
-	return base, 1
+	return sign * math.Sqrt(minDistSq)
 }
 
-// pt 是单位坐标系（0 到 1）中的一个点。
-type pt struct{ x, y float64 }
-
-// dist 返回 (x,y) 到单位坐标点 p 的距离。
-func dist(x, y float64, p pt) float64 {
-	return math.Hypot(x-(p.x-0.5), y-(p.y-0.5))
+func coverageAA(dist, size float64) float64 {
+	return smoothstep(0.65, -0.65, dist*size)
 }
 
-// distToSeg 返回点到线段 ab 的最短距离。
-func distToSeg(x, y float64, a, b pt) float64 {
-	ax, ay := a.x-0.5, a.y-0.5
-	bx, by := b.x-0.5, b.y-0.5
-	dx, dy := bx-ax, by-ay
-	ll := dx*dx + dy*dy
-	if ll == 0 {
-		return math.Hypot(x-ax, y-ay)
+func smoothMin(valA, valB, radius float64) float64 {
+	if radius <= 0 {
+		return math.Min(valA, valB)
 	}
-	t := clamp01(((x-ax)*dx + (y-ay)*dy) / ll)
-	return math.Hypot(x-(ax+t*dx), y-(ay+t*dy))
+	factor := math.Max(radius-math.Abs(valA-valB), 0.0) / radius
+	return math.Min(valA, valB) - factor*factor*radius*0.25
 }
 
-// inRoundedRect 判断点是否在以原点为中心、半边长为 h、圆角半径为 r 的圆角方形内。
-func inRoundedRect(x, y, h, r float64) bool {
-	ax, ay := math.Abs(x), math.Abs(y)
-	if ax <= h-r || ay <= h-r {
-		return ax <= h && ay <= h
+func smoothstep(edge0, edge1, val float64) float64 {
+	if edge0 == edge1 {
+		if val < edge0 {
+			return 0
+		}
+		return 1
 	}
-	dx, dy := ax-(h-r), ay-(h-r)
-	return dx*dx+dy*dy <= r*r
+	factor := clamp01((val - edge0) / (edge1 - edge0))
+	return factor * factor * (3 - 2*factor)
 }
 
-// lerp 在两个颜色之间按 t 插值。
-func lerp(a, b color.RGBA, t float64) color.RGBA {
-	return color.RGBA{
-		R: uint8(float64(a.R) + (float64(b.R)-float64(a.R))*t),
-		G: uint8(float64(a.G) + (float64(b.G)-float64(a.G))*t),
-		B: uint8(float64(a.B) + (float64(b.B)-float64(a.B))*t),
-		A: 255,
+func srgbToLinear(channel float64) float64 {
+	if channel <= 0.04045 {
+		return channel / 12.92
+	}
+	return math.Pow((channel+0.055)/1.055, 2.4)
+}
+
+func linearToSRGB(channel float64) float64 {
+	channel = clamp01(channel)
+	if channel <= 0.0031308 {
+		return channel * 12.92
+	}
+	return 1.055*math.Pow(channel, 1.0/2.4) - 0.055
+}
+
+func srgbHex(red, green, blue uint8) linearColor {
+	return linearColor{
+		red:   srgbToLinear(float64(red) / 255.0),
+		green: srgbToLinear(float64(green) / 255.0),
+		blue:  srgbToLinear(float64(blue) / 255.0),
 	}
 }
 
-// clamp01 把数值限制在 [0,1]。
-func clamp01(t float64) float64 {
-	return math.Max(0, math.Min(1, t))
+func mixLinear(colorA, colorB linearColor, factor float64) linearColor {
+	factor = clamp01(factor)
+	return linearColor{
+		red:   colorA.red + (colorB.red-colorA.red)*factor,
+		green: colorA.green + (colorB.green-colorA.green)*factor,
+		blue:  colorA.blue + (colorB.blue-colorA.blue)*factor,
+	}
+}
+
+func addLinear(base, glow linearColor, scale float64) linearColor {
+	return linearColor{
+		red:   base.red + glow.red*scale,
+		green: base.green + glow.green*scale,
+		blue:  base.blue + glow.blue*scale,
+	}
+}
+
+func blendOver(dst, src linearColor, alpha float64) linearColor {
+	alpha = clamp01(alpha)
+	return linearColor{
+		red:   dst.red*(1-alpha) + src.red*alpha,
+		green: dst.green*(1-alpha) + src.green*alpha,
+		blue:  dst.blue*(1-alpha) + src.blue*alpha,
+	}
+}
+
+func subVec(vecA, vecB vec2) vec2          { return vec2{vecA.px - vecB.px, vecA.py - vecB.py} }
+func mulVec(vecA vec2, scale float64) vec2 { return vec2{vecA.px * scale, vecA.py * scale} }
+func dotVec(vecA, vecB vec2) float64       { return vecA.px*vecB.px + vecA.py*vecB.py }
+func hypotVec(vecA vec2) float64           { return math.Hypot(vecA.px, vecA.py) }
+
+func clamp01(val float64) float64 {
+	return math.Max(0, math.Min(1, val))
 }
