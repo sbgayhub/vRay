@@ -113,31 +113,19 @@ func clampMaterialOpacity(v int) int {
 	return max(store.MinMaterialOpacity, min(store.MaxMaterialOpacity, v))
 }
 
-func clampWindowTranslucency(v int) int {
-	return max(store.MinWindowTranslucency, min(store.MaxWindowTranslucency, v))
-}
-
-// WindowOpacityForTranslucency 将整窗通透度百分比（0%–65%）转换为原生窗口不透明度（1.0–0.35）。
-func WindowOpacityForTranslucency(translucency int) float64 {
-	return 1.0 - float64(clampWindowTranslucency(translucency))/100.0
-}
-
-func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, string, string, int, int) {
+func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, string, string, int) {
 	preference, material, accent := snap.Settings.Theme, snap.Settings.Material, snap.Settings.Accent
 	opacity := snap.Settings.MaterialOpacity
-	winTrans := snap.Settings.WindowTranslucency
 	if r.lookOpen {
 		preference, material, accent = r.lookTheme, r.lookMaterial, r.lookAccent
 		if r.lookOpacity > 0 {
 			opacity = r.lookOpacity
 		}
-		winTrans = r.lookWinTranslucency
 	}
 	if preference == "" {
 		preference = "system"
 	}
 	opacity = clampMaterialOpacity(opacity)
-	winTrans = clampWindowTranslucency(winTrans)
 	t := viewTheme(c.Theme(), preference)
 	if len(accent) == 7 && accent[0] == '#' {
 		applyAccent(&t, ui.Hex(accent), ui.RGB(255, 255, 255))
@@ -149,7 +137,6 @@ func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, stri
 		t.ScrollbarWidth = overlayScrollbarWidth
 		t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 		material = "none"
-		winTrans = 0
 	}
 	if r.win != nil {
 		prefs := mygo.Theme.Preferences()
@@ -158,18 +145,16 @@ func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, stri
 			t.ScrollbarWidth = overlayScrollbarWidth
 			t.Scrollbar = scrollbarColor(t.Dark, r.scrollbarAlpha(c))
 			material = "none"
-			winTrans = 0
 		}
 		if prefs.ReduceTransparency {
 			material = "none"
-			winTrans = 0
 		}
 	}
-	return t, preference, material, opacity, winTrans
+	return t, preference, material, opacity
 }
 
 func (r *Root) applyAppearance(c *ui.Context, snap app.Snapshot) {
-	t, preference, material, opacity, winTrans := r.appearanceTheme(c, snap)
+	t, preference, material, opacity := r.appearanceTheme(c, snap)
 	if r.win != nil {
 		if r.appearance != preference {
 			r.appearance = preference
@@ -178,10 +163,6 @@ func (r *Root) applyAppearance(c *ui.Context, snap app.Snapshot) {
 		if r.material != material {
 			r.material = material
 			r.win.SetVibrancy(materialFor(material))
-		}
-		if r.windowTranslucency != winTrans {
-			r.windowTranslucency = winTrans
-			r.win.SetOpacity(WindowOpacityForTranslucency(winTrans))
 		}
 	}
 	r.materialVisible = materialFor(material) != mygo.VibrancyNone && c.Vibrancy()

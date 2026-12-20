@@ -31,11 +31,6 @@ const (
 	MinMaterialOpacity     = 15
 	MaxMaterialOpacity     = 88
 
-	// 整窗通透度百分比范围（0% 表示整窗 100% 不透明，65% 表示整窗保留 35% 最低可见不透明度）。
-	DefaultWindowTranslucency = 0
-	MinWindowTranslucency     = 0
-	MaxWindowTranslucency     = 65
-
 	// 单个节点保留的最近延迟探测样本上限。
 	MaxLatencyHistory = 10
 
@@ -132,7 +127,6 @@ type Settings struct {
 	Theme                  string            `json:"theme,omitempty"`    // 主题：system | light | dark
 	Material               string            `json:"material,omitempty"` // 材质：none | mica | micaAlt | acrylic | liquidGlass
 	MaterialOpacity        int               `json:"materialOpacity,omitempty"`
-	WindowTranslucency     int               `json:"windowTranslucency,omitempty"`
 	SceneRoutes            map[string]string `json:"sceneRoutes,omitempty"` // 场景出口分流：ai | streaming | dev | social -> follow | direct | block | policy:<id> | node:<id>
 	Mode                   string            `json:"mode"`                  // 模式：system-proxy | local-proxy | tun
 	RoutingMode            string            `json:"routingMode,omitempty"` // 路由：rule | global | direct
@@ -343,11 +337,6 @@ func (f *File) load() (Data, error) {
 		d.Settings.MaterialOpacity = MinMaterialOpacity
 	} else if d.Settings.MaterialOpacity > MaxMaterialOpacity {
 		d.Settings.MaterialOpacity = MaxMaterialOpacity
-	}
-	if d.Settings.WindowTranslucency < MinWindowTranslucency {
-		d.Settings.WindowTranslucency = MinWindowTranslucency
-	} else if d.Settings.WindowTranslucency > MaxWindowTranslucency {
-		d.Settings.WindowTranslucency = MaxWindowTranslucency
 	}
 	if d.Settings.RoutingMode == "" {
 		d.Settings.RoutingMode = "rule"

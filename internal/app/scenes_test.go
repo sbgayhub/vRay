@@ -128,11 +128,11 @@ func TestSceneRoutingAndCreateAndBindPolicy(t *testing.T) {
 		t.Fatalf("CompileSceneRules count = %d, want 3 (ai, streaming, dev)", len(compiled))
 	}
 
-	// 验证整窗通透度与控件通透度独立保存
-	<-svc.SaveAppearanceFull("dark", "acrylic", "#2563eb", 78, 25)
+	// 验证控件通透度保存
+	<-svc.SaveAppearanceWithOpacity("dark", "acrylic", "#2563eb", 78)
 	got := svc.State().Snapshot().Settings
-	if got.MaterialOpacity != 78 || got.WindowTranslucency != 25 {
-		t.Fatalf("appearance translucencies = (ctrl=%d, win=%d), want (78, 25)", got.MaterialOpacity, got.WindowTranslucency)
+	if got.MaterialOpacity != 78 {
+		t.Fatalf("appearance MaterialOpacity = %d, want 78", got.MaterialOpacity)
 	}
 }
 

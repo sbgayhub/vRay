@@ -165,7 +165,6 @@ func main() {
 			TitleBarHeight:    36,
 			HideWindowButtons: true,
 			Vibrancy:          mygo.VibrancyMica,
-			Opacity:           vui.WindowOpacityForTranslucency(st.Snapshot().Settings.WindowTranslucency),
 			// 在首个任务栏按钮创建之前设置窗口图标。
 			Hidden:  true,
 			Content: ui.View(root.View),

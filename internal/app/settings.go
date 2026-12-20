@@ -22,7 +22,6 @@ type SettingsView struct {
 	Theme                  string            `json:"theme"`
 	Material               string            `json:"material"`
 	MaterialOpacity        int               `json:"materialOpacity"`
-	WindowTranslucency     int               `json:"windowTranslucency"`
 	SceneRoutes            map[string]string `json:"sceneRoutes,omitempty"`
 	Mode                   string            `json:"mode"`
 	RoutingMode            string            `json:"routingMode"`
@@ -68,7 +67,6 @@ func settingsViewOf(s store.Settings) SettingsView {
 	if opacity <= 0 {
 		opacity = store.DefaultMaterialOpacity
 	}
-	winTrans := max(store.MinWindowTranslucency, min(store.MaxWindowTranslucency, s.WindowTranslucency))
 	var scenes map[string]string
 	if len(s.SceneRoutes) > 0 {
 		scenes = make(map[string]string, len(s.SceneRoutes))
@@ -90,7 +88,6 @@ func settingsViewOf(s store.Settings) SettingsView {
 		Theme:                  s.Theme,
 		Material:               s.Material,
 		MaterialOpacity:        opacity,
-		WindowTranslucency:     winTrans,
 		SceneRoutes:            scenes,
 		Mode:                   s.Mode,
 		RoutingMode:            s.RoutingMode,
@@ -198,10 +195,6 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 			fail("SETTINGS_INVALID", "材质通透度需在 15–88% 之间", nil)
 			return
 		}
-		if v.WindowTranslucency < store.MinWindowTranslucency || v.WindowTranslucency > store.MaxWindowTranslucency {
-			fail("SETTINGS_INVALID", "窗口通透度需在 0–65% 之间", nil)
-			return
-		}
 		switch v.Theme {
 		case "system", "light", "dark":
 		default:
@@ -220,9 +213,6 @@ func (s *Service) SaveSettings(v SettingsView) <-chan struct{} {
 		next.Theme = v.Theme
 		next.Material = v.Material
 		next.MaterialOpacity = v.MaterialOpacity
-		if v.WindowTranslucency > 0 {
-			next.WindowTranslucency = v.WindowTranslucency
-		}
 		next.Mode = v.Mode
 		next.MixedPort = v.MixedPort
 		next.LogLevel = v.LogLevel

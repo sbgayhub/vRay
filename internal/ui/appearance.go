@@ -57,9 +57,6 @@ func (r *Root) initAppearanceDraft(settings app.SettingsView) {
 	r.lookMaterial = normalizeMaterialForOS(runtime.GOOS, settings.Material)
 	r.lookOpacity = clampMaterialOpacity(settings.MaterialOpacity)
 	r.lookOpacityF = float64(r.lookOpacity)
-	r.lookWinTranslucency = clampWindowTranslucency(settings.WindowTranslucency)
-	r.lookWinTranslucencyF = float64(r.lookWinTranslucency)
-	r.lookWinInit = true
 	r.lookAccent = settings.Accent
 	if r.lookAccent == "" {
 		r.lookAccent = "system"
@@ -84,13 +81,6 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 		r.lookOpacityF = float64(r.lookOpacity)
 	} else if r.lookOpacityF < float64(store.MinMaterialOpacity) || r.lookOpacityF > float64(store.MaxMaterialOpacity) {
 		r.lookOpacityF = float64(r.lookOpacity)
-	}
-	if !r.lookWinInit {
-		r.lookWinTranslucency = clampWindowTranslucency(snap.Settings.WindowTranslucency)
-		r.lookWinTranslucencyF = float64(r.lookWinTranslucency)
-		r.lookWinInit = true
-	} else if r.lookWinTranslucencyF < float64(store.MinWindowTranslucency) || r.lookWinTranslucencyF > float64(store.MaxWindowTranslucency) {
-		r.lookWinTranslucencyF = float64(r.lookWinTranslucency)
 	}
 	if r.lookAccent == "" {
 		r.lookAccent = snap.Settings.Accent
@@ -213,45 +203,9 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 					}
 				})
 
-				// 3. 整窗通透度 + 应用内控件通透度双滑块
+				// 3. 应用内控件/面板通透度（有窗口材质时生效）
 				ui.Column(c).FillWidth().Padding(8, 10).Radius(9).
-					Background(t.SurfaceHover.Alpha(0.34)).Border(1, t.Border.Alpha(0.65)).Gap(6).Children(func() {
-					// 3a. 整个应用窗口通透度（纯色与材质模式下均生效）
-					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, lucide.AppWindow()).Size(12.5, 12.5).TextColor(accentInk)
-						ui.Text(c, tr(c, "窗口通透度")).Bold().FontSize(11.5).TextColor(t.TextMuted)
-						ui.Spacer(c)
-						if r.lookWinTranslucency != store.DefaultWindowTranslucency {
-							resetWinBtn := ui.ButtonBase(c).Label(tr(c, "重置窗口通透度")).Height(18).Padding(0, 6).Radius(4).
-								Background(t.SurfaceHover).Center()
-							resetWinBtn.Children(func() {
-								ui.Text(c, tr(c, "默认")).FontSize(10).TextColor(t.TextMuted)
-							})
-							if resetWinBtn.Clicked() {
-								r.lookWinTranslucency = store.DefaultWindowTranslucency
-								r.lookWinTranslucencyF = float64(r.lookWinTranslucency)
-								r.saveLook()
-							}
-						}
-						ui.Text(c, fmt.Sprintf("%d%%", r.lookWinTranslucency)).Bold().FontSize(11.5).
-							FontFeatures("tnum").TextColor(accentInk)
-					})
-					ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "不透")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
-						winSlider := ui.Slider(c, &r.lookWinTranslucencyF, store.MinWindowTranslucency, store.MaxWindowTranslucency).
-							Step(1).Grow(1).Basis(0).Label("窗口通透度")
-						ui.Text(c, tr(c, "通透")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
-						nextWin := clampWindowTranslucency(int(math.Round(r.lookWinTranslucencyF)))
-						if winSlider.Changed() || nextWin != r.lookWinTranslucency {
-							r.lookWinTranslucency = nextWin
-							r.lookWinTranslucencyF = float64(nextWin)
-							r.queueLookSave(c)
-						}
-					})
-
-					ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.5))
-
-					// 3b. 应用内控件/面板通透度（有窗口材质时生效）
+					Background(t.SurfaceHover.Alpha(0.34)).Border(1, t.Border.Alpha(0.65)).Gap(5).Children(func() {
 					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 						iconInk := t.TextMuted
 						if materialEnabled {
@@ -373,9 +327,8 @@ func (r *Root) saveLook() {
 	if r.lookSaving != nil {
 		r.lookSaveDirty = true
 	} else {
-		r.lookSaving = r.svc.SaveAppearanceFull(
-			r.lookTheme, r.lookMaterial, r.lookAccent,
-			clampMaterialOpacity(r.lookOpacity), clampWindowTranslucency(r.lookWinTranslucency),
+		r.lookSaving = r.svc.SaveAppearanceWithOpacity(
+			r.lookTheme, r.lookMaterial, r.lookAccent, clampMaterialOpacity(r.lookOpacity),
 		)
 	}
 	if r.win != nil {
@@ -405,9 +358,8 @@ func (r *Root) flushDueLookSave(c *ui.Context) {
 	}
 	r.lookSaveDirty = false
 	r.lookSaveAfter = time.Time{}
-	r.lookSaving = r.svc.SaveAppearanceFull(
-		r.lookTheme, r.lookMaterial, r.lookAccent,
-		clampMaterialOpacity(r.lookOpacity), clampWindowTranslucency(r.lookWinTranslucency),
+	r.lookSaving = r.svc.SaveAppearanceWithOpacity(
+		r.lookTheme, r.lookMaterial, r.lookAccent, clampMaterialOpacity(r.lookOpacity),
 	)
 }
 
@@ -418,9 +370,8 @@ func (r *Root) flushLookSaveImmediate() {
 	r.lookSaveAfter = time.Time{}
 	if r.lookSaving == nil {
 		r.lookSaveDirty = false
-		r.lookSaving = r.svc.SaveAppearanceFull(
-			r.lookTheme, r.lookMaterial, r.lookAccent,
-			clampMaterialOpacity(r.lookOpacity), clampWindowTranslucency(r.lookWinTranslucency),
+		r.lookSaving = r.svc.SaveAppearanceWithOpacity(
+			r.lookTheme, r.lookMaterial, r.lookAccent, clampMaterialOpacity(r.lookOpacity),
 		)
 	}
 }

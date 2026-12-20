@@ -71,7 +71,6 @@ type Root struct {
 	route                               string
 	appearance                          string
 	material                            string
-	windowTranslucency                  int
 	materialVisible                     bool
 	popupHost                           *nativePopup
 	renderingPopup                      bool
@@ -80,9 +79,6 @@ type Root struct {
 	lookTheme, lookMaterial, lookAccent string
 	lookOpacity                         int
 	lookOpacityF                        float64
-	lookWinTranslucency                 int
-	lookWinTranslucencyF                float64
-	lookWinInit                         bool
 	lookSaveDirty                       bool
 	lookSaveAfter                       time.Time
 	lookAnchor                          ui.Element
@@ -179,7 +175,7 @@ type Root struct {
 // NewRoot 返回基于服务的根视图，初始位于首页。
 func NewRoot(svc *app.Service) *Root {
 	r := &Root{
-		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID, nodeSel: -1, chartIndex: -1, windowTranslucency: -1,
+		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID, nodeSel: -1, chartIndex: -1,
 		consentOpen:    svc.State().Snapshot().ConsentRequired,
 		dataRootResult: make(chan dataRootOutcome, 1),
 		pickDirectory:  openDataDirectory,

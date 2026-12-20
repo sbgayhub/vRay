@@ -168,7 +168,7 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 		case "语言设置":
 			width, height = 216, 164
 		case "外观设置":
-			width, height = 304, 476
+			width, height = 304, 416
 		case "场景出口选择":
 			width, height = 336, 420
 		case "节点操作":
@@ -225,7 +225,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 	host.fitContent()
 	snap := r.svc.State().Snapshot()
 	setUILanguage(c, r.activeLanguage(snap))
-	t, _, material, opacity, _ := r.appearanceTheme(c, snap)
+	t, _, material, opacity := r.appearanceTheme(c, snap)
 	if host.window != nil && host.material != material {
 		host.material = material
 		host.window.SetVibrancy(materialFor(material))

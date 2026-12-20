@@ -54,8 +54,6 @@ func lucideSVG(name string) *ui.SVG {
 	switch name {
 	case "activity":
 		return lucide.Activity()
-	case "app-window":
-		return lucide.AppWindow()
 	case "archive", "file-archive":
 		return lucide.FileArchive()
 	case "arrow-down":

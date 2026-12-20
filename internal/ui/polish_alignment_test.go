@@ -114,7 +114,7 @@ func TestPolicyDetailShowsInlineCountryAndStrategyControls(t *testing.T) {
 	_ = store.PolicyGroup{}
 }
 
-// 验证节点列表「最近 10 次」延迟迷你图、「正在用」场景标识，以及规则页「场景出口分流」与双滑块通透度弹窗。
+// 验证节点列表「最近 10 次」延迟迷你图、「正在用」场景标识，以及规则页「场景出口分流」与控件通透度弹窗。
 func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 	r, svc := homeDashboardFixture(t)
 	svc.Prober().OverwriteHistoryForTest(map[string][]int64{
@@ -127,7 +127,7 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 	<-svc.SetSceneOutbound("streaming", "node:p1")
 	<-svc.CreateAndBindScenePolicy("dev", "开发手动选择", "select", "")
 	<-svc.CreateAndBindScenePolicy("default", "全局最低延迟", "url-test", "")
-	<-svc.SaveAppearanceFull("dark", "acrylic", "#2563eb", 80, 20)
+	<-svc.SaveAppearanceWithOpacity("dark", "acrylic", "#2563eb", 80)
 
 	// 1. 节点页包含「最近 10 次」和「正在用」列以及关联场景徽章
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
@@ -160,18 +160,18 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 	}
 	r.scenePickerOpen = false
 
-	// 3. 个性化外观弹窗同时展示「窗口通透度」与「控件通透度」
+	// 3. 个性化外观弹窗仅展示「控件通透度」，不再包含整窗通透度控件
 	if err := tr.Click("外观设置"); err != nil {
 		t.Fatal(err)
 	}
 	tr.Frame()
-	for _, want := range []string{"窗口通透度", "控件通透度", "20%", "80%"} {
+	for _, want := range []string{"控件通透度", "80%"} {
 		if !tr.HasText(want) {
 			t.Fatalf("appearance popover missing %q", want)
 		}
 	}
-	if got := WindowOpacityForTranslucency(20); math.Abs(got-0.80) > 1e-6 {
-		t.Fatalf("WindowOpacityForTranslucency(20) = %v, want 0.80", got)
+	if tr.HasText("窗口通透度") {
+		t.Fatal("appearance popover still renders removed '窗口通透度' control")
 	}
 
 	if dir := os.Getenv("VRAY_FEATURE_PREVIEW"); dir != "" {
@@ -235,7 +235,7 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 		tr.Frame()
 		save("nodes-detail-drawer-dark", tr)
 
-		<-svc.SaveAppearanceFull("light", "none", "#2563eb", 72, 0)
+		<-svc.SaveAppearanceWithOpacity("light", "none", "#2563eb", 72)
 		tr.Frame()
 		save("nodes-detail-drawer-light", tr)
 
@@ -247,11 +247,10 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 		r.lookOpen = true
 		r.lookTheme, r.lookMaterial, r.lookAccent = "dark", "acrylic", "#2563eb"
 		r.lookOpacity, r.lookOpacityF = 78, 78
-		r.lookWinTranslucency, r.lookWinTranslucencyF, r.lookWinInit = 20, 20, true
-		host := &nativePopup{kind: "外观设置", material: "acrylic", height: 476, maxHeight: 650}
-		trPopup := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, 304, 476)
+		host := &nativePopup{kind: "外观设置", material: "acrylic", height: 416, maxHeight: 650}
+		trPopup := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, 304, 416)
 		fitPopupTester(trPopup, host, 304)
-		save("appearance-dual-sliders", trPopup)
+		save("appearance-control-slider", trPopup)
 	}
 }
 
@@ -318,7 +317,7 @@ func TestDevNetMergedLoopbackAndExactEqualCardWidths(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		<-svc.SaveAppearanceFull("dark", "none", "#2563eb", 72, 0)
+		<-svc.SaveAppearanceWithOpacity("dark", "none", "#2563eb", 72)
 		r.settingsF.tab = "devnet"
 		tr.SetSize(1140, 880)
 		tr.Frame()
