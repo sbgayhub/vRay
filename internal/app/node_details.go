@@ -316,6 +316,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 		return info, fmt.Errorf("无法创建 IP 查询")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", subscriptionUserAgent)
 	client, cleanup, err := s.clientForNode(ctx, selected)
 	if err != nil {
 		return info, fmt.Errorf("无法建立节点查询通道，请检查节点配置")
@@ -346,6 +347,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	if err != nil {
 		return info, fmt.Errorf("无法创建备用 IP 查询")
 	}
+	req.Header.Set("User-Agent", subscriptionUserAgent)
 	return s.fetchIPDetails(client, req, info, true)
 }
 

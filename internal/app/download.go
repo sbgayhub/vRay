@@ -201,6 +201,7 @@ func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, 
 	}
 	request.Header.Set("Accept-Encoding", "identity")
 	request.Header.Set("Cache-Control", "no-cache")
+	request.Header.Set("User-Agent", subscriptionUserAgent)
 	response, err := copyClient.Do(request)
 	if err != nil {
 		return result, fmt.Errorf("无法通过此节点下载测速文件")

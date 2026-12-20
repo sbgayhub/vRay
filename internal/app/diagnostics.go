@@ -103,7 +103,7 @@ func (s *Service) DiagnosticReport() diag.Report {
 // Version 是诊断包报告的应用版本。
 //
 // 使用变量而不是常量，发布构建可以通过 -ldflags 设置；默认值与 mygo.json 一致。
-var Version = "0.2.4"
+var Version = "0.2.5"
 
 // listDataFiles 列出数据目录中的内容。
 //

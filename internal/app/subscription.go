@@ -24,7 +24,7 @@ const subscriptionMaxBytes = 8 << 20
 
 // subscriptionUserAgent 是我们声明的客户端标识。部分面板对匿名客户端
 // 返回不同内容或 403。
-const subscriptionUserAgent = "vRay/1.0 (Xray client; Clash.Meta)"
+const subscriptionUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 vRay/0.2.5"
 
 // ImportInput 是导入框收到的内容：粘贴的分享链接、base64 内容，
 // 或需要抓取的订阅 URL。

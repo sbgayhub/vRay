@@ -2496,7 +2496,7 @@
                     </div>
                     <div>
                       <div style="display:flex;align-items:center;gap:8px">
-                        <strong style="font-size:16px">vRay 0.2.4</strong>
+                        <strong style="font-size:16px">vRay 0.2.5</strong>
                         <span class="badge badge-emerald" id="updStatusBadge">已是最新版本</span>
                       </div>
                       <div class="num" style="font-size:11.5px;color:var(--ink-2);margin-top:3px">内嵌 Xray-core 26.10.29 · windows/amd64 · Go 1.27.3</div>
@@ -4627,10 +4627,10 @@
     b.textContent = '正在校验签名清单…';
     b.className = 'badge badge-accent';
     setTimeout(() => {
-      b.textContent = '已是最新版本 v0.2.4';
+      b.textContent = '已是最新版本 v0.2.5';
       b.className = 'badge badge-emerald';
       document.getElementById('updLastCheckText').textContent = '上次检查：刚刚 · GitHub Releases (Ed25519 签名验证通过)';
-      toast('✓ 当前正在使用最新签名版本 v0.2.4');
+      toast('✓ 当前正在使用最新签名版本 v0.2.5');
     }, 500);
   }
   function runSelfCheck() {
