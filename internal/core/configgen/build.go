@@ -3,15 +3,17 @@ package configgen
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 )
 
 // buildOutbounds 依次输出当前节点（作为代理）、其余节点，以及固定的
 // direct、block 与 dns 出站。
 func buildOutbounds(in Input) []outbound {
-	outs := []outbound{buildProxy(TagProxy, in.Active)}
+	outs := []outbound{buildProxy(TagProxy, in.Active, in.Settings)}
 	for i, o := range in.Others {
-		outs = append(outs, buildProxy(fmt.Sprintf("node:%d", i), o))
+		outs = append(outs, buildProxy(fmt.Sprintf("node:%d", i), o, in.Settings))
 	}
 	outs = append(outs,
 		outbound{
@@ -25,7 +27,7 @@ func buildOutbounds(in Input) []outbound {
 			Settings: mustJSON(map[string]any{}),
 		},
 	)
-	if len(in.Settings.DNSServers) > 0 {
+	if len(in.Settings.DNSServers) > 0 || in.Settings.DomesticDNS != "" {
 		outs = append(outs, outbound{
 			Tag:      TagDNS,
 			Protocol: "dns",
@@ -42,19 +44,19 @@ func buildOutbounds(in Input) []outbound {
 // 内核收到未知协议，并以 "failed to load outbound detour config for
 // protocol hysteria2" 失败——看起来像 vRay 的缺陷，而它确实是。
 func xrayProtocol(p string) string {
-	switch p {
+	switch strings.ToLower(p) {
 	case "hysteria2", "hysteria":
 		return "hysteria"
 	default:
-		return p
+		return strings.ToLower(p)
 	}
 }
 
 // buildProxy 把一个节点转换为出站。
-func buildProxy(tag string, o Outbound) outbound {
-	out := outbound{Tag: tag, Protocol: xrayProtocol(o.Protocol), Settings: proxySettings(o)}
+func buildProxy(tag string, o Outbound, set Settings) outbound {
+	out := outbound{Tag: tag, Protocol: xrayProtocol(o.Protocol), Settings: proxySettings(o, set)}
 
-	if ss := streamSettingsFor(o); ss != nil {
+	if ss := streamSettingsFor(o, set); ss != nil {
 		out.StreamSettings = ss
 	}
 	return out
@@ -81,9 +83,23 @@ func multiplexSettings(m *Mux) map[string]any {
 	return cfg
 }
 
+func effectiveMux(o Outbound, set Settings) *Mux {
+	if strings.Contains(strings.ToLower(o.Flow), "xtls-rprx-vision") {
+		return nil
+	}
+	netLower := strings.ToLower(o.Network)
+	if netLower == "xhttp" || netLower == "splithttp" {
+		return nil
+	}
+	if o.Mux != nil {
+		return o.Mux
+	}
+	return set.DefaultMux
+}
+
 // proxySettings 构建协议专属的 `settings` 对象。
-func proxySettings(o Outbound) json.RawMessage {
-	switch o.Protocol {
+func proxySettings(o Outbound, set Settings) json.RawMessage {
+	switch strings.ToLower(o.Protocol) {
 	case "vless":
 		cfg := map[string]any{
 			"address":    o.Address,
@@ -94,7 +110,7 @@ func proxySettings(o Outbound) json.RawMessage {
 		if o.Flow != "" {
 			cfg["flow"] = o.Flow
 		}
-		if mux := multiplexSettings(o.Mux); mux != nil {
+		if mux := multiplexSettings(effectiveMux(o, set)); mux != nil {
 			cfg["multiplex"] = mux
 		}
 		return mustJSON(cfg)
@@ -105,7 +121,7 @@ func proxySettings(o Outbound) json.RawMessage {
 			"id":       o.Secret,
 			"security": "auto",
 		}
-		if mux := multiplexSettings(o.Mux); mux != nil {
+		if mux := multiplexSettings(effectiveMux(o, set)); mux != nil {
 			cfg["multiplex"] = mux
 		}
 		return mustJSON(cfg)
@@ -130,60 +146,339 @@ func proxySettings(o Outbound) json.RawMessage {
 			"address": o.Address,
 			"port":    o.Port,
 		})
+	case "masque":
+		return mustJSON(map[string]any{
+			"address": o.Address,
+			"port":    o.Port,
+		})
+	case "wireguard":
+		peer := map[string]any{
+			"endpoint":  net.JoinHostPort(o.Address, strconv.Itoa(o.Port)),
+			"publicKey": o.PeerPublicKey,
+		}
+		if o.PreSharedKey != "" {
+			peer["preSharedKey"] = o.PreSharedKey
+		}
+		cfg := map[string]any{
+			"secretKey":   o.Secret,
+			"noKernelTun": true,
+			"peers":       []map[string]any{peer},
+		}
+		if len(o.LocalAddress) > 0 {
+			cfg["address"] = o.LocalAddress
+		}
+		if o.MTU > 0 {
+			cfg["mtu"] = o.MTU
+		}
+		if len(o.Reserved) == 3 {
+			cfg["reserved"] = []int{int(o.Reserved[0]), int(o.Reserved[1]), int(o.Reserved[2])}
+		}
+		return mustJSON(cfg)
+	case "socks":
+		cfg := map[string]any{
+			"address": o.Address,
+			"port":    o.Port,
+		}
+		if o.Username != "" {
+			cfg["user"] = o.Username
+			cfg["pass"] = o.Secret
+		}
+		return mustJSON(cfg)
+	case "http":
+		cfg := map[string]any{
+			"address": o.Address,
+			"port":    o.Port,
+		}
+		if o.Username != "" {
+			cfg["user"] = o.Username
+			cfg["pass"] = o.Secret
+		}
+		if len(o.Headers) > 0 {
+			cfg["headers"] = o.Headers
+		}
+		return mustJSON(cfg)
 	default:
 		return mustJSON(map[string]any{})
 	}
 }
 
-// streamSettingsFor 构建传输与安全层；普通无 TLS 的 TCP 返回 nil。
-func streamSettingsFor(o Outbound) *streamSettings {
+func mergeTransportHeaders(global, node map[string]string, isMasque, hasBasicAuth bool) map[string]string {
+	if len(global) == 0 && len(node) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(global)+len(node))
+	add := func(src map[string]string) {
+		for k, v := range src {
+			key := strings.TrimSpace(k)
+			if key == "" {
+				continue
+			}
+			lower := strings.ToLower(key)
+			if lower == "host" {
+				continue
+			}
+			if isMasque {
+				if lower == "capsule-protocol" {
+					continue
+				}
+				if hasBasicAuth && lower == "authorization" {
+					continue
+				}
+			}
+			out[key] = v
+		}
+	}
+	add(global)
+	add(node)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func buildSockopt(o Outbound, set Settings) *sockoptSettings {
+	if o.DialerProxy == "" && !set.TCPFastOpen && !set.TCPMPTCP && !set.HappyEyeballs {
+		return nil
+	}
+	so := &sockoptSettings{
+		DialerProxy: o.DialerProxy,
+		TCPMPTCP:    set.TCPMPTCP,
+	}
+	if set.TCPFastOpen {
+		so.TCPFastOpen = true
+	}
+	if set.HappyEyeballs {
+		so.HappyEyeballs = &happyEyeballsConfig{
+			TryDelayMs:       250,
+			MaxConcurrentTry: 4,
+			Interleave:       1,
+		}
+	}
+	return so
+}
+
+func isTCPStreamNetwork(network string) bool {
+	switch strings.ToLower(network) {
+	case "tcp", "ws", "httpupgrade", "grpc", "xhttp", "splithttp":
+		return true
+	default:
+		return false
+	}
+}
+
+func isUDPProtocolOrNetwork(proto, network string) bool {
+	switch strings.ToLower(proto) {
+	case "hysteria2", "hysteria", "masque", "wireguard":
+		return true
+	}
+	switch strings.ToLower(network) {
+	case "kcp", "hysteria", "masque":
+		return true
+	}
+	return false
+}
+
+func normalizeUDPHopInterval(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "10-30"
+	}
+	if lo, hi, ok := strings.Cut(v, "-"); ok {
+		loN, err1 := strconv.Atoi(strings.TrimSpace(lo))
+		hiN, err2 := strconv.Atoi(strings.TrimSpace(hi))
+		if err1 == nil && err2 == nil {
+			if loN < 5 {
+				loN = 5
+			}
+			if hiN < loN {
+				hiN = loN
+			}
+			return fmt.Sprintf("%d-%d", loN, hiN)
+		}
+		return "10-30"
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return "10-30"
+	}
+	if n < 5 {
+		n = 5
+	}
+	return strconv.Itoa(n)
+}
+
+func buildFinalMask(o Outbound, set Settings, network, security string) *finalMaskSettings {
+	var tcpMasks []finalMaskEntry
+	var udpMasks []finalMaskEntry
+
+	fragOn := o.FragmentMode == "on" || (o.FragmentMode != "off" && set.TLSFragment)
+	if fragOn && isTCPStreamNetwork(network) && (security == "tls" || security == "reality") {
+		tcpMasks = append(tcpMasks, finalMaskEntry{
+			Type: "fragment",
+			Settings: map[string]any{
+				"packets": orDefault(set.FragMode, "tlshello"),
+				"length":  orDefault(set.FragLen, "10-30"),
+				"delay":   orDefault(set.FragInterval, "10-20"),
+			},
+		})
+	}
+
+	mask := strings.ToLower(strings.TrimSpace(o.FinalMask))
+	if mask == "" && set.UDPNoise && isUDPProtocolOrNetwork(o.Protocol, network) {
+		mask = "noise"
+	}
+	switch mask {
+	case "", "none":
+	case "noise":
+		noiseType := strings.ToLower(strings.TrimSpace(set.NoiseType))
+		packet := strings.TrimSpace(firstNonEmpty(o.FinalMaskParam, set.NoisePacket))
+		item := map[string]any{"delay": "5-15"}
+		if (noiseType == "str" || noiseType == "base64") && packet != "" {
+			item["type"] = noiseType
+			item["packet"] = packet
+		} else {
+			item["rand"] = orDefault(packet, "16-64")
+		}
+		udpMasks = append(udpMasks, finalMaskEntry{
+			Type: "noise",
+			Settings: map[string]any{
+				"noise": []map[string]any{item},
+			},
+		})
+	case "udphop":
+		udpMasks = append(udpMasks, finalMaskEntry{
+			Type: "udphop",
+			Settings: map[string]any{
+				"mode":     "intervalLocal",
+				"interval": normalizeUDPHopInterval(o.FinalMaskParam),
+			},
+		})
+	case "salamander":
+		udpMasks = append(udpMasks, finalMaskEntry{
+			Type: "salamander",
+			Settings: map[string]any{
+				"password": o.FinalMaskParam,
+			},
+		})
+	case "sudoku":
+		udpMasks = append(udpMasks, finalMaskEntry{
+			Type: "sudoku",
+			Settings: map[string]any{
+				"password": o.FinalMaskParam,
+			},
+		})
+	case "header-wechat", "header-dtls", "header-srtp", "header-utp", "header-dns":
+		settings := map[string]any{
+			"header": strings.TrimPrefix(mask, "header-"),
+		}
+		if o.FinalMaskParam != "" {
+			settings["value"] = o.FinalMaskParam
+		}
+		udpMasks = append(udpMasks, finalMaskEntry{
+			Type:     "mkcp-legacy",
+			Settings: settings,
+		})
+	}
+
+	if len(tcpMasks) == 0 && len(udpMasks) == 0 {
+		return nil
+	}
+	return &finalMaskSettings{
+		TCP: tcpMasks,
+		UDP: udpMasks,
+	}
+}
+
+// streamSettingsFor 构建传输与安全层；普通无 TLS 的 TCP 且无 sockopt/finalmask 时返回 nil。
+func streamSettingsFor(o Outbound, set Settings) *streamSettings {
+	protoLower := strings.ToLower(o.Protocol)
+	sockopt := buildSockopt(o, set)
+
+	if protoLower == "wireguard" {
+		fm := buildFinalMask(o, set, "udp", "none")
+		if sockopt == nil && fm == nil {
+			return nil
+		}
+		return &streamSettings{
+			Sockopt:   sockopt,
+			FinalMask: fm,
+		}
+	}
+
 	network := o.Network
-	if o.Protocol == "hysteria2" || o.Protocol == "hysteria" {
+	switch protoLower {
+	case "hysteria2", "hysteria":
 		network = "hysteria"
+	case "masque":
+		network = "masque"
 	}
 	if network == "" {
 		network = "tcp"
 	}
 	security := o.Security
-	if security == "" && (o.Protocol == "trojan" || network == "hysteria") {
+	if security == "" && (protoLower == "trojan" || network == "hysteria" || network == "masque") {
 		security = "tls"
 	}
 	if security == "" {
 		security = "none"
 	}
-	if network == "tcp" && security == "none" {
+
+	fm := buildFinalMask(o, set, network, security)
+	if network == "tcp" && security == "none" && sockopt == nil && fm == nil {
 		return nil
 	}
 
-	s := &streamSettings{Network: network, Security: security}
+	s := &streamSettings{
+		Network:   network,
+		Security:  security,
+		FinalMask: fm,
+		Sockopt:   sockopt,
+	}
+
+	fp := firstNonEmpty(o.Fingerprint, set.DefaultFingerprint)
 
 	switch security {
 	case "tls":
 		s.TLSSettings = &tlsSettings{
 			ServerName:           firstNonEmpty(o.SNI, o.Host, o.Address),
-			Fingerprint:          o.Fingerprint,
+			Fingerprint:          fp,
 			ALPN:                 splitALPN(o.ALPN),
 			PinnedPeerCertSHA256: o.PinnedPeerCertSHA256,
+			ECHConfigList:        o.ECHConfigList,
 		}
 	case "reality":
 		s.RealitySettings = &realitySettings{
-			ServerName:  firstNonEmpty(o.SNI, o.Host),
-			Fingerprint: orDefault(o.Fingerprint, "chrome"),
-			PublicKey:   o.PublicKey,
-			ShortID:     o.ShortID,
-			SpiderX:     o.SpiderX,
+			ServerName:    firstNonEmpty(o.SNI, o.Host),
+			Fingerprint:   orDefault(fp, "chrome"),
+			PublicKey:     o.PublicKey,
+			ShortID:       o.ShortID,
+			Mldsa65Verify: o.Mldsa65Verify,
+			SpiderX:       o.SpiderX,
 		}
 	}
 
 	switch network {
 	case "ws":
-		s.WSSettings = &wsSettings{Path: orDefault(o.Path, "/"), Host: o.Host}
+		s.WSSettings = &wsSettings{
+			Path:    orDefault(o.Path, "/"),
+			Host:    o.Host,
+			Headers: mergeTransportHeaders(set.TransportHeaders, o.Headers, false, false),
+		}
 	case "grpc":
 		s.GRPCSettings = &grpcSettings{ServiceName: o.Service}
 	case "httpupgrade":
-		s.HTTPUpgradeSettings = &httpUpgradeSettings{Path: orDefault(o.Path, "/"), Host: o.Host}
+		s.HTTPUpgradeSettings = &httpUpgradeSettings{
+			Path:    orDefault(o.Path, "/"),
+			Host:    o.Host,
+			Headers: mergeTransportHeaders(set.TransportHeaders, o.Headers, false, false),
+		}
 	case "xhttp", "splithttp":
-		s.XHTTPSettings = &xhttpSettings{Host: o.Host, Path: orDefault(o.Path, "/"), Mode: o.XHTTPMode}
+		s.XHTTPSettings = &xhttpSettings{
+			Host:    o.Host,
+			Path:    orDefault(o.Path, "/"),
+			Mode:    o.XHTTPMode,
+			Headers: mergeTransportHeaders(set.TransportHeaders, o.Headers, false, false),
+		}
 	case "kcp":
 		s.KCPSettings = &kcpSettings{}
 	case "hysteria":
@@ -197,18 +492,55 @@ func streamSettingsFor(o Outbound) *streamSettings {
 		if s.TLSSettings == nil && s.RealitySettings == nil {
 			s.TLSSettings = &tlsSettings{
 				ServerName:           firstNonEmpty(o.SNI, o.Host, o.Address),
-				Fingerprint:          o.Fingerprint,
+				Fingerprint:          fp,
 				ALPN:                 splitALPN(o.ALPN),
 				PinnedPeerCertSHA256: o.PinnedPeerCertSHA256,
+				ECHConfigList:        o.ECHConfigList,
 			}
 		}
+	case "masque":
+		ms := &masqueSettings{
+			Host: o.Host,
+			Path: o.Path,
+		}
+		isWarp := o.Secret != "" && o.PeerPublicKey != "" && len(o.LocalAddress) > 0
+		if isWarp {
+			ms.Warp = &masqueWarpConfig{
+				PrivateKey: o.Secret,
+				PublicKey:  o.PeerPublicKey,
+				Address:    o.LocalAddress,
+			}
+			ms.Headers = mergeTransportHeaders(set.TransportHeaders, o.Headers, true, false)
+		} else {
+			hasAuth := o.Username != "" || o.Secret != ""
+			if hasAuth {
+				ms.User = o.Username
+				ms.Pass = o.Secret
+			}
+			ms.Headers = mergeTransportHeaders(set.TransportHeaders, o.Headers, true, hasAuth)
+		}
+		s.MASQUESettings = ms
 	}
 	return s
+}
+
+func buildSniffing(s Settings) *sniffing {
+	dest := []string{"http", "tls", "quic"}
+	if s.FakeDNS {
+		dest = append(dest, "fakedns")
+	}
+	return &sniffing{
+		Enabled:         true,
+		DestOverride:    dest,
+		DomainsExcluded: s.SniffExcluded,
+		RouteOnly:       s.SniffRouteOnly,
+	}
 }
 
 // buildInbounds 输出所选模式的监听器以及 API 入站。
 func buildInbounds(in Input) []inbound {
 	var ins []inbound
+	sniff := buildSniffing(in.Settings)
 
 	switch in.Mode {
 	case ModeTun:
@@ -216,34 +548,82 @@ func buildInbounds(in Input) []inbound {
 			"name": in.Settings.TunName,
 			"mtu":  orDefaultInt(in.Settings.TunMTU, 1500),
 		}
-		if len(in.Settings.TunGateway) > 0 {
-			tunSettings["gateway"] = in.Settings.TunGateway
+		gateway := in.Settings.TunGateway
+		if in.Settings.TunAutoDNSToGateway && len(gateway) == 0 {
+			gateway = []string{"172.19.0.1/30"}
 		}
-		// 让 Xray 自身的上行流量绕开隧道；否则经 tun 的默认路由会形成
-		// 回环。
-		tunSettings["autoSystemRoutingTable"] = []string{"0.0.0.0/0", "::/0"}
-		if in.Settings.TunOutboundInterface != "" {
+		if len(gateway) > 0 {
+			tunSettings["gateway"] = gateway
+		}
+
+		// 路由表：默认保留环路保护；显式传 ["off"] 时关闭；若开启 WFP 防泄漏则保障非空。
+		routingTableOff := len(in.Settings.TunRoutingTable) == 1 && strings.EqualFold(strings.TrimSpace(in.Settings.TunRoutingTable[0]), "off")
+		hasRoutingTable := false
+		if !routingTableOff {
+			if len(in.Settings.TunRoutingTable) > 0 {
+				tunSettings["autoSystemRoutingTable"] = in.Settings.TunRoutingTable
+				hasRoutingTable = true
+			} else {
+				// 让 Xray 自身的上行流量绕开隧道；否则经 tun 的默认路由会形成回环。
+				tunSettings["autoSystemRoutingTable"] = []string{"0.0.0.0/0", "::/0"}
+				hasRoutingTable = true
+			}
+		}
+
+		if in.Settings.TunOutboundInterface != "" && !strings.EqualFold(strings.TrimSpace(in.Settings.TunOutboundInterface), "off") {
 			tunSettings["autoOutboundsInterface"] = in.Settings.TunOutboundInterface
 		}
+
+		tunDNS := in.Settings.TunDNS
+		if len(in.Settings.TunWFPBlockLeak) > 0 {
+			tunSettings["autoSystemWfpBlockLeak"] = in.Settings.TunWFPBlockLeak
+			if len(tunDNS) == 0 {
+				tunDNS = []string{"1.1.1.1", "8.8.8.8"}
+			}
+			if !hasRoutingTable {
+				tunSettings["autoSystemRoutingTable"] = []string{"0.0.0.0/0", "::/0"}
+			}
+		}
+		if len(tunDNS) > 0 {
+			tunSettings["dns"] = tunDNS
+		}
+		if in.Settings.TunAutoDNSToGateway {
+			tunSettings["autoSystemDnsToGateway"] = true
+		}
+
 		ins = append(ins, inbound{
 			Tag:      TagInTun,
 			Port:     0,
 			Protocol: "tun",
 			Settings: mustJSON(tunSettings),
-			Sniffing: &sniffing{Enabled: true, DestOverride: []string{"http", "tls", "quic"}},
+			Sniffing: sniff,
 		})
 	default:
+		listen := "127.0.0.1"
+		if in.Settings.AllowLAN {
+			listen = "0.0.0.0"
+		}
+		mixedSettings := map[string]any{
+			"auth": "noauth",
+			"udp":  true,
+			"ip":   "127.0.0.1",
+		}
+		if in.Settings.AllowLAN && in.Settings.LANAuth && in.Settings.LANUser != "" && in.Settings.LANPass != "" {
+			mixedSettings["auth"] = "password"
+			mixedSettings["accounts"] = []map[string]string{
+				{
+					"user": in.Settings.LANUser,
+					"pass": in.Settings.LANPass,
+				},
+			}
+		}
 		ins = append(ins, inbound{
 			Tag:      TagInSocks,
-			Listen:   "127.0.0.1",
+			Listen:   listen,
 			Port:     in.Settings.MixedPort,
 			Protocol: "mixed",
-			Settings: mustJSON(map[string]any{
-				"auth": "noauth",
-				"udp":  true,
-				"ip":   "127.0.0.1",
-			}),
-			Sniffing: &sniffing{Enabled: true, DestOverride: []string{"http", "tls", "quic"}},
+			Settings: mustJSON(mixedSettings),
+			Sniffing: sniff,
 		})
 	}
 
@@ -275,6 +655,7 @@ func buildInbounds(in Input) []inbound {
 // buildRouting 编译规则：始终先把 DNS 流量挡在代理之外，最后放兜底规则。
 func buildRouting(in Input) routingConfig {
 	var rules []routingRule
+	domainStrategy := orDefault(in.Settings.DomainStrategy, "AsIs")
 
 	// API 必须能在本地访问且绝不走代理。只有 API 入站存在时才有意义，
 	// 而入站需要端口。
@@ -352,6 +733,16 @@ func buildRouting(in Input) routingConfig {
 		}
 	}
 
+	if in.Settings.BlockQUIC && in.Settings.RoutingMode != "direct" {
+		rules = append(rules, routingRule{
+			Type:        "field",
+			RuleTag:     "block-quic",
+			Port:        "443",
+			Network:     "udp",
+			OutboundTag: TagBlock,
+		})
+	}
+
 	// 每种模式下都保留 API、DNS 与局域网路由。全局与直连模式用一条显式的
 	// 应用流量兜底规则绕过用户/Geo 规则。
 	if mode := in.Settings.RoutingMode; mode == "global" || mode == "direct" {
@@ -362,7 +753,7 @@ func buildRouting(in Input) routingConfig {
 		rules = append(rules, routingRule{
 			Type: "field", RuleTag: "mode-" + mode, Network: "tcp,udp", OutboundTag: target,
 		})
-		return routingConfig{DomainStrategy: "AsIs", Rules: rules}
+		return routingConfig{DomainStrategy: domainStrategy, Rules: rules}
 	}
 
 	for _, r := range in.Rules {
@@ -403,13 +794,18 @@ func buildRouting(in Input) routingConfig {
 	// 不加兜底规则：Xray 会把所有未匹配流量送往第一个出站，也就是当前节点。
 	// 没有匹配器的规则会被拒绝。
 
-	return routingConfig{DomainStrategy: "AsIs", Rules: rules}
+	return routingConfig{DomainStrategy: domainStrategy, Rules: rules}
 }
 
 // buildDNS 保留给定的上游地址；调用方必须传入 IP 形式端点，避免解析
 // 经由隧道形成回环。
 func buildDNS(s Settings, dev *DevNetOverlay) *dnsConfig {
-	cfg := &dnsConfig{}
+	cfg := &dnsConfig{
+		Hosts:               s.DNSHosts,
+		QueryStrategy:       s.DNSQueryStrategy,
+		ServeStale:          s.DNSServeStale,
+		EnableParallelQuery: s.DNSEnableParallelQuery,
+	}
 	if s.FakeDNS {
 		cfg.Servers = append(cfg.Servers, dnsServer{Address: "fakedns"})
 	}
@@ -435,10 +831,20 @@ func buildDNS(s Settings, dev *DevNetOverlay) *dnsConfig {
 			})
 		}
 	}
+	if s.DomesticDNS != "" {
+		domSrv := dnsServer{Address: s.DomesticDNS}
+		if s.GeoReady {
+			domSrv.Domains = []string{"geosite:cn"}
+			if s.DNSExpectCNIPs {
+				domSrv.ExpectIPs = []string{"geoip:cn"}
+			}
+		}
+		cfg.Servers = append(cfg.Servers, domSrv)
+	}
 	for _, addr := range s.DNSServers {
 		cfg.Servers = append(cfg.Servers, dnsServer{Address: addr})
 	}
-	if len(cfg.Servers) == 0 {
+	if len(cfg.Servers) == 0 && len(cfg.Hosts) == 0 {
 		return nil
 	}
 	return cfg

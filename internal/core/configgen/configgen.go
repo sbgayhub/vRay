@@ -26,13 +26,14 @@ const (
 // Outbound 是用户可选择的一个代理节点，由节点信息描述。
 type Outbound struct {
 	Name     string `json:"name"`
-	Protocol string `json:"protocol"` // 协议：vless | vmess | trojan | shadowsocks
+	Protocol string `json:"protocol"` // 协议：vless | vmess | trojan | shadowsocks | hysteria2 | masque | wireguard | socks | http
 	Address  string `json:"address"`
 	Port     int    `json:"port"`
-	Secret   string `json:"secret"` // 凭据：UUID 或密码
+	Secret   string `json:"secret"` // 凭据：UUID、密码、WireGuard 私钥或 SOCKS/HTTP 密码
+	Username string `json:"username,omitempty"`
 	Flow     string `json:"flow,omitempty"`
 
-	// 传输：tcp | ws | grpc | httpupgrade | xhttp | kcp
+	// 传输：tcp | ws | grpc | httpupgrade | xhttp | kcp | hysteria | masque
 	Network   string `json:"network,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Host      string `json:"host,omitempty"`
@@ -46,14 +47,30 @@ type Outbound struct {
 	ALPN                 string `json:"alpn,omitempty"`
 	AllowInsecure        bool   `json:"allowInsecure,omitempty"`
 	PinnedPeerCertSHA256 string `json:"pinnedPeerCertSha256,omitempty"`
+	ECHConfigList        string `json:"echConfigList,omitempty"`
 
 	// REALITY 参数
-	PublicKey string `json:"publicKey,omitempty"`
-	ShortID   string `json:"shortId,omitempty"`
-	SpiderX   string `json:"spiderX,omitempty"`
+	PublicKey     string `json:"publicKey,omitempty"`
+	ShortID       string `json:"shortId,omitempty"`
+	SpiderX       string `json:"spiderX,omitempty"`
+	Mldsa65Verify string `json:"mldsa65Verify,omitempty"`
 
 	// Shadowsocks 加密方式，例如 aes-256-gcm
 	Method string `json:"method,omitempty"`
+
+	// WireGuard / MASQUE 扩展参数
+	PeerPublicKey string   `json:"peerPublicKey,omitempty"`
+	PreSharedKey  string   `json:"preSharedKey,omitempty"`
+	LocalAddress  []string `json:"localAddress,omitempty"`
+	MTU           int      `json:"mtu,omitempty"`
+	Reserved      []byte   `json:"reserved,omitempty"`
+
+	// 抗审查与链式代理扩展（单节点级）
+	DialerProxy    string            `json:"dialerProxy,omitempty"`
+	FinalMask      string            `json:"finalmask,omitempty"` // none | noise | udphop | salamander | header-wechat | header-dtls | header-srtp | header-utp | header-dns | sudoku
+	FinalMaskParam string            `json:"finalmaskParam,omitempty"`
+	FragmentMode   string            `json:"fragmentMode,omitempty"` // global | on | off
+	Headers        map[string]string `json:"headers,omitempty"`
 
 	Mux *Mux `json:"mux,omitempty"`
 }
@@ -71,18 +88,53 @@ type Settings struct {
 	Mode        Mode
 	RoutingMode string // 空值或 rule | global | direct
 	MixedPort   int
+	AllowLAN    bool
+	LANAuth     bool
+	LANUser     string
+	LANPass     string
 	LogLevel    string
 
 	// Tun 字段，在 Mode 为 ModeTun 时使用。
 	TunName              string
 	TunMTU               int
 	TunGateway           []string
+	TunDNS               []string
 	TunOutboundInterface string
+	TunRoutingTable      []string
+	TunAutoDNSToGateway  bool
+	TunWFPBlockLeak      []string
 
 	// DNS 设置
-	DNSServers []string
-	DNSPort    int
-	FakeDNS    bool
+	DNSServers             []string
+	DomesticDNS            string
+	DNSQueryStrategy       string // UseIP | UseIPv4 | UseIPv6 | UseSystem
+	DNSEnableParallelQuery bool
+	DNSServeStale          bool
+	DNSExpectCNIPs         bool
+	DNSHosts               map[string]string
+	DNSPort                int
+	FakeDNS                bool
+
+	// 路由与嗅探设置
+	DomainStrategy string // AsIs | IPIfNonMatch | IPOnDemand
+	SniffRouteOnly bool
+	SniffExcluded  []string
+	BlockQUIC      bool
+
+	// 全局抗审查与底层调优（空值/零值保持与历史黄金配置完全一致）
+	DefaultFingerprint string
+	TransportHeaders   map[string]string
+	TLSFragment        bool
+	FragMode           string // tlshello | 1-3
+	FragLen            string // 如 10-30
+	FragInterval       string // 如 10-20
+	UDPNoise           bool
+	NoiseType          string // rand | str | base64
+	NoisePacket        string // 如 16-64
+	DefaultMux         *Mux
+	TCPFastOpen        bool
+	TCPMPTCP           bool
+	HappyEyeballs      bool
 
 	// 进程内 gRPC 客户端使用的 API 端口；0 表示启动时选择。
 	APIPort int
@@ -101,6 +153,7 @@ type Rule struct {
 	Name     string
 	Domains  []string
 	IPs      []string
+	Sources  []string
 	Ports    string
 	Process  []string
 	Networks []string
@@ -210,7 +263,7 @@ func Build(in Input) ([]byte, []Diagnostic, error) {
 	if err := applyPolicies(&cfg, in); err != nil {
 		return nil, diags, err
 	}
-	if len(in.Settings.DNSServers) > 0 || in.DevNet != nil {
+	if len(in.Settings.DNSServers) > 0 || in.Settings.DomesticDNS != "" || len(in.Settings.DNSHosts) > 0 || in.DevNet != nil {
 		cfg.DNS = buildDNS(in.Settings, in.DevNet)
 	}
 	if (in.Settings.ProbeURL != "" || len(cfg.Routing.Balancers) > 0) && in.Settings.RoutingMode != "direct" {
@@ -254,12 +307,14 @@ func validate(in Input) []Diagnostic {
 	if in.Active.Port <= 0 || in.Active.Port > 65535 {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "port", Message: "端口必须在 1-65535 之间"})
 	}
-	if in.Active.Secret == "" {
+	protoLower := strings.ToLower(in.Active.Protocol)
+	requiresSecret := protoLower != "socks" && protoLower != "http" && protoLower != "masque"
+	if requiresSecret && in.Active.Secret == "" {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "secret", Message: "缺少 UUID 或密码"})
 	}
 
-	switch in.Active.Protocol {
-	case "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "hysteria":
+	switch protoLower {
+	case "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "hysteria", "masque", "wireguard", "socks", "http":
 	case "":
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "protocol", Message: "缺少协议"})
 	default:
@@ -269,8 +324,20 @@ func validate(in Input) []Diagnostic {
 	if in.Active.Security == "reality" && in.Active.PublicKey == "" {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "publicKey", Message: "REALITY 缺少公钥"})
 	}
+	if protoLower == "wireguard" {
+		if in.Active.PeerPublicKey == "" {
+			d = append(d, Diagnostic{Severity: SeverityError, Field: "peerPublicKey", Message: "WireGuard 缺少对端公钥"})
+		}
+		if len(in.Active.Reserved) > 0 && len(in.Active.Reserved) != 3 {
+			d = append(d, Diagnostic{Severity: SeverityError, Field: "reserved", Message: "WireGuard reserved 必须为 3 字节"})
+		}
+	}
 	if in.Active.AllowInsecure && in.Active.Security != "reality" && in.Active.PinnedPeerCertSHA256 == "" {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "certificate", Message: "该节点需要先获取服务器证书指纹"})
+	}
+
+	if hasDialerProxyCycle(in) {
+		d = append(d, Diagnostic{Severity: SeverityError, Field: "dialerProxy", Message: "链式代理存在循环引用"})
 	}
 
 	if in.Mode != ModeSystemProxy && in.Mode != ModeLocalProxy && in.Mode != ModeTun {
@@ -315,7 +382,7 @@ func validate(in Input) []Diagnostic {
 		}
 		// 空规则会被 Xray 拒绝，因此丢弃；但要明确告知，
 		// 而不是让用户疑惑它为何毫无作用。
-		if len(r.Domains) == 0 && len(r.IPs) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
+		if len(r.Domains) == 0 && len(r.IPs) == 0 && len(r.Sources) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
 			d = append(d, Diagnostic{
 				Severity: SeverityWarning,
 				Field:    "rule/" + r.ID,
@@ -375,4 +442,63 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+func normalizeDialerProxyID(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if id, ok := strings.CutPrefix(ref, PolicyNodePrefix); ok {
+		return strings.TrimSpace(id)
+	}
+	if id, ok := strings.CutPrefix(ref, NodeTargetPrefix); ok {
+		return strings.TrimSpace(id)
+	}
+	return ref
+}
+
+func hasDialerProxyCycle(in Input) bool {
+	policyNodeIDs := make(map[string]bool, len(in.PolicyNodes))
+	for _, n := range in.PolicyNodes {
+		if n.ID != "" {
+			policyNodeIDs[n.ID] = true
+		}
+	}
+	resolveTarget := func(ref string) string {
+		raw := strings.TrimSpace(ref)
+		if raw == "" {
+			return ""
+		}
+		if norm := normalizeDialerProxyID(raw); policyNodeIDs[norm] {
+			return PolicyNodePrefix + norm
+		}
+		return raw
+	}
+
+	next := make(map[string]string, len(in.PolicyNodes)+len(in.Others)+1)
+	if t := resolveTarget(in.Active.DialerProxy); t != "" {
+		next[TagProxy] = t
+	}
+	for i, o := range in.Others {
+		if t := resolveTarget(o.DialerProxy); t != "" {
+			next[fmt.Sprintf("node:%d", i)] = t
+		}
+	}
+	for _, n := range in.PolicyNodes {
+		if n.ID == "" {
+			continue
+		}
+		if t := resolveTarget(n.Outbound.DialerProxy); t != "" {
+			next[PolicyNodePrefix+n.ID] = t
+		}
+	}
+
+	for start := range next {
+		visited := make(map[string]bool)
+		for cur := start; cur != ""; cur = next[cur] {
+			if visited[cur] {
+				return true
+			}
+			visited[cur] = true
+		}
+	}
+	return false
 }

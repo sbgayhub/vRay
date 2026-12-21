@@ -68,9 +68,10 @@ type inbound struct {
 }
 
 type sniffing struct {
-	Enabled      bool     `json:"enabled"`
-	DestOverride []string `json:"destOverride,omitempty"`
-	RouteOnly    bool     `json:"routeOnly,omitempty"`
+	Enabled         bool     `json:"enabled"`
+	DestOverride    []string `json:"destOverride,omitempty"`
+	DomainsExcluded []string `json:"domainsExcluded,omitempty"`
+	RouteOnly       bool     `json:"routeOnly,omitempty"`
 }
 
 // outbound 涵盖代理协议以及 freedom、blackhole 和 dns。
@@ -83,16 +84,65 @@ type outbound struct {
 
 // streamSettings 是出站的传输与安全层。
 type streamSettings struct {
-	Network          string            `json:"network,omitempty"`
-	Security         string            `json:"security,omitempty"`
-	TLSSettings      *tlsSettings      `json:"tlsSettings,omitempty"`
-	RealitySettings  *realitySettings  `json:"realitySettings,omitempty"`
-	WSSettings       *wsSettings       `json:"wsSettings,omitempty"`
-	GRPCSettings     *grpcSettings     `json:"grpcSettings,omitempty"`
-	HTTPSettings     *httpSettings     `json:"httpSettings,omitempty"`
-	XHTTPSettings    *xhttpSettings    `json:"xhttpSettings,omitempty"`
-	KCPSettings      *kcpSettings      `json:"kcpSettings,omitempty"`
-	HysteriaSettings *hysteriaSettings `json:"hysteriaSettings,omitempty"`
+	Network             string               `json:"network,omitempty"`
+	Security            string               `json:"security,omitempty"`
+	FinalMask           *finalMaskSettings   `json:"finalmask,omitempty"`
+	TLSSettings         *tlsSettings         `json:"tlsSettings,omitempty"`
+	RealitySettings     *realitySettings     `json:"realitySettings,omitempty"`
+	WSSettings          *wsSettings          `json:"wsSettings,omitempty"`
+	GRPCSettings        *grpcSettings        `json:"grpcSettings,omitempty"`
+	HTTPSettings        *httpSettings        `json:"httpSettings,omitempty"`
+	HTTPUpgradeSettings *httpUpgradeSettings `json:"httpupgradeSettings,omitempty"`
+	XHTTPSettings       *xhttpSettings       `json:"xhttpSettings,omitempty"`
+	KCPSettings         *kcpSettings         `json:"kcpSettings,omitempty"`
+	HysteriaSettings    *hysteriaSettings    `json:"hysteriaSettings,omitempty"`
+	MASQUESettings      *masqueSettings      `json:"masqueSettings,omitempty"`
+	Sockopt             *sockoptSettings     `json:"sockopt,omitempty"`
+}
+
+type finalMaskSettings struct {
+	TCP []finalMaskEntry `json:"tcp,omitempty"`
+	UDP []finalMaskEntry `json:"udp,omitempty"`
+}
+
+type finalMaskEntry struct {
+	Type     string `json:"type"`
+	Settings any    `json:"settings,omitempty"`
+}
+
+type sockoptSettings struct {
+	DialerProxy   string               `json:"dialerProxy,omitempty"`
+	TCPFastOpen   any                  `json:"tcpFastOpen,omitempty"`
+	TCPMPTCP      bool                 `json:"tcpMptcp,omitempty"`
+	HappyEyeballs *happyEyeballsConfig `json:"happyEyeballs,omitempty"`
+}
+
+type happyEyeballsConfig struct {
+	PrioritizeIPv6   bool   `json:"prioritizeIPv6,omitempty"`
+	TryDelayMs       uint64 `json:"tryDelayMs,omitempty"`
+	Interleave       uint32 `json:"interleave,omitempty"`
+	MaxConcurrentTry uint32 `json:"maxConcurrentTry,omitempty"`
+}
+
+type masqueSettings struct {
+	Host    string            `json:"host,omitempty"`
+	Path    string            `json:"path,omitempty"`
+	User    string            `json:"user,omitempty"`
+	Pass    string            `json:"pass,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Warp    *masqueWarpConfig `json:"warp,omitempty"`
+}
+
+type masqueWarpConfig struct {
+	PrivateKey string   `json:"privateKey"`
+	PublicKey  string   `json:"publicKey"`
+	Address    []string `json:"address"`
+}
+
+type httpUpgradeSettings struct {
+	Path    string            `json:"path,omitempty"`
+	Host    string            `json:"host,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // hysteriaSettings 携带 hysteria2 握手参数。
@@ -111,19 +161,22 @@ type tlsSettings struct {
 	ALPN                 []string `json:"alpn,omitempty"`
 	AllowInsecure        bool     `json:"allowInsecure,omitempty"`
 	PinnedPeerCertSHA256 string   `json:"pinnedPeerCertSha256,omitempty"`
+	ECHConfigList        string   `json:"echConfigList,omitempty"`
 }
 
 type realitySettings struct {
-	ServerName  string `json:"serverName,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	PublicKey   string `json:"publicKey"`
-	ShortID     string `json:"shortId,omitempty"`
-	SpiderX     string `json:"spiderX,omitempty"`
+	ServerName    string `json:"serverName,omitempty"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
+	PublicKey     string `json:"publicKey"`
+	ShortID       string `json:"shortId,omitempty"`
+	Mldsa65Verify string `json:"mldsa65Verify,omitempty"`
+	SpiderX       string `json:"spiderX,omitempty"`
 }
 
 type wsSettings struct {
-	Path string `json:"path,omitempty"`
-	Host string `json:"host,omitempty"`
+	Path    string            `json:"path,omitempty"`
+	Host    string            `json:"host,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type grpcSettings struct {
@@ -136,9 +189,10 @@ type httpSettings struct {
 }
 
 type xhttpSettings struct {
-	Host string `json:"host,omitempty"`
-	Path string `json:"path,omitempty"`
-	Mode string `json:"mode,omitempty"`
+	Host    string            `json:"host,omitempty"`
+	Path    string            `json:"path,omitempty"`
+	Mode    string            `json:"mode,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type kcpSettings struct {
@@ -158,6 +212,7 @@ type routingRule struct {
 	RuleTag     string   `json:"ruleTag,omitempty"`
 	Domain      []string `json:"domain,omitempty"`
 	IP          []string `json:"ip,omitempty"`
+	Source      []string `json:"source,omitempty"`
 	Port        string   `json:"port,omitempty"`
 	Process     []string `json:"process,omitempty"`
 	Network     string   `json:"network,omitempty"`
@@ -166,12 +221,17 @@ type routingRule struct {
 }
 
 type dnsConfig struct {
-	Servers []dnsServer `json:"servers"`
+	Hosts               map[string]string `json:"hosts,omitempty"`
+	Servers             []dnsServer       `json:"servers"`
+	QueryStrategy       string            `json:"queryStrategy,omitempty"`
+	ServeStale          bool              `json:"serveStale,omitempty"`
+	EnableParallelQuery bool              `json:"enableParallelQuery,omitempty"`
 }
 
 type dnsServer struct {
-	Address string   `json:"address"`
-	Domains []string `json:"domains,omitempty"`
+	Address   string   `json:"address"`
+	Domains   []string `json:"domains,omitempty"`
+	ExpectIPs []string `json:"expectIPs,omitempty"`
 }
 
 type observatoryConfig struct {

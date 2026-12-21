@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestImportKeepsTransportAndSecurity(t *testing.T) {
 			if err := json.Unmarshal(p.RawOutbound, &got); err != nil {
 				t.Fatalf("RawOutbound is not an outbound: %v", err)
 			}
-			if got != tc.want {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("outbound = %+v\nwant        %+v", got, tc.want)
 			}
 		})
@@ -109,7 +110,7 @@ func TestImportVMessKeepsTransport(t *testing.T) {
 		Security: "tls", SNI: "vm.example.com", Fingerprint: "chrome",
 		ALPN: "h2,http/1.1",
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("outbound = %+v\nwant        %+v", got, want)
 	}
 }

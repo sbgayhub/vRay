@@ -13,5 +13,5 @@ func BuildNodeDialer(node Outbound) ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		Outbounds []outbound `json:"outbounds"`
-	}{Outbounds: []outbound{buildProxy("", node)}})
+	}{Outbounds: []outbound{buildProxy("", node, Settings{})}})
 }

@@ -19,6 +19,11 @@ func RuleNeedsGeo(r Rule) bool {
 			return true
 		}
 	}
+	for _, src := range r.Sources {
+		if strings.HasPrefix(src, "geoip:") {
+			return true
+		}
+	}
 	return false
 }
 
@@ -26,13 +31,14 @@ func RuleNeedsGeo(r Rule) bool {
 const (
 	RuleFieldDomains = "domains"
 	RuleFieldIPs     = "ips"
+	RuleFieldSources = "sources"
 	RuleFieldPorts   = "ports"
 	RuleFieldProcess = "process"
 )
 
 // RuleProblem 是规则无法使用的一个值。
 type RuleProblem struct {
-	Field   string // 字段：domains | ips | ports | process
+	Field   string // 字段：domains | ips | sources | ports | process
 	Value   string
 	Message string
 }
@@ -52,6 +58,11 @@ func ValidateRule(r Rule) []RuleProblem {
 	for _, ip := range r.IPs {
 		if msg := ipProblem(ip); msg != "" {
 			out = append(out, RuleProblem{RuleFieldIPs, ip, msg})
+		}
+	}
+	for _, src := range r.Sources {
+		if msg := ipProblem(src); msg != "" {
+			out = append(out, RuleProblem{RuleFieldSources, src, msg})
 		}
 	}
 	if msg := portsProblem(r.Ports); msg != "" {

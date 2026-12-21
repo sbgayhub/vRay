@@ -59,10 +59,21 @@ func applyPolicies(cfg *config, in Input) error {
 			break
 		}
 	}
-	if in.ActivePolicy == "" && !hasCustomRuleTargets {
+	hasTopLevelDialerProxy := in.Active.DialerProxy != ""
+	if !hasTopLevelDialerProxy {
+		for _, o := range in.Others {
+			if o.DialerProxy != "" {
+				hasTopLevelDialerProxy = true
+				break
+			}
+		}
+	}
+	if in.ActivePolicy == "" && !hasCustomRuleTargets && !hasTopLevelDialerProxy {
 		return nil
 	}
-	cfg.Policies = &PolicyMetadata{}
+	if in.ActivePolicy != "" || hasCustomRuleTargets {
+		cfg.Policies = &PolicyMetadata{}
+	}
 	groups := map[string]PolicyGroup{}
 	for _, g := range in.PolicyGroups {
 		groups[g.ID] = g
@@ -86,11 +97,38 @@ func applyPolicies(cfg *config, in Input) error {
 			return target, nil
 		}
 		if node, ok := nodes[id]; ok {
+			if visiting[id] || len(visiting) > 64 {
+				return policyTarget{}, fmt.Errorf("链式代理存在循环引用")
+			}
 			tag := PolicyNodePrefix + id
 			if !included[id] {
-				cfg.Outbounds = append(cfg.Outbounds, buildProxy(tag, node))
+				visiting[id] = true
+				defer delete(visiting, id)
+				if node.DialerProxy != "" {
+					refID := normalizeDialerProxyID(node.DialerProxy)
+					if _, isPolicyNode := nodes[refID]; isPolicyNode {
+						dialTarget, err := visit(refID)
+						if err != nil {
+							return policyTarget{}, err
+						}
+						if !dialTarget.balanced {
+							node.DialerProxy = dialTarget.tag
+						}
+					} else if _, isGroup := groups[refID]; isGroup {
+						dialTarget, err := visit(refID)
+						if err != nil {
+							return policyTarget{}, err
+						}
+						if !dialTarget.balanced {
+							node.DialerProxy = dialTarget.tag
+						}
+					}
+				}
+				cfg.Outbounds = append(cfg.Outbounds, buildProxy(tag, node, in.Settings))
 				included[id] = true
-				cfg.Policies.Nodes = append(cfg.Policies.Nodes, PolicyLabel{ID: id, Tag: tag, Name: node.Name, Protocol: node.Protocol})
+				if cfg.Policies != nil {
+					cfg.Policies.Nodes = append(cfg.Policies.Nodes, PolicyLabel{ID: id, Tag: tag, Name: node.Name, Protocol: node.Protocol})
+				}
 			}
 			return policyTarget{tag: tag, leaves: []string{tag}}, nil
 		}
@@ -133,13 +171,16 @@ func applyPolicies(cfg *config, in Input) error {
 		}
 		b := policyBalancer{Tag: "policy:" + id, Selector: members, FallbackTag: members[0]}
 		b.Strategy.Type = "roundRobin"
-		if g.Type == "url-test" {
+		switch g.Type {
+		case "url-test":
 			b.Strategy.Type = "leastPing"
+		case "least-load":
+			b.Strategy.Type = "leastLoad"
 		}
-		if g.Type == "fallback" {
+		if g.Type == "fallback" && cfg.Policies != nil {
 			cfg.Policies.Fallbacks = append(cfg.Policies.Fallbacks, FallbackPolicy{Tag: b.Tag, Members: members})
 		}
-		if g.Pinned != "" {
+		if g.Pinned != "" && cfg.Policies != nil {
 			if pinnedTarget, pinErr := visit(g.Pinned); pinErr == nil && !pinnedTarget.balanced && seen[pinnedTarget.tag] {
 				if cfg.Policies.Pins == nil {
 					cfg.Policies.Pins = map[string]string{}
@@ -151,6 +192,26 @@ func applyPolicies(cfg *config, in Input) error {
 		target := policyTarget{tag: b.Tag, kind: g.Type, balanced: true, leaves: members}
 		resolved[id] = target
 		return target, nil
+	}
+
+	// 解析顶层 Active / Others 出站中的 DialerProxy：若指向 PolicyNodes 中的节点，
+	// 自动将该跳板节点编入 Outbounds 并改写为对应出站 tag。
+	initialCount := len(cfg.Outbounds)
+	for i := 0; i < initialCount; i++ {
+		ss := cfg.Outbounds[i].StreamSettings
+		if ss == nil || ss.Sockopt == nil || ss.Sockopt.DialerProxy == "" {
+			continue
+		}
+		refID := normalizeDialerProxyID(ss.Sockopt.DialerProxy)
+		if _, isPolicyNode := nodes[refID]; isPolicyNode {
+			dialTarget, err := visit(refID)
+			if err != nil {
+				return err
+			}
+			if !dialTarget.balanced {
+				ss.Sockopt.DialerProxy = dialTarget.tag
+			}
+		}
 	}
 
 	var defaultTarget policyTarget
