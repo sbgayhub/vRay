@@ -181,10 +181,7 @@ func streamSettingsFor(o Outbound) *streamSettings {
 	case "grpc":
 		s.GRPCSettings = &grpcSettings{ServiceName: o.Service}
 	case "httpupgrade":
-		s.HTTPSettings = &httpSettings{Path: orDefault(o.Path, "/")}
-		if o.Host != "" {
-			s.HTTPSettings.Host = []string{o.Host}
-		}
+		s.HTTPUpgradeSettings = &httpUpgradeSettings{Path: orDefault(o.Path, "/"), Host: o.Host}
 	case "xhttp", "splithttp":
 		s.XHTTPSettings = &xhttpSettings{Host: o.Host, Path: orDefault(o.Path, "/"), Mode: o.XHTTPMode}
 	case "kcp":
@@ -320,15 +317,20 @@ func buildRouting(in Input) routingConfig {
 			if r.Outbound == TagDirect || (!in.Settings.GeoReady && RuleNeedsGeo(r)) {
 				continue
 			}
-			if len(r.Domains) == 0 && len(r.IPs) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
+			if len(r.Domains) == 0 && len(r.IPs) == 0 && len(r.Sources) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
 				continue
 			}
-			if ruleOverlapsDevNet(r, *in.DevNet) {
+			sourceOnly := len(r.Sources) > 0 &&
+				len(r.Domains) == 0 && len(r.IPs) == 0 &&
+				r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0
+			targetOverlaps := (len(r.Domains) > 0 || len(r.IPs) > 0) && ruleOverlapsDevNet(r, *in.DevNet)
+			if sourceOnly || targetOverlaps {
 				rules = append(rules, routingRule{
 					Type:        "field",
 					RuleTag:     "rule-" + r.ID,
 					Domain:      r.Domains,
 					IP:          r.IPs,
+					Source:      r.Sources,
 					Port:        r.Ports,
 					Process:     r.Process,
 					Network:     strings.Join(r.Networks, ","),
@@ -372,7 +374,7 @@ func buildRouting(in Input) routingConfig {
 		// 没有匹配器的规则会被 Xray 拒绝（"no effective fields"），因此跳过，
 		// 而不是输出无法启动的配置。validate() 已把空规则转为诊断信息。
 		// Process 也是匹配器：只配进程名的规则同样会在这里被丢掉。
-		if len(r.Domains) == 0 && len(r.IPs) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
+		if len(r.Domains) == 0 && len(r.IPs) == 0 && len(r.Sources) == 0 && r.Ports == "" && len(r.Networks) == 0 && len(r.Process) == 0 {
 			continue
 		}
 		rule := routingRule{
@@ -380,6 +382,7 @@ func buildRouting(in Input) routingConfig {
 			RuleTag:     "rule-" + r.ID,
 			Domain:      r.Domains,
 			IP:          r.IPs,
+			Source:      r.Sources,
 			Port:        r.Ports,
 			Process:     r.Process,
 			Network:     strings.Join(r.Networks, ","),

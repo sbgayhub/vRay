@@ -161,6 +161,220 @@ func TestBuildTransportsAndProtocolsLoad(t *testing.T) {
 	}
 }
 
+func TestBuildRoutingSourcesLoad(t *testing.T) {
+	cases := []struct {
+		name   string
+		source string
+		geo    bool
+	}{
+		{name: "ip", source: "192.0.2.1"},
+		{name: "cidr", source: "198.51.100.0/24"},
+		{name: "geoip", source: "geoip:private", geo: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.geo {
+				dir := os.Getenv("xray.location.asset")
+				if dir == "" {
+					dir = os.Getenv("VRAY_GEODATA")
+				}
+				if dir == "" {
+					dir = filepath.Join("..", "..", "..", "data")
+				}
+				for _, name := range []string{"geoip.dat", "geosite.dat"} {
+					if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+						t.Skipf("%s not present; set xray.location.asset or provide data files", name)
+					}
+				}
+				t.Setenv("xray.location.asset", dir)
+			}
+
+			in := systemProxyInput()
+			in.Settings.GeoReady = tc.geo
+			in.Rules = []Rule{{ID: "source-" + tc.name, Sources: []string{tc.source}, Outbound: TagBlock}}
+
+			raw, diags, err := Build(in)
+			if err != nil {
+				t.Fatalf("Build: %v (diagnostics %+v)", err, diags)
+			}
+
+			var cfg struct {
+				Routing struct {
+					Rules []struct {
+						RuleTag string   `json:"ruleTag"`
+						Source  []string `json:"source"`
+					} `json:"rules"`
+				} `json:"routing"`
+			}
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+
+			var found bool
+			for _, rule := range cfg.Routing.Rules {
+				if rule.RuleTag == "rule-source-"+tc.name {
+					found = true
+					if len(rule.Source) != 1 || rule.Source[0] != tc.source {
+						t.Fatalf("source = %#v, want %#v", rule.Source, []string{tc.source})
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("source-only rule missing from generated config: %s", raw)
+			}
+			if _, err := core.LoadConfig("json", bytes.NewReader(raw)); err != nil {
+				t.Fatalf("generated config does not load: %v\n%s", err, raw)
+			}
+		})
+	}
+}
+
+func TestBuildGlobalDevNetSourceRules(t *testing.T) {
+	cases := []struct {
+		name       string
+		rule       Rule
+		wantSource bool
+	}{
+		{
+			name: "source-only rule is retained",
+			rule: Rule{
+				ID: "source-only", Sources: []string{"192.0.2.1"}, Outbound: TagBlock,
+			},
+			wantSource: true,
+		},
+		{
+			name: "source rule with port only is filtered",
+			rule: Rule{
+				ID: "source-port", Sources: []string{"192.0.2.1"}, Ports: "443", Outbound: TagBlock,
+			},
+		},
+		{
+			name: "source rule with network only is filtered",
+			rule: Rule{
+				ID: "source-network", Sources: []string{"192.0.2.1"}, Networks: []string{"tcp"}, Outbound: TagBlock,
+			},
+		},
+		{
+			name: "source rule with process only is filtered",
+			rule: Rule{
+				ID: "source-process", Sources: []string{"192.0.2.1"}, Process: []string{"example.exe"}, Outbound: TagBlock,
+			},
+		},
+		{
+			name: "source rule with unrelated domain is filtered",
+			rule: Rule{
+				ID: "unrelated-domain", Sources: []string{"192.0.2.1"},
+				Domains: []string{"domain:unrelated.example"}, Outbound: TagBlock,
+			},
+		},
+		{
+			name: "source rule with DevNet domain is retained",
+			rule: Rule{
+				ID: "devnet-domain", Sources: []string{"192.0.2.1"},
+				Domains: []string{"domain:devnet.example"}, Outbound: TagBlock,
+			},
+			wantSource: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := systemProxyInput()
+			in.Settings.RoutingMode = "global"
+			in.DevNet = &DevNetOverlay{Domains: []string{"domain:devnet.example"}}
+			in.Rules = []Rule{tc.rule}
+
+			raw, diags, err := Build(in)
+			if err != nil {
+				t.Fatalf("Build: %v (diagnostics %+v)", err, diags)
+			}
+			if _, err := core.LoadConfig("json", bytes.NewReader(raw)); err != nil {
+				t.Fatalf("generated config does not load: %v\n%s", err, raw)
+			}
+
+			var cfg struct {
+				Routing struct {
+					Rules []struct {
+						RuleTag string   `json:"ruleTag"`
+						Source  []string `json:"source"`
+					} `json:"rules"`
+				} `json:"routing"`
+			}
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+
+			var found bool
+			var source []string
+			for _, rule := range cfg.Routing.Rules {
+				if rule.RuleTag == "rule-"+tc.rule.ID {
+					found = true
+					source = rule.Source
+					break
+				}
+			}
+			if tc.wantSource {
+				if !found || len(source) != 1 || source[0] != "192.0.2.1" {
+					t.Fatalf("source = %#v, want %#v", source, []string{"192.0.2.1"})
+				}
+			} else if found {
+				t.Fatalf("unrelated source rule was emitted: %#v", source)
+			}
+		})
+	}
+}
+
+func TestBuildHTTPUpgradeUsesHTTPUpgradeSettings(t *testing.T) {
+	in := systemProxyInput()
+	in.Active = Outbound{
+		Protocol: "vless", Address: "upgrade.example.com", Port: 443, Secret: "uuid",
+		Network: "httpupgrade", Path: "/upgrade", Host: "cdn.example.com",
+		Security: "tls", SNI: "cdn.example.com",
+	}
+
+	raw, diags, err := Build(in)
+	if err != nil {
+		t.Fatalf("Build: %v (diagnostics %+v)", err, diags)
+	}
+
+	var cfg struct {
+		Outbounds []struct {
+			Tag            string `json:"tag"`
+			StreamSettings struct {
+				HTTPSettings        json.RawMessage `json:"httpSettings"`
+				HTTPUpgradeSettings struct {
+					Path string `json:"path"`
+					Host string `json:"host"`
+				} `json:"httpupgradeSettings"`
+			} `json:"streamSettings"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	var found bool
+	for _, outbound := range cfg.Outbounds {
+		if outbound.Tag != TagProxy {
+			continue
+		}
+		found = true
+		if len(outbound.StreamSettings.HTTPSettings) != 0 {
+			t.Fatalf("HTTPUpgrade emitted httpSettings: %s", outbound.StreamSettings.HTTPSettings)
+		}
+		if got := outbound.StreamSettings.HTTPUpgradeSettings; got.Path != "/upgrade" || got.Host != "cdn.example.com" {
+			t.Fatalf("httpupgradeSettings = %+v", got)
+		}
+	}
+	if !found {
+		t.Fatal("proxy outbound missing from generated config")
+	}
+	if _, err := core.LoadConfig("json", bytes.NewReader(raw)); err != nil {
+		t.Fatalf("generated config does not load: %v\n%s", err, raw)
+	}
+}
+
 // Mux 及额外的可选节点也能加载。
 func TestBuildWithMuxAndExtraNodesLoads(t *testing.T) {
 	in := systemProxyInput()
@@ -270,7 +484,7 @@ func TestValidation(t *testing.T) {
 		{"no address", func(in *Input) { in.Active.Address = "" }, "address"},
 		{"bad port", func(in *Input) { in.Active.Port = 0 }, "port"},
 		{"no secret", func(in *Input) { in.Active.Secret = "" }, "secret"},
-		{"bad protocol", func(in *Input) { in.Active.Protocol = "wireguard" }, "protocol"},
+		{"bad protocol", func(in *Input) { in.Active.Protocol = "unsupported-protocol" }, "protocol"},
 		{"reality without key", func(in *Input) { in.Active.PublicKey = "" }, "publicKey"},
 		{"bad mode", func(in *Input) { in.Mode = "socks" }, "mode"},
 		{"bad tun name", func(in *Input) { in.Mode = ModeTun; in.Settings.TunName = "eth0" }, "tunName"},
