@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"net"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -63,6 +65,7 @@ type Prober struct {
 	Timeout     time.Duration
 
 	mu      sync.Mutex
+	stealth store.StealthConfig
 	results map[string]Latency
 	history map[string][]int64
 	// generation 防止已取消的运行写入更新的运行：取消后立即重新开始时，
@@ -87,9 +90,36 @@ func NewProber() *Prober {
 		Now:         time.Now,
 		Concurrency: concurrency,
 		Timeout:     timeout,
+		stealth:     store.DefaultStealthConfig(),
 		results:     map[string]Latency{},
 		history:     map[string][]int64{},
 	}
+}
+
+// SetStealth 更新延迟探测请求使用的抗审查伪装配置。
+func (p *Prober) SetStealth(cfg store.StealthConfig) {
+	p.mu.Lock()
+	p.stealth = cloneStealthConfig(cfg)
+	p.mu.Unlock()
+}
+
+// NewHTTPRequest 构造应用了 probe 作用域伪装请求头的 HTTP 探测请求，避免暴露 Go 默认客户端指纹。
+func (p *Prober) NewHTTPRequest(ctx context.Context, targetURL string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	cfg := cloneStealthConfig(p.stealth)
+	p.mu.Unlock()
+	if isZeroStealth(cfg) {
+		cfg = store.DefaultStealthConfig()
+	}
+	stealth.ApplyHTTPHeaders(req, cfg, stealth.ScopeProbe)
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", subscriptionUserAgent)
+	}
+	return req, nil
 }
 
 // SetLimits 更新下一次运行使用的并发数与单节点超时。非法值回退到默认值，
@@ -141,6 +171,22 @@ func (p *Prober) SeedHistory(initial map[string][]int64) {
 			} else {
 				p.results[id] = Latency{State: LatencyFailed, Error: "上次测速超时"}
 			}
+		}
+	}
+}
+
+// PruneHistory 清理已删除节点对应的内存延迟历史与当前测速结果。
+func (p *Prober) PruneHistory(valid map[string]bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id := range p.history {
+		if !valid[id] {
+			delete(p.history, id)
+		}
+	}
+	for id := range p.results {
+		if !valid[id] {
+			delete(p.results, id)
 		}
 	}
 }

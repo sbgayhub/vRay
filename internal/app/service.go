@@ -23,6 +23,7 @@ import (
 	"github.com/sbgayhub/vray/internal/geo"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/secrets"
+	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -232,6 +233,12 @@ func (s *Service) Load() error {
 			Upload: src.Upload, Download: src.Download, Total: src.Total,
 			ExpireAt: src.ExpireAt, LastFetchedAt: src.LastFetchedAt,
 			IntervalMinutes: src.IntervalMinutes,
+			FetchMode:       src.FetchMode,
+			ExcludeRegex:    src.ExcludeRegex,
+			IncludeRegex:    src.IncludeRegex,
+			FilteredCount:   src.FilteredCount,
+			AutoProbe:       src.AutoProbe,
+			AutoExit:        src.AutoExit,
 			ID:              src.ID, Name: src.Name, Enabled: src.Enabled,
 			NodeCount: counts[src.ID], LastError: src.LastError,
 		})
@@ -706,6 +713,16 @@ func (s *Service) disconnectLocked() error {
 	return nil
 }
 
+// reconnectLocked 断开并重新连接当前活动节点；调用方必须持有 mu。
+func (s *Service) reconnectLocked() error {
+	active := s.state.Snapshot().Active
+	if err := s.disconnectLocked(); err != nil {
+		return err
+	}
+	s.state.SetPhase(PhaseConnecting, nil)
+	return s.connectLocked(active)
+}
+
 // secretOf 从凭据保管器读回节点凭据。
 func (s *Service) secretOf(p store.Profile) (string, error) {
 	if p.SecretRef == "" {
@@ -716,6 +733,17 @@ func (s *Service) secretOf(p store.Profile) (string, error) {
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// secretOfForOutbound 允许无认证的 SOCKS/HTTP/MASQUE 节点在 SecretRef 为空时返回空凭据。
+func (s *Service) secretOfForOutbound(p store.Profile) (string, error) {
+	if p.SecretRef == "" {
+		switch strings.ToLower(string(p.Protocol)) {
+		case "socks", "http", "masque":
+			return "", nil
+		}
+	}
+	return s.secretOf(p)
 }
 
 // SetActive 记录连接按钮使用的节点。
@@ -798,6 +826,18 @@ func (s *Service) buildInputWithRules(
 	set store.Settings,
 	rules []store.Rule,
 ) configgen.Input {
+	return s.buildInputWithRulesWithPortAlloc(active, secret, set, rules, true)
+}
+
+// buildInputWithRulesWithPortAlloc 组装生成输入；allocatePorts 为 false 时不调用
+// apiPortLocked 分配端口或产生套接字副作用（用于纯只读配置预览）。
+func (s *Service) buildInputWithRulesWithPortAlloc(
+	active store.Profile,
+	secret string,
+	set store.Settings,
+	rules []store.Rule,
+	allocatePorts bool,
+) configgen.Input {
 	compiledRules := configRules(rules)
 	if sceneRules := CompileSceneRules(set.SceneRoutes); len(sceneRules) > 0 {
 		compiledRules = append(compiledRules, sceneRules...)
@@ -813,6 +853,9 @@ func (s *Service) buildInputWithRules(
 			TunOutboundInterface: "auto",
 			RoutingMode:          set.RoutingMode,
 			MixedPort:            set.MixedPort,
+			AllowLAN:             set.AllowLAN,
+			LANAuth:              set.LANAuth,
+			LANUser:              set.LANUser,
 			LogLevel:             set.LogLevel,
 			ProbeURL:             set.ProbeURL,
 			// 只有 geo 数据文件存在时才生成 geo 规则；否则构建会报告
@@ -820,12 +863,103 @@ func (s *Service) buildInputWithRules(
 			GeoReady: s.paths.HasGeoData(),
 		},
 	}
+	if set.LANPassRef != "" && s.secrets != nil {
+		if raw, err := s.secrets.Get(set.LANPassRef); err == nil {
+			in.Settings.LANPass = string(raw)
+		}
+	}
 	in.Settings.DNSServers = defaultDNS()
+	if set.Tun != nil {
+		tun := set.EffectiveTun()
+		in.Settings.TunMTU = tun.MTU
+		in.Settings.TunOutboundInterface = tun.OutInterface
+		in.Settings.TunAutoDNSToGateway = tun.AutoDNS
+		switch tun.RouteTable {
+		case "ipv4-only":
+			in.Settings.TunRoutingTable = []string{"0.0.0.0/0"}
+		case "custom":
+			in.Settings.TunRoutingTable = []string{"off"}
+		default:
+			in.Settings.TunRoutingTable = nil
+		}
+		if tun.WFPBlockLeak {
+			in.Settings.TunWFPBlockLeak = []string{"allexceptlan"}
+		}
+	}
+	if set.Stealth != nil {
+		st := set.EffectiveStealth()
+		in.Settings.DefaultFingerprint = stealth.ResolveUTLS(st)
+		in.Settings.TransportHeaders = stealth.TransportHeaders(st)
+		in.Settings.TLSFragment = st.TLSFragment
+		in.Settings.FragMode = st.FragMode
+		in.Settings.FragLen = st.FragLen
+		in.Settings.FragInterval = st.FragInterval
+		in.Settings.UDPNoise = st.UDPNoise
+		in.Settings.NoiseType = st.NoiseType
+		in.Settings.NoisePacket = st.NoisePacket
+	}
+	if set.DNS != nil {
+		dnsCfg := set.EffectiveDNS()
+		in.Settings.DomainStrategy = dnsCfg.DomainStrategy
+		in.Settings.DNSQueryStrategy = dnsCfg.QueryStrategy
+		in.Settings.DNSEnableParallelQuery = dnsCfg.EnableParallelQuery
+		in.Settings.DNSServeStale = dnsCfg.ServeStale
+		in.Settings.DNSExpectCNIPs = dnsCfg.ExpectIPs
+		in.Settings.FakeDNS = dnsCfg.Mode == "fakedns"
+		if dnsCfg.Mode != "remote" {
+			in.Settings.DomesticDNS = strings.TrimSpace(dnsCfg.DomesticDNS)
+		}
+		if remote := strings.TrimSpace(dnsCfg.RemoteDNS); remote != "" {
+			var servers []string
+			for _, part := range strings.Split(remote, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					servers = append(servers, p)
+				}
+			}
+			if len(servers) > 0 {
+				in.Settings.DNSServers = servers
+			}
+		}
+		if len(dnsCfg.Hosts) > 0 {
+			hosts := make(map[string]string, len(dnsCfg.Hosts))
+			for _, h := range dnsCfg.Hosts {
+				dom := strings.TrimSpace(h.Domain)
+				ip := strings.TrimSpace(h.IP)
+				if dom != "" && ip != "" {
+					hosts[dom] = ip
+				}
+			}
+			if len(hosts) > 0 {
+				in.Settings.DNSHosts = hosts
+			}
+		}
+		in.Settings.SniffRouteOnly = dnsCfg.RouteOnly
+		if len(dnsCfg.SniffExcluded) > 0 {
+			in.Settings.SniffExcluded = append([]string(nil), dnsCfg.SniffExcluded...)
+		}
+		in.Settings.BlockQUIC = dnsCfg.BlockQUIC
+		if dnsCfg.MuxEnabled || dnsCfg.XUDPEnabled {
+			mux := &configgen.Mux{Enabled: true}
+			if dnsCfg.MuxEnabled {
+				mux.Concurrency = dnsCfg.MuxConcurrency
+			}
+			if dnsCfg.XUDPEnabled {
+				mux.XUDP = dnsCfg.XUDPConcurrency
+				mux.UDP443 = dnsCfg.XUDPProxyUDP443
+			}
+			in.Settings.DefaultMux = mux
+		}
+		in.Settings.TCPFastOpen = dnsCfg.TCPFastOpen
+		in.Settings.TCPMPTCP = dnsCfg.TCPMPTCP
+		in.Settings.HappyEyeballs = dnsCfg.HappyEyeballs
+	}
 	// 同进程引擎支持直接从内存读取流量统计时，不再默认开启无鉴权的本地 API 监听与未使用的本地 DNS 端口。
 	if s.apiPort > 0 {
 		in.Settings.APIPort = s.apiPort
-	} else if _, inProc := s.engine.(StatsSource); !inProc {
-		in.Settings.APIPort = s.apiPortLocked()
+	} else if allocatePorts {
+		if _, inProc := s.engine.(StatsSource); !inProc {
+			in.Settings.APIPort = s.apiPortLocked()
+		}
 	}
 	if s.dnsPort > 0 {
 		in.Settings.DNSPort = s.dnsPort
@@ -1019,6 +1153,7 @@ func (s *Service) proberForSettings(set store.Settings) *Prober {
 	}
 	prober := s.Prober()
 	prober.SetLimits(set.LatencyConcurrency, time.Duration(timeoutMS)*time.Millisecond)
+	prober.SetStealth(set.EffectiveStealth())
 	return prober
 }
 

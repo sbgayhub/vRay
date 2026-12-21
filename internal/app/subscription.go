@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/suburl"
 )
@@ -85,7 +86,7 @@ func looksLikeSubscriptionURL(s string) bool {
 // 做成方法是为了让测试能指向 httptest 服务器；除非测试替换，生产路径
 // 使用服务自己的客户端。
 func (s *Service) fetchSubscription(ctx context.Context, rawURL string) (body []byte, info suburl.SubscriptionInfo, infoOK bool, err error) {
-	return s.fetchSubscriptionWithAgent(ctx, rawURL, subscriptionUserAgent)
+	return s.fetchSubscriptionWithAgent(ctx, rawURL, "")
 }
 
 func (s *Service) fetchSubscriptionWithAgent(ctx context.Context, rawURL, agent string) (body []byte, info suburl.SubscriptionInfo, infoOK bool, err error) {
@@ -93,12 +94,21 @@ func (s *Service) fetchSubscriptionWithAgent(ctx context.Context, rawURL, agent 
 	if err != nil {
 		return nil, info, false, fmt.Errorf("订阅地址无效：%w", err)
 	}
-	if agent == "" {
-		agent = subscriptionUserAgent
+	agent = strings.TrimSpace(agent)
+	customAgent := agent != "" && agent != subscriptionUserAgent && agent != "vRay/1.0 (Xray client)"
+	if customAgent {
+		req.Header.Set("User-Agent", agent)
+		// 部分面板缺少它时会返回不同内容；这是约定俗成的提示。
+		req.Header.Set("Accept", "*/*")
+	} else {
+		stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeSub)
+		if req.Header.Get("User-Agent") == "" {
+			req.Header.Set("User-Agent", subscriptionUserAgent)
+		}
+		if req.Header.Get("Accept") == "" {
+			req.Header.Set("Accept", "*/*")
+		}
 	}
-	req.Header.Set("User-Agent", agent)
-	// 部分面板缺少它时会返回不同内容；这是约定俗成的提示。
-	req.Header.Set("Accept", "*/*")
 
 	client := s.httpClient
 
@@ -175,7 +185,6 @@ func (s *Service) importSubscription(rawURL, name string) {
 		ID:            sourceID,
 		Name:          name,
 		URLRef:        urlKey,
-		UserAgent:     subscriptionUserAgent,
 		Enabled:       true,
 		LastFetchedAt: time.Now(),
 	}

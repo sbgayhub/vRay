@@ -19,8 +19,13 @@ func ruleViews(rules []store.Rule) []RuleView {
 	for _, r := range sorted {
 		v := RuleView{
 			ID: r.ID, Name: r.Name, Enabled: r.Enabled,
-			Domains: r.Domains, IPs: r.IPs, Ports: r.Ports,
-			Process: r.Process, Networks: r.Networks, Outbound: r.Outbound,
+			Domains:  append([]string(nil), r.Domains...),
+			IPs:      append([]string(nil), r.IPs...),
+			Sources:  append([]string(nil), r.Sources...),
+			Ports:    r.Ports,
+			Process:  append([]string(nil), r.Process...),
+			Networks: append([]string(nil), r.Networks...),
+			Outbound: r.Outbound,
 		}
 		if problems := configgen.ValidateRule(toConfigRule(r)); len(problems) > 0 {
 			v.Problem = problems[0].Value + "：" + problems[0].Message
@@ -34,8 +39,12 @@ func ruleViews(rules []store.Rule) []RuleView {
 func toConfigRule(r store.Rule) configgen.Rule {
 	return configgen.Rule{
 		ID: r.ID, Name: r.Name,
-		Domains: r.Domains, IPs: r.IPs, Ports: r.Ports,
-		Process: r.Process, Networks: r.Networks,
+		Domains:  append([]string(nil), r.Domains...),
+		IPs:      append([]string(nil), r.IPs...),
+		Sources:  append([]string(nil), r.Sources...),
+		Ports:    r.Ports,
+		Process:  append([]string(nil), r.Process...),
+		Networks: append([]string(nil), r.Networks...),
 		Outbound: r.Outbound,
 	}
 }

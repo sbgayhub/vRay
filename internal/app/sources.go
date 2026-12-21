@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,6 +17,11 @@ import (
 // SourceEdit 只在编辑期间存在；普通列表永远不包含 URL。
 type SourceEdit struct {
 	ID, Name, URL, UserAgent string
+	FetchMode                string
+	ExcludeRegex             string
+	IncludeRegex             string
+	AutoProbe                bool
+	AutoExit                 bool
 	IntervalMinutes          int
 	Enabled                  bool
 }
@@ -49,8 +55,12 @@ func (s *Service) EditSource(id string) {
 			s.sourceProblem("无法读取订阅地址")
 			return
 		}
-		draft := &SourceEdit{ID: id, Name: src.Name, URL: string(raw), UserAgent: src.UserAgent,
-			IntervalMinutes: src.IntervalMinutes, Enabled: src.Enabled}
+		draft := &SourceEdit{
+			ID: id, Name: src.Name, URL: string(raw), UserAgent: src.UserAgent,
+			FetchMode: src.FetchMode, ExcludeRegex: src.ExcludeRegex, IncludeRegex: src.IncludeRegex,
+			AutoProbe: src.AutoProbe, AutoExit: src.AutoExit,
+			IntervalMinutes: src.IntervalMinutes, Enabled: src.Enabled,
+		}
 		s.state.Update(func(sn *Snapshot) { sn.SourceDraft = draft; sn.SourceResult = "" })
 	}()
 }
@@ -65,10 +75,31 @@ func (s *Service) SaveSource(edit SourceEdit) <-chan struct{} {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		edit.Name, edit.URL = strings.TrimSpace(edit.Name), strings.TrimSpace(edit.URL)
+		edit.FetchMode = strings.TrimSpace(edit.FetchMode)
+		edit.IncludeRegex = strings.TrimSpace(edit.IncludeRegex)
+		edit.ExcludeRegex = strings.TrimSpace(edit.ExcludeRegex)
 		validInterval := edit.IntervalMinutes == 0 || (edit.IntervalMinutes >= 15 && edit.IntervalMinutes <= 10080)
 		if edit.Name == "" || !looksLikeURL(edit.URL) || !validInterval {
 			s.sourceProblem("请填写名称和有效的 HTTP(S) 地址；更新间隔为 0 或 15–10080 分钟")
 			return
+		}
+		switch edit.FetchMode {
+		case "", "auto", "direct", "proxy":
+		default:
+			s.sourceProblem("不支持的订阅拉取模式")
+			return
+		}
+		if edit.IncludeRegex != "" {
+			if _, err := regexp.Compile(edit.IncludeRegex); err != nil {
+				s.sourceProblem("包含过滤正则表达式无效")
+				return
+			}
+		}
+		if edit.ExcludeRegex != "" {
+			if _, err := regexp.Compile(edit.ExcludeRegex); err != nil {
+				s.sourceProblem("排除过滤正则表达式无效")
+				return
+			}
 		}
 		d, err := s.store.Load()
 		i := sourceIndex(d, edit.ID)
@@ -85,6 +116,11 @@ func (s *Service) SaveSource(edit SourceEdit) <-chan struct{} {
 		oldRef := src.URLRef
 		src.Name, src.Host, src.URLRef = edit.Name, subscriptionHost(edit.URL), key
 		src.UserAgent, src.IntervalMinutes, src.Enabled = edit.UserAgent, edit.IntervalMinutes, edit.Enabled
+		src.FetchMode = edit.FetchMode
+		src.IncludeRegex = edit.IncludeRegex
+		src.ExcludeRegex = edit.ExcludeRegex
+		src.AutoProbe = edit.AutoProbe
+		src.AutoExit = edit.AutoExit
 		src.Revision++
 		if err := s.store.PutSource(src); err != nil {
 			_ = s.secrets.Delete(key)
@@ -262,9 +298,9 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 	}
 	ctx, cancel := context.WithTimeout(parent, subscriptionTimeout)
 	defer cancel()
-	agent := src.UserAgent
-	if agent == "" || agent == "vRay/1.0 (Xray client)" {
-		agent = subscriptionUserAgent
+	agent := strings.TrimSpace(src.UserAgent)
+	if agent == "vRay/1.0 (Xray client)" {
+		agent = ""
 	}
 	body, info, infoOK, err := s.fetchSubscriptionWithAgent(ctx, string(rawURL), agent)
 	if err != nil {
@@ -273,6 +309,13 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 	parsed := suburl.ParseText(string(body))
 	if len(parsed.Profiles) == 0 {
 		return fmt.Errorf("订阅未返回可用节点，已保留原节点")
+	}
+	filteredProfiles, filteredCount, err := filterSourceProfiles(parsed.Profiles, src.IncludeRegex, src.ExcludeRegex)
+	if err != nil {
+		return err
+	}
+	if len(filteredProfiles) == 0 {
+		return fmt.Errorf("所有节点（%d 个）均被过滤规则排除，已保留原节点", len(parsed.Profiles))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,7 +335,7 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 			old[identity] = append(old[identity], p)
 		}
 	}
-	profiles := make([]store.Profile, 0, len(d.Profiles)+len(parsed.Profiles))
+	profiles := make([]store.Profile, 0, len(d.Profiles)+len(filteredProfiles))
 	for _, p := range d.Profiles {
 		if p.SourceID != id {
 			profiles = append(profiles, p)
@@ -305,7 +348,7 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 			_ = s.secrets.Delete(ref)
 		}
 	}
-	for _, incoming := range parsed.Profiles {
+	for _, incoming := range filteredProfiles {
 		originalName := incoming.Name
 		key := profileIdentity(incoming, incoming.SecretRef)
 		incoming.ID, incoming.SourceID = newID(), id
@@ -356,6 +399,7 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 	current := &d.Sources[i]
 	current.LastFetchedAt, current.LastError = time.Now(), ""
 	current.UserAgent = agent
+	current.FilteredCount = filteredCount
 	current.Revision++
 	if infoOK {
 		current.Upload, current.Download, current.Total = info.Upload, info.Download, info.Total
@@ -379,8 +423,45 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 	if err := s.Load(); err != nil {
 		return err
 	}
-	s.sourceProblem(fmt.Sprintf("订阅已更新 · %d 个节点", len(parsed.Profiles)))
+	s.sourceProblem(fmt.Sprintf("订阅已更新 · %d 个节点", len(filteredProfiles)))
 	return nil
+}
+
+// filterSourceProfiles 按订阅的 IncludeRegex 与 ExcludeRegex 过滤节点名称并返回被过滤数量。
+func filterSourceProfiles(profiles []store.Profile, includePattern, excludePattern string) ([]store.Profile, int, error) {
+	includePattern = strings.TrimSpace(includePattern)
+	excludePattern = strings.TrimSpace(excludePattern)
+	if includePattern == "" && excludePattern == "" {
+		return profiles, 0, nil
+	}
+	var incRe, excRe *regexp.Regexp
+	var err error
+	if includePattern != "" {
+		incRe, err = regexp.Compile(includePattern)
+		if err != nil {
+			return nil, 0, fmt.Errorf("包含过滤正则无效：%w", err)
+		}
+	}
+	if excludePattern != "" {
+		excRe, err = regexp.Compile(excludePattern)
+		if err != nil {
+			return nil, 0, fmt.Errorf("排除过滤正则无效：%w", err)
+		}
+	}
+	kept := make([]store.Profile, 0, len(profiles))
+	filtered := 0
+	for _, p := range profiles {
+		if incRe != nil && !incRe.MatchString(p.Name) {
+			filtered++
+			continue
+		}
+		if excRe != nil && excRe.MatchString(p.Name) {
+			filtered++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return kept, filtered, nil
 }
 
 func profileIdentity(p store.Profile, secret string) string {

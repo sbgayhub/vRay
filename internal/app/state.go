@@ -62,6 +62,12 @@ type SourceView struct {
 	ExpireAt        time.Time `json:"expireAt"`
 	LastFetchedAt   time.Time `json:"lastFetchedAt"`
 	IntervalMinutes int       `json:"intervalMinutes"`
+	FetchMode       string    `json:"fetchMode,omitempty"`
+	ExcludeRegex    string    `json:"excludeRegex,omitempty"`
+	IncludeRegex    string    `json:"includeRegex,omitempty"`
+	FilteredCount   int       `json:"filteredCount,omitempty"`
+	AutoProbe       bool      `json:"autoProbe,omitempty"`
+	AutoExit        bool      `json:"autoExit,omitempty"`
 	Updating        bool      `json:"updating"`
 	ID              string    `json:"id"`
 	Name            string    `json:"name"`
@@ -77,6 +83,7 @@ type RuleView struct {
 	Enabled  bool     `json:"enabled"`
 	Domains  []string `json:"domains,omitempty"`
 	IPs      []string `json:"ips,omitempty"`
+	Sources  []string `json:"sources,omitempty"`
 	Ports    string   `json:"ports,omitempty"`
 	Process  []string `json:"process,omitempty"`
 	Networks []string `json:"networks,omitempty"`
@@ -217,6 +224,7 @@ func (s *State) Snapshot() Snapshot {
 	for i := range out.Rules {
 		out.Rules[i] = cloneRule(out.Rules[i])
 	}
+	out.Settings = cloneSettingsView(s.snap.Settings)
 	if s.snap.Problem != nil {
 		p := *s.snap.Problem
 		out.Problem = &p
@@ -288,6 +296,7 @@ func (s *State) SetRules(list []RuleView) {
 func cloneRule(r RuleView) RuleView {
 	r.Domains = append([]string(nil), r.Domains...)
 	r.IPs = append([]string(nil), r.IPs...)
+	r.Sources = append([]string(nil), r.Sources...)
 	r.Process = append([]string(nil), r.Process...)
 	r.Networks = append([]string(nil), r.Networks...)
 	return r

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -199,9 +200,12 @@ func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, 
 	if err != nil {
 		return result, fmt.Errorf("无法创建下载测速请求")
 	}
+	stealth.ApplyHTTPHeaders(request, s.effectiveStealthConfig(), stealth.ScopeSpeed)
+	if request.Header.Get("User-Agent") == "" {
+		request.Header.Set("User-Agent", subscriptionUserAgent)
+	}
 	request.Header.Set("Accept-Encoding", "identity")
 	request.Header.Set("Cache-Control", "no-cache")
-	request.Header.Set("User-Agent", subscriptionUserAgent)
 	response, err := copyClient.Do(request)
 	if err != nil {
 		return result, fmt.Errorf("无法通过此节点下载测速文件")

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
+	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -315,8 +316,11 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	if err != nil {
 		return info, fmt.Errorf("无法创建 IP 查询")
 	}
+	stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeExitIP)
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", subscriptionUserAgent)
+	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", subscriptionUserAgent)
 	client, cleanup, err := s.clientForNode(ctx, selected)
 	if err != nil {
 		return info, fmt.Errorf("无法建立节点查询通道，请检查节点配置")
@@ -347,7 +351,10 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	if err != nil {
 		return info, fmt.Errorf("无法创建备用 IP 查询")
 	}
-	req.Header.Set("User-Agent", subscriptionUserAgent)
+	stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeExitIP)
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", subscriptionUserAgent)
+	}
 	return s.fetchIPDetails(client, req, info, true)
 }
 
