@@ -270,3 +270,198 @@ func TestSaveIsRepeatableAndValid(t *testing.T) {
 		}
 	}
 }
+
+// 新字段（Stealth/Tun/DNS/AllowLAN/LANAuth/Source 过滤与自动测速/Rule.Sources）可完整往返持久化。
+func TestV3FieldsRoundTrip(t *testing.T) {
+	s := newStore(t)
+	d, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	d.Settings.AllowLAN = true
+	d.Settings.LANAuth = true
+	d.Settings.LANUser = "lan-user"
+	d.Settings.LANPassRef = "secret:lan-pass"
+	d.Settings.Tun = &TunSettings{
+		WFPBlockLeak: true,
+		AutoDNS:      false,
+		MTU:          9000,
+		OutInterface: "Ethernet0",
+		RouteTable:   "ipv4-only",
+	}
+	d.Settings.Stealth = &StealthConfig{
+		UAPreset:      "firefox-win",
+		CustomUA:      "CustomAgent/1.0",
+		AlignHeaders:  true,
+		Scopes:        map[string]bool{"sub": true, "probe": false, "transport": true},
+		UTLS:          "firefox",
+		SyncUTLS:      false,
+		TLSFragment:   true,
+		FragMode:      "1-3",
+		FragLen:       "20-40",
+		FragInterval:  "5-15",
+		ECHEnabled:    true,
+		ECHDoH:        "https://dns.google/dns-query",
+		NoStdTLSProbe: true,
+		UDPNoise:      true,
+		NoiseType:     "base64",
+		NoisePacket:   "32-128",
+	}
+	d.Settings.DNS = &DNSKernelConfig{
+		Mode:                "fakedns",
+		DomainStrategy:      "IPOnDemand",
+		QueryStrategy:       "UseIPv4",
+		EnableParallelQuery: false,
+		DomesticDNS:         "https://1.12.12.12/dns-query",
+		RemoteDNS:           "https://8.8.8.8/dns-query",
+		ExpectIPs:           false,
+		ServeStale:          false,
+		RouteOnly:           true,
+		SniffExcluded:       []string{"example.internal"},
+		Hosts:               []StaticHost{{Domain: "local.test", IP: "127.0.0.1"}},
+		BlockQUIC:           true,
+		MuxEnabled:          true,
+		MuxConcurrency:      16,
+		XUDPEnabled:         true,
+		XUDPConcurrency:     32,
+		XUDPProxyUDP443:     "allow",
+		TCPFastOpen:         true,
+		TCPMPTCP:            true,
+		HappyEyeballs:       true,
+	}
+	d.Sources = []Source{
+		{
+			ID:            "sub-1",
+			Name:          "Airport",
+			FetchMode:     "proxy",
+			ExcludeRegex:  "(?i)expire|traffic",
+			IncludeRegex:  "(?i)hk|jp",
+			FilteredCount: 4,
+			AutoProbe:     true,
+			AutoExit:      true,
+			Enabled:       true,
+		},
+	}
+	d.Rules = []Rule{
+		{
+			ID:       "r1",
+			Name:     "LAN Device",
+			Enabled:  true,
+			Sources:  []string{"192.168.1.10/32", "10.0.0.0/24"},
+			Outbound: "direct",
+			Order:    1,
+		},
+	}
+
+	if err := s.Save(d); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	got, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load after Save: %v", err)
+	}
+
+	if !got.Settings.AllowLAN || !got.Settings.LANAuth || got.Settings.LANUser != "lan-user" || got.Settings.LANPassRef != "secret:lan-pass" {
+		t.Fatalf("LAN settings mismatch: %+v", got.Settings)
+	}
+	if got.Settings.Tun == nil || *got.Settings.Tun != *d.Settings.Tun {
+		t.Fatalf("Tun mismatch: got %+v, want %+v", got.Settings.Tun, d.Settings.Tun)
+	}
+	if got.Settings.Stealth == nil || got.Settings.Stealth.UAPreset != "firefox-win" ||
+		got.Settings.Stealth.FragMode != "1-3" || !got.Settings.Stealth.ECHEnabled ||
+		!got.Settings.Stealth.NoStdTLSProbe || !got.Settings.Stealth.UDPNoise ||
+		got.Settings.Stealth.Scopes["probe"] != false || !got.Settings.Stealth.Scopes["sub"] {
+		t.Fatalf("Stealth mismatch: %+v", got.Settings.Stealth)
+	}
+	if got.Settings.DNS == nil || got.Settings.DNS.Mode != "fakedns" ||
+		got.Settings.DNS.MuxConcurrency != 16 || got.Settings.DNS.XUDPConcurrency != 32 ||
+		!got.Settings.DNS.BlockQUIC || !got.Settings.DNS.TCPMPTCP || !got.Settings.DNS.HappyEyeballs ||
+		len(got.Settings.DNS.SniffExcluded) != 1 || len(got.Settings.DNS.Hosts) != 1 ||
+		got.Settings.DNS.Hosts[0].Domain != "local.test" {
+		t.Fatalf("DNS mismatch: %+v", got.Settings.DNS)
+	}
+	if len(got.Sources) != 1 || got.Sources[0].ExcludeRegex != "(?i)expire|traffic" ||
+		got.Sources[0].IncludeRegex != "(?i)hk|jp" || got.Sources[0].FilteredCount != 4 ||
+		!got.Sources[0].AutoProbe || !got.Sources[0].AutoExit || got.Sources[0].FetchMode != "proxy" {
+		t.Fatalf("Source mismatch: %+v", got.Sources)
+	}
+	if len(got.Rules) != 1 || len(got.Rules[0].Sources) != 2 || got.Rules[0].Sources[0] != "192.168.1.10/32" {
+		t.Fatalf("Rule.Sources mismatch: %+v", got.Rules)
+	}
+}
+
+// 旧版 db.json 不含 v3 指针字段时保持向后兼容，且 Effective* 返回完整默认值。
+func TestLegacyDBCompatAndEffectiveDefaults(t *testing.T) {
+	s := newStore(t)
+	raw := []byte(`{"schemaVersion":2,"settings":{"mixedPort":2080,"mode":"system-proxy"}}`)
+	if err := os.WriteFile(s.Path(), raw, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	d, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if d.Settings.Tun != nil || d.Settings.Stealth != nil || d.Settings.DNS != nil {
+		t.Fatalf("legacy load should keep nil pointers: tun=%v stealth=%v dns=%v", d.Settings.Tun, d.Settings.Stealth, d.Settings.DNS)
+	}
+
+	if got, want := d.Settings.EffectiveTun(), DefaultTunSettings(); got != want {
+		t.Fatalf("EffectiveTun = %+v, want %+v", got, want)
+	}
+	gotStealth := d.Settings.EffectiveStealth()
+	wantStealth := DefaultStealthConfig()
+	if gotStealth.UAPreset != wantStealth.UAPreset || gotStealth.UTLS != wantStealth.UTLS ||
+		!gotStealth.AlignHeaders || !gotStealth.SyncUTLS || len(gotStealth.Scopes) != len(wantStealth.Scopes) {
+		t.Fatalf("EffectiveStealth = %+v, want %+v", gotStealth, wantStealth)
+	}
+	gotDNS := d.Settings.EffectiveDNS()
+	wantDNS := DefaultDNSKernelConfig()
+	if gotDNS.Mode != wantDNS.Mode || gotDNS.DomesticDNS != wantDNS.DomesticDNS ||
+		gotDNS.MuxConcurrency != wantDNS.MuxConcurrency || gotDNS.XUDPConcurrency != wantDNS.XUDPConcurrency {
+		t.Fatalf("EffectiveDNS = %+v, want %+v", gotDNS, wantDNS)
+	}
+}
+
+// Effective* 对非空但缺失部分字段的配置补齐默认值，且不修改原指针内容。
+func TestEffectiveMethodsFillMissingWithoutMutating(t *testing.T) {
+	origTun := &TunSettings{WFPBlockLeak: true, AutoDNS: false, MTU: 0}
+	origStealth := &StealthConfig{UAPreset: "safari-mac", AlignHeaders: false, TLSFragment: true}
+	origDNS := &DNSKernelConfig{Mode: "remote", MuxEnabled: true, MuxConcurrency: 0, XUDPConcurrency: -1}
+
+	st := Settings{
+		Tun:     origTun,
+		Stealth: origStealth,
+		DNS:     origDNS,
+	}
+
+	tun := st.EffectiveTun()
+	if !tun.WFPBlockLeak || tun.AutoDNS || tun.MTU != 1500 || tun.OutInterface != "auto" || tun.RouteTable != "default" {
+		t.Fatalf("EffectiveTun partial fill = %+v", tun)
+	}
+	if origTun.MTU != 0 || origTun.OutInterface != "" || origTun.RouteTable != "" {
+		t.Fatalf("EffectiveTun mutated original: %+v", origTun)
+	}
+
+	stealth := st.EffectiveStealth()
+	if stealth.UAPreset != "safari-mac" || stealth.AlignHeaders || !stealth.TLSFragment ||
+		stealth.UTLS != "chrome" || stealth.FragMode != "tlshello" || stealth.FragLen != "10-30" ||
+		stealth.FragInterval != "10-20" || stealth.ECHDoH == "" || stealth.NoiseType != "rand" ||
+		stealth.NoisePacket != "16-64" || len(stealth.Scopes) == 0 {
+		t.Fatalf("EffectiveStealth partial fill = %+v", stealth)
+	}
+	if origStealth.UTLS != "" || origStealth.Scopes != nil {
+		t.Fatalf("EffectiveStealth mutated original: %+v", origStealth)
+	}
+
+	dns := st.EffectiveDNS()
+	if dns.Mode != "remote" || !dns.MuxEnabled || dns.DomainStrategy != "IPIfNonMatch" ||
+		dns.QueryStrategy != "UseIP" || dns.DomesticDNS == "" || dns.RemoteDNS == "" ||
+		dns.MuxConcurrency != 8 || dns.XUDPConcurrency != 16 || dns.XUDPProxyUDP443 != "reject" {
+		t.Fatalf("EffectiveDNS partial fill = %+v", dns)
+	}
+	if origDNS.MuxConcurrency != 0 || origDNS.XUDPConcurrency != -1 || origDNS.DomainStrategy != "" {
+		t.Fatalf("EffectiveDNS mutated original: %+v", origDNS)
+	}
+}

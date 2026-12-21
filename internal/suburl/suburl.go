@@ -85,6 +85,14 @@ func parseLink(raw string) (store.Profile, *Diagnostic) {
 		return parseShadowsocks(raw)
 	case strings.HasPrefix(raw, "hysteria2://"), strings.HasPrefix(raw, "hy2://"):
 		return parseHysteria2(raw)
+	case strings.HasPrefix(raw, "wireguard://"), strings.HasPrefix(raw, "wg://"):
+		return parseWireGuard(raw)
+	case strings.HasPrefix(raw, "masque://"):
+		return parseMASQUE(raw)
+	case strings.HasPrefix(raw, "socks://"), strings.HasPrefix(raw, "socks5://"):
+		return parseSOCKS(raw)
+	case strings.HasPrefix(raw, "http://"), strings.HasPrefix(raw, "https://"):
+		return parseHTTP(raw)
 	default:
 		scheme := raw
 		if i := strings.Index(raw, "://"); i > 0 {
@@ -383,6 +391,204 @@ func parseHysteria2(raw string) (store.Profile, *Diagnostic) {
 	return p, nil
 }
 
+func parseWireGuard(raw string) (store.Profile, *Diagnostic) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return store.Profile{}, &Diagnostic{Field: "url", Message: err.Error()}
+	}
+	host, port, diag := hostPort(u)
+	if diag != nil {
+		return store.Profile{}, diag
+	}
+	q := u.Query()
+	privKey := u.User.Username()
+	if privKey == "" {
+		privKey = firstNonEmpty(q.Get("privatekey"), q.Get("secretKey"))
+	}
+	if privKey == "" {
+		return store.Profile{}, &Diagnostic{Field: "secret", Message: "缺少 WireGuard 私钥"}
+	}
+
+	name := fragmentName(u)
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, port)
+	}
+	p := store.Profile{
+		Name:      name,
+		Protocol:  store.ProtoWireGuard,
+		Address:   host,
+		Port:      port,
+		SecretRef: privKey,
+	}
+	p.RawOutbound = rawOutbound(name, string(store.ProtoWireGuard), host, port, privKey, q)
+	return p, nil
+}
+
+func parseMASQUE(raw string) (store.Profile, *Diagnostic) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return store.Profile{}, &Diagnostic{Field: "url", Message: err.Error()}
+	}
+	host, port, diag := hostPort(u)
+	if diag != nil {
+		return store.Profile{}, diag
+	}
+	user, pass := parseOptionalUserPass(u)
+	secret := pass
+	username := user
+	if pass == "" && user != "" {
+		// 仅提供单个凭据时（masque://token@host:port）作为 secret 存储。
+		secret = user
+		username = ""
+	}
+	q := u.Query()
+	if q.Get("path") == "" && u.Path != "" && u.Path != "/" {
+		q.Set("path", u.Path)
+	}
+	if username != "" {
+		q.Set("_username", username)
+	}
+
+	name := fragmentName(u)
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, port)
+	}
+	p := store.Profile{
+		Name:      name,
+		Protocol:  store.ProtoMASQUE,
+		Address:   host,
+		Port:      port,
+		SecretRef: secret,
+	}
+	p.RawOutbound = rawOutbound(name, string(store.ProtoMASQUE), host, port, secret, q)
+	return p, nil
+}
+
+func parseSOCKS(raw string) (store.Profile, *Diagnostic) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return store.Profile{}, &Diagnostic{Field: "url", Message: err.Error()}
+	}
+	host, port, diag := hostPort(u)
+	if diag != nil {
+		return store.Profile{}, diag
+	}
+	user, pass := parseOptionalUserPass(u)
+	q := u.Query()
+	if user != "" {
+		q.Set("_username", user)
+	}
+
+	name := fragmentName(u)
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, port)
+	}
+	p := store.Profile{
+		Name:      name,
+		Protocol:  store.ProtoSOCKS,
+		Address:   host,
+		Port:      port,
+		SecretRef: pass,
+	}
+	p.RawOutbound = rawOutbound(name, string(store.ProtoSOCKS), host, port, pass, q)
+	return p, nil
+}
+
+func parseHTTP(raw string) (store.Profile, *Diagnostic) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return store.Profile{}, &Diagnostic{Field: "url", Message: err.Error()}
+	}
+	host, port, diag := hostPort(u)
+	if diag != nil {
+		return store.Profile{}, diag
+	}
+	user, pass := parseOptionalUserPass(u)
+	q := u.Query()
+	if user != "" {
+		q.Set("_username", user)
+	}
+	if strings.EqualFold(u.Scheme, "https") && q.Get("security") == "" {
+		q.Set("security", "tls")
+	}
+
+	name := fragmentName(u)
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, port)
+	}
+	p := store.Profile{
+		Name:      name,
+		Protocol:  store.ProtoHTTP,
+		Address:   host,
+		Port:      port,
+		SecretRef: pass,
+	}
+	p.RawOutbound = rawOutbound(name, string(store.ProtoHTTP), host, port, pass, q)
+	return p, nil
+}
+
+// parseOptionalUserPass 解析可选的 user:pass，支持 base64 编码的 userinfo。
+func parseOptionalUserPass(u *url.URL) (string, string) {
+	if u.User == nil {
+		return "", ""
+	}
+	if pass, ok := u.User.Password(); ok {
+		return u.User.Username(), pass
+	}
+	raw := u.User.Username()
+	if raw == "" {
+		return "", ""
+	}
+	if dec, ok := decodeBase64(raw); ok {
+		if user, pass, hasColon := strings.Cut(dec, ":"); hasColon {
+			return user, pass
+		}
+	}
+	return raw, ""
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func parseReservedBytes(raw string) []byte {
+	parts := splitCSV(raw)
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]byte, 0, len(parts))
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || n > 255 {
+			return nil
+		}
+		out = append(out, byte(n))
+	}
+	return out
+}
+
 // decodeBase64 接受标准字母表和 URL 安全字母表，带填充或不带填充均可。
 func decodeBase64(s string) (string, bool) {
 	s = strings.TrimSpace(s)
@@ -499,10 +705,35 @@ func rawOutbound(name, protocol, host string, port int, secret string, q url.Val
 		o.AllowInsecure = o.AllowInsecure || value == "1" || value == "true"
 	}
 
-	// REALITY 额外参数。
+	// REALITY / TLS 抗审查扩展参数。
 	o.PublicKey = q.Get("pbk")
 	o.ShortID = q.Get("sid")
 	o.SpiderX = q.Get("spx")
+	o.Mldsa65Verify = firstNonEmpty(q.Get("mldsa65Verify"), q.Get("pqv"))
+	o.ECHConfigList = firstNonEmpty(q.Get("echConfigList"), q.Get("ech"))
+	o.PinnedPeerCertSHA256 = firstNonEmpty(q.Get("pinnedPeerCertSha256"), q.Get("pcs"), q.Get("pinSHA256"))
+	o.FinalMask = q.Get("finalmask")
+	o.FinalMaskParam = q.Get("finalmaskParam")
+	o.DialerProxy = q.Get("dialerProxy")
+
+	// 用户名（SOCKS / HTTP / MASQUE）。
+	o.Username = q.Get("_username")
+
+	// WireGuard / MASQUE 扩展参数。
+	if protocol == string(store.ProtoWireGuard) || protocol == string(store.ProtoMASQUE) {
+		o.PeerPublicKey = firstNonEmpty(q.Get("peerPublicKey"), q.Get("publickey"), q.Get("pbk"))
+		if protocol == string(store.ProtoMASQUE) || protocol == string(store.ProtoWireGuard) {
+			o.PublicKey = ""
+		}
+		o.PreSharedKey = firstNonEmpty(q.Get("preSharedKey"), q.Get("presharedkey"), q.Get("psk"))
+		o.LocalAddress = splitCSV(firstNonEmpty(q.Get("localAddress"), q.Get("address")))
+		if mtuStr := strings.TrimSpace(q.Get("mtu")); mtuStr != "" {
+			if mtu, err := strconv.Atoi(mtuStr); err == nil && mtu > 0 {
+				o.MTU = mtu
+			}
+		}
+		o.Reserved = parseReservedBytes(q.Get("reserved"))
+	}
 
 	// VLESS flow，例如 xtls-rprx-vision。
 	o.Flow = q.Get("flow")

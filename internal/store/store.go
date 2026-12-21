@@ -51,6 +51,8 @@ const (
 	ProtoTrojan      Protocol = "trojan"
 	ProtoShadowsocks Protocol = "shadowsocks"
 	ProtoHysteria2   Protocol = "hysteria2"
+	ProtoMASQUE      Protocol = "masque"
+	ProtoWireGuard   Protocol = "wireguard"
 	ProtoSOCKS       Protocol = "socks"
 	ProtoHTTP        Protocol = "http"
 )
@@ -108,6 +110,12 @@ type Source struct {
 	Name            string    `json:"name"`
 	URLRef          string    `json:"urlRef,omitempty"` // Secrets 中的键
 	UserAgent       string    `json:"userAgent,omitempty"`
+	FetchMode       string    `json:"fetchMode,omitempty"` // auto | direct | proxy
+	ExcludeRegex    string    `json:"excludeRegex,omitempty"`
+	IncludeRegex    string    `json:"includeRegex,omitempty"`
+	FilteredCount   int       `json:"filteredCount,omitempty"`
+	AutoProbe       bool      `json:"autoProbe,omitempty"`
+	AutoExit        bool      `json:"autoExit,omitempty"`
 	IntervalMinutes int       `json:"intervalMinutes,omitempty"`
 	Upload          int64     `json:"upload,omitempty"`
 	Download        int64     `json:"download,omitempty"`
@@ -116,6 +124,126 @@ type Source struct {
 	LastFetchedAt   time.Time `json:"lastFetchedAt,omitempty"`
 	LastError       string    `json:"lastError,omitempty"`
 	Enabled         bool      `json:"enabled"`
+}
+
+// StealthConfig 保存抗审查与流量伪装配置。
+type StealthConfig struct {
+	UAPreset      string          `json:"uaPreset,omitempty"`      // chrome-win | edge-win | firefox-win | safari-mac | rotate | custom
+	CustomUA      string          `json:"customUa,omitempty"`      // 自定义 User-Agent
+	AlignHeaders  bool            `json:"alignHeaders,omitempty"`  // 补齐 Sec-CH-UA / Accept-Language / Sec-Fetch-*
+	Scopes        map[string]bool `json:"scopes,omitempty"`        // sub | probe | speed | exitip | geo | transport
+	UTLS          string          `json:"utls,omitempty"`          // chrome | edge | firefox | safari | ios | randomized
+	SyncUTLS      bool            `json:"syncUtls,omitempty"`      // uTLS 自动与浏览器 UA 对齐
+	TLSFragment   bool            `json:"tlsFragment,omitempty"`   // TLS ClientHello 分片
+	FragMode      string          `json:"fragMode,omitempty"`      // tlshello | 1-3
+	FragLen       string          `json:"fragLen,omitempty"`       // 例如 10-30
+	FragInterval  string          `json:"fragInterval,omitempty"`  // 例如 10-20
+	ECHEnabled    bool            `json:"echEnabled,omitempty"`    // Encrypted Client Hello
+	ECHDoH        string          `json:"echDoh,omitempty"`        // ECH DoH 查询源
+	NoStdTLSProbe bool            `json:"noStdTlsProbe,omitempty"` // 禁用标准库 TLS 预握手钉扎
+	UDPNoise      bool            `json:"udpNoise,omitempty"`      // finalmask UDP noise 注入
+	NoiseType     string          `json:"noiseType,omitempty"`     // rand | str | base64
+	NoisePacket   string          `json:"noisePacket,omitempty"`   // 例如 16-64
+}
+
+// DefaultStealthConfig 返回推荐的抗审查伪装默认配置。
+func DefaultStealthConfig() StealthConfig {
+	return StealthConfig{
+		UAPreset:     "chrome-win",
+		AlignHeaders: true,
+		Scopes: map[string]bool{
+			"sub":       true,
+			"probe":     true,
+			"speed":     true,
+			"exitip":    true,
+			"geo":       true,
+			"transport": true,
+		},
+		UTLS:         "chrome",
+		SyncUTLS:     true,
+		TLSFragment:  false,
+		FragMode:     "tlshello",
+		FragLen:      "10-30",
+		FragInterval: "10-20",
+		ECHEnabled:   false,
+		ECHDoH:       "https://dns.alidns.com/dns-query",
+		UDPNoise:     false,
+		NoiseType:    "rand",
+		NoisePacket:  "16-64",
+	}
+}
+
+// TunSettings 保存 TUN 虚拟网卡与 Windows WFP 防泄漏参数。
+type TunSettings struct {
+	WFPBlockLeak bool   `json:"wfpBlockLeak,omitempty"` // autoSystemWfpBlockLeak
+	AutoDNS      bool   `json:"autoDns,omitempty"`      // autoSystemDnsToGateway
+	MTU          int    `json:"mtu,omitempty"`          // 1280 | 1500 | 9000
+	OutInterface string `json:"outInterface,omitempty"` // auto | 物理网卡名 | off
+	RouteTable   string `json:"routeTable,omitempty"`   // default | ipv4-only | custom
+}
+
+// DefaultTunSettings 返回 TUN 虚拟网卡默认参数。
+func DefaultTunSettings() TunSettings {
+	return TunSettings{
+		WFPBlockLeak: false,
+		AutoDNS:      true,
+		MTU:          1500,
+		OutInterface: "auto",
+		RouteTable:   "default",
+	}
+}
+
+// StaticHost 表示一条静态 DNS Hosts 映射。
+type StaticHost struct {
+	Domain string `json:"domain"`
+	IP     string `json:"ip"`
+}
+
+// DNSKernelConfig 保存 DNS 防泄漏、Sniffing、Mux/XUDP 与 Socket 调优配置。
+type DNSKernelConfig struct {
+	Mode                string       `json:"mode,omitempty"`                // smart | fakedns | remote
+	DomainStrategy      string       `json:"domainStrategy,omitempty"`      // AsIs | IPIfNonMatch | IPOnDemand
+	QueryStrategy       string       `json:"queryStrategy,omitempty"`       // UseIP | UseIPv4 | UseIPv6 | UseSystem
+	EnableParallelQuery bool         `json:"enableParallelQuery,omitempty"` // 并行竞速查询
+	DomesticDNS         string       `json:"domesticDns,omitempty"`
+	RemoteDNS           string       `json:"remoteDns,omitempty"`
+	ExpectIPs           bool         `json:"expectIps,omitempty"`
+	ServeStale          bool         `json:"serveStale,omitempty"`
+	RouteOnly           bool         `json:"routeOnly,omitempty"`
+	SniffExcluded       []string     `json:"sniffExcluded,omitempty"`
+	Hosts               []StaticHost `json:"hosts,omitempty"`
+	BlockQUIC           bool         `json:"blockQuic,omitempty"`
+	MuxEnabled          bool         `json:"muxEnabled,omitempty"`
+	MuxConcurrency      int          `json:"muxConcurrency,omitempty"`
+	XUDPEnabled         bool         `json:"xudpEnabled,omitempty"`
+	XUDPConcurrency     int          `json:"xudpConcurrency,omitempty"`
+	XUDPProxyUDP443     string       `json:"xudpProxyUdp443,omitempty"` // reject | allow | skip
+	TCPFastOpen         bool         `json:"tcpFastOpen,omitempty"`
+	TCPMPTCP            bool         `json:"tcpMptcp,omitempty"`
+	HappyEyeballs       bool         `json:"happyEyeballs,omitempty"`
+}
+
+// DefaultDNSKernelConfig 返回 DNS 与内核调优默认参数。
+func DefaultDNSKernelConfig() DNSKernelConfig {
+	return DNSKernelConfig{
+		Mode:                "smart",
+		DomainStrategy:      "IPIfNonMatch",
+		QueryStrategy:       "UseIP",
+		EnableParallelQuery: true,
+		DomesticDNS:         "https://223.5.5.5/dns-query",
+		RemoteDNS:           "https://1.1.1.1/dns-query",
+		ExpectIPs:           true,
+		ServeStale:          true,
+		RouteOnly:           false,
+		MuxEnabled:          false,
+		MuxConcurrency:      8,
+		XUDPEnabled:         false,
+		XUDPConcurrency:     16,
+		XUDPProxyUDP443:     "reject",
+		TCPFastOpen:         false,
+		TCPMPTCP:            false,
+		HappyEyeballs:       false,
+	}
 }
 
 // Settings 保存非机密的用户偏好。
@@ -131,6 +259,10 @@ type Settings struct {
 	Mode                   string            `json:"mode"`                  // 模式：system-proxy | local-proxy | tun
 	RoutingMode            string            `json:"routingMode,omitempty"` // 路由：rule | global | direct
 	MixedPort              int               `json:"mixedPort"`
+	AllowLAN               bool              `json:"allowLan,omitempty"`
+	LANAuth                bool              `json:"lanAuth,omitempty"`
+	LANUser                string            `json:"lanUser,omitempty"`
+	LANPassRef             string            `json:"lanPassRef,omitempty"` // Secrets 中的键（或留空）
 	ActiveProfile          string            `json:"activeProfile,omitempty"`
 	CloseToTray            bool              `json:"closeToTray"`
 	OpenAtLogin            bool              `json:"openAtLogin"`
@@ -138,6 +270,9 @@ type Settings struct {
 	AutoUpdateChecks       bool              `json:"autoUpdateChecks"`
 	TrackProcesses         bool              `json:"trackProcesses,omitempty"`
 	DevNet                 *devnet.Config    `json:"devNet,omitempty"`
+	Tun                    *TunSettings      `json:"tun,omitempty"`
+	Stealth                *StealthConfig    `json:"stealth,omitempty"`
+	DNS                    *DNSKernelConfig  `json:"dns,omitempty"`
 	TermsAcceptedVersion   int               `json:"termsAcceptedVersion,omitempty"`
 	TermsAcceptedAt        time.Time         `json:"termsAcceptedAt,omitempty"`
 	LogLevel               string            `json:"logLevel"`
@@ -168,6 +303,108 @@ func DefaultSettings() Settings {
 		LatencyConcurrency:     8,
 		LatencyTimeoutMS:       5000,
 	}
+}
+
+// EffectiveTun 返回生效的 TUN 虚拟网卡参数；未配置时返回默认值，已配置时补齐缺失的字符串与数值字段。
+func (s Settings) EffectiveTun() TunSettings {
+	def := DefaultTunSettings()
+	if s.Tun == nil {
+		return def
+	}
+	out := *s.Tun
+	if out.MTU <= 0 {
+		out.MTU = def.MTU
+	}
+	if out.OutInterface == "" {
+		out.OutInterface = def.OutInterface
+	}
+	if out.RouteTable == "" {
+		out.RouteTable = def.RouteTable
+	}
+	return out
+}
+
+// EffectiveStealth 返回生效的抗审查伪装配置；未配置时返回默认值，已配置时补齐缺失的字符串与作用域默认值。
+func (s Settings) EffectiveStealth() StealthConfig {
+	def := DefaultStealthConfig()
+	if s.Stealth == nil {
+		return def
+	}
+	out := *s.Stealth
+	if out.UAPreset == "" {
+		out.UAPreset = def.UAPreset
+	}
+	if out.Scopes == nil {
+		out.Scopes = def.Scopes
+	} else {
+		cloned := make(map[string]bool, len(out.Scopes))
+		for k, v := range out.Scopes {
+			cloned[k] = v
+		}
+		out.Scopes = cloned
+	}
+	if out.UTLS == "" {
+		out.UTLS = def.UTLS
+	}
+	if out.FragMode == "" {
+		out.FragMode = def.FragMode
+	}
+	if out.FragLen == "" {
+		out.FragLen = def.FragLen
+	}
+	if out.FragInterval == "" {
+		out.FragInterval = def.FragInterval
+	}
+	if out.ECHDoH == "" {
+		out.ECHDoH = def.ECHDoH
+	}
+	if out.NoiseType == "" {
+		out.NoiseType = def.NoiseType
+	}
+	if out.NoisePacket == "" {
+		out.NoisePacket = def.NoisePacket
+	}
+	return out
+}
+
+// EffectiveDNS 返回生效的 DNS 与内核调优配置；未配置时返回默认值，已配置时补齐缺失的字符串与数值字段。
+func (s Settings) EffectiveDNS() DNSKernelConfig {
+	def := DefaultDNSKernelConfig()
+	if s.DNS == nil {
+		return def
+	}
+	out := *s.DNS
+	if out.Mode == "" {
+		out.Mode = def.Mode
+	}
+	if out.DomainStrategy == "" {
+		out.DomainStrategy = def.DomainStrategy
+	}
+	if out.QueryStrategy == "" {
+		out.QueryStrategy = def.QueryStrategy
+	}
+	if out.DomesticDNS == "" {
+		out.DomesticDNS = def.DomesticDNS
+	}
+	if out.RemoteDNS == "" {
+		out.RemoteDNS = def.RemoteDNS
+	}
+	if out.MuxConcurrency <= 0 {
+		out.MuxConcurrency = def.MuxConcurrency
+	}
+	if out.XUDPConcurrency <= 0 {
+		out.XUDPConcurrency = def.XUDPConcurrency
+	}
+	if out.XUDPProxyUDP443 == "" {
+		out.XUDPProxyUDP443 = def.XUDPProxyUDP443
+	}
+	if out.SniffExcluded != nil {
+		out.SniffExcluded = append([]string(nil), out.SniffExcluded...)
+	}
+	if out.Hosts != nil {
+		out.Hosts = append([]StaticHost(nil), out.Hosts...)
+	}
+	return out
 }
 
 // Data 是文件保存的全部内容。
@@ -208,6 +445,7 @@ type Rule struct {
 	Enabled  bool     `json:"enabled"`
 	Domains  []string `json:"domains,omitempty"`
 	IPs      []string `json:"ips,omitempty"`
+	Sources  []string `json:"sources,omitempty"`
 	Ports    string   `json:"ports,omitempty"`
 	Process  []string `json:"process,omitempty"`
 	Networks []string `json:"networks,omitempty"`

@@ -97,8 +97,14 @@ func EncodeOutbound(o configgen.Outbound) (string, error) {
 
 	case "hysteria2", "hysteria", "hy2":
 		q := url.Values{}
+		if o.Security != "" && o.Security != "none" {
+			q.Set("security", o.Security)
+		}
 		if o.SNI != "" {
 			q.Set("sni", o.SNI)
+		}
+		if o.Fingerprint != "" {
+			q.Set("fp", o.Fingerprint)
 		}
 		if o.ALPN != "" {
 			q.Set("alpn", o.ALPN)
@@ -109,6 +115,7 @@ func EncodeOutbound(o configgen.Outbound) (string, error) {
 		if o.PinnedPeerCertSHA256 != "" {
 			q.Set("pinSHA256", o.PinnedPeerCertSHA256)
 		}
+		appendAntiCensorshipQuery(q, o)
 		u := &url.URL{
 			Scheme:   "hysteria2",
 			User:     url.User(o.Secret),
@@ -118,8 +125,133 @@ func EncodeOutbound(o configgen.Outbound) (string, error) {
 		}
 		return u.String(), nil
 
+	case "wireguard", "wg":
+		q := url.Values{}
+		if o.PeerPublicKey != "" {
+			q.Set("publickey", o.PeerPublicKey)
+		}
+		if o.PreSharedKey != "" {
+			q.Set("presharedkey", o.PreSharedKey)
+		}
+		if len(o.LocalAddress) > 0 {
+			q.Set("address", strings.Join(o.LocalAddress, ","))
+		}
+		if o.MTU > 0 {
+			q.Set("mtu", strconv.Itoa(o.MTU))
+		}
+		if len(o.Reserved) > 0 {
+			parts := make([]string, len(o.Reserved))
+			for i, b := range o.Reserved {
+				parts[i] = strconv.Itoa(int(b))
+			}
+			q.Set("reserved", strings.Join(parts, ","))
+		}
+		appendAntiCensorshipQuery(q, o)
+		u := &url.URL{
+			Scheme:   "wireguard",
+			User:     url.User(o.Secret),
+			Host:     addr,
+			RawQuery: q.Encode(),
+			Fragment: o.Name,
+		}
+		return u.String(), nil
+
+	case "masque":
+		q := buildOutboundQuery(o)
+		if o.PeerPublicKey != "" {
+			q.Set("pbk", o.PeerPublicKey)
+		}
+		if len(o.LocalAddress) > 0 {
+			q.Set("address", strings.Join(o.LocalAddress, ","))
+		}
+		if o.MTU > 0 {
+			q.Set("mtu", strconv.Itoa(o.MTU))
+		}
+		var userInfo *url.Userinfo
+		if o.Username != "" {
+			userInfo = url.UserPassword(o.Username, o.Secret)
+		} else if o.Secret != "" {
+			userInfo = url.User(o.Secret)
+		}
+		u := &url.URL{
+			Scheme:   "masque",
+			User:     userInfo,
+			Host:     addr,
+			RawQuery: q.Encode(),
+			Fragment: o.Name,
+		}
+		return u.String(), nil
+
+	case "socks", "socks5":
+		q := url.Values{}
+		appendAntiCensorshipQuery(q, o)
+		u := &url.URL{
+			Scheme:   "socks5",
+			User:     encodeUserPass(o.Username, o.Secret),
+			Host:     addr,
+			RawQuery: q.Encode(),
+			Fragment: o.Name,
+		}
+		return u.String(), nil
+
+	case "http", "https":
+		scheme := "http"
+		if proto == "https" || o.Security == "tls" {
+			scheme = "https"
+		}
+		q := url.Values{}
+		if o.SNI != "" {
+			q.Set("sni", o.SNI)
+		}
+		if o.AllowInsecure {
+			q.Set("allowInsecure", "1")
+		}
+		appendAntiCensorshipQuery(q, o)
+		u := &url.URL{
+			Scheme:   scheme,
+			User:     encodeUserPass(o.Username, o.Secret),
+			Host:     addr,
+			RawQuery: q.Encode(),
+			Fragment: o.Name,
+		}
+		return u.String(), nil
+
 	default:
 		return "", fmt.Errorf("不支持导出协议 %q", o.Protocol)
+	}
+}
+
+func encodeUserPass(user, pass string) *url.Userinfo {
+	if user != "" && pass != "" {
+		return url.UserPassword(user, pass)
+	}
+	if user != "" {
+		return url.User(user)
+	}
+	if pass != "" {
+		return url.UserPassword("", pass)
+	}
+	return nil
+}
+
+func appendAntiCensorshipQuery(q url.Values, o configgen.Outbound) {
+	if o.Mldsa65Verify != "" {
+		q.Set("pqv", o.Mldsa65Verify)
+	}
+	if o.ECHConfigList != "" {
+		q.Set("ech", o.ECHConfigList)
+	}
+	if o.PinnedPeerCertSHA256 != "" && q.Get("pinSHA256") == "" {
+		q.Set("pcs", o.PinnedPeerCertSHA256)
+	}
+	if o.FinalMask != "" {
+		q.Set("finalmask", o.FinalMask)
+	}
+	if o.FinalMaskParam != "" {
+		q.Set("finalmaskParam", o.FinalMaskParam)
+	}
+	if o.DialerProxy != "" {
+		q.Set("dialerProxy", o.DialerProxy)
 	}
 }
 
@@ -166,5 +298,6 @@ func buildOutboundQuery(o configgen.Outbound) url.Values {
 	if o.SpiderX != "" {
 		q.Set("spx", o.SpiderX)
 	}
+	appendAntiCensorshipQuery(q, o)
 	return q
 }

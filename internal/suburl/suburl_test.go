@@ -279,8 +279,8 @@ func TestParseHysteria2(t *testing.T) {
 
 // 不支持的 scheme 会按名称拒绝。
 func TestParseUnsupportedScheme(t *testing.T) {
-	_, err := parseLinkForTest("wireguard://abc@host:1")
-	if err == nil || !strings.Contains(err.Error(), "wireguard") {
+	_, err := parseLinkForTest("ftp://abc@host:1")
+	if err == nil || !strings.Contains(err.Error(), "ftp") {
 		t.Fatalf("err = %v, want it to name the scheme", err)
 	}
 }
@@ -343,5 +343,169 @@ func TestParseSubscriptionUserInfo(t *testing.T) {
 	}
 	if _, ok := ParseSubscriptionUserInfo("garbage"); ok {
 		t.Fatal("junk header should not parse")
+	}
+}
+
+func TestParseV3ProtocolsAndParams(t *testing.T) {
+	b64UserPass := base64.RawURLEncoding.EncodeToString([]byte("alice:secret"))
+	cases := []struct {
+		name string
+		link string
+		want configgen.Outbound
+	}{
+		{
+			name: "wireguard",
+			link: "wireguard://PRIVKEY@wg.example.com:51820?publickey=PEERPUB&presharedkey=PSKVAL&address=10.0.0.2/32,fd00::2/128&mtu=1280&reserved=1,2,3#WG%20Node",
+			want: configgen.Outbound{
+				Name:          "WG Node",
+				Protocol:      "wireguard",
+				Address:       "wg.example.com",
+				Port:          51820,
+				Secret:        "PRIVKEY",
+				PeerPublicKey: "PEERPUB",
+				PreSharedKey:  "PSKVAL",
+				LocalAddress:  []string{"10.0.0.2/32", "fd00::2/128"},
+				MTU:           1280,
+				Reserved:      []byte{1, 2, 3},
+			},
+		},
+		{
+			name: "wg alias",
+			link: "wg://PRIV2@wg2.example.com:51820?pbk=PUB2&psk=PSK2&localAddress=172.16.0.2/32#WG2",
+			want: configgen.Outbound{
+				Name:          "WG2",
+				Protocol:      "wireguard",
+				Address:       "wg2.example.com",
+				Port:          51820,
+				Secret:        "PRIV2",
+				PeerPublicKey: "PUB2",
+				PreSharedKey:  "PSK2",
+				LocalAddress:  []string{"172.16.0.2/32"},
+			},
+		},
+		{
+			name: "masque",
+			link: "masque://user:pass@mq.example.com:443?host=cdn.example.com&sni=mq.example.com&path=/masque&pbk=MQPUB&address=10.8.0.2/32&mtu=1350#MASQUE",
+			want: configgen.Outbound{
+				Name:          "MASQUE",
+				Protocol:      "masque",
+				Address:       "mq.example.com",
+				Port:          443,
+				Username:      "user",
+				Secret:        "pass",
+				Host:          "cdn.example.com",
+				SNI:           "mq.example.com",
+				Path:          "/masque",
+				PeerPublicKey: "MQPUB",
+				LocalAddress:  []string{"10.8.0.2/32"},
+				MTU:           1350,
+			},
+		},
+		{
+			name: "socks5 plain",
+			link: "socks5://bob:pw123@s5.example.com:1080#S5",
+			want: configgen.Outbound{
+				Name:     "S5",
+				Protocol: "socks",
+				Address:  "s5.example.com",
+				Port:     1080,
+				Username: "bob",
+				Secret:   "pw123",
+			},
+		},
+		{
+			name: "socks base64 userinfo",
+			link: "socks://" + b64UserPass + "@s4.example.com:1081#S4",
+			want: configgen.Outbound{
+				Name:     "S4",
+				Protocol: "socks",
+				Address:  "s4.example.com",
+				Port:     1081,
+				Username: "alice",
+				Secret:   "secret",
+			},
+		},
+		{
+			name: "http proxy",
+			link: "http://u1:p1@http.example.com:8080#HTTP",
+			want: configgen.Outbound{
+				Name:     "HTTP",
+				Protocol: "http",
+				Address:  "http.example.com",
+				Port:     8080,
+				Username: "u1",
+				Secret:   "p1",
+			},
+		},
+		{
+			name: "https proxy",
+			link: "https://u2:p2@https.example.com:8443?sni=https.example.com#HTTPS",
+			want: configgen.Outbound{
+				Name:     "HTTPS",
+				Protocol: "http",
+				Address:  "https.example.com",
+				Port:     8443,
+				Username: "u2",
+				Secret:   "p2",
+				Security: "tls",
+				SNI:      "https.example.com",
+			},
+		},
+		{
+			name: "vless v3 anti-censorship params",
+			link: "vless://11111111-2222-3333-4444-555555555555@v3.example.com:443?type=httpupgrade&path=/up&host=h.example.com&security=reality&pbk=PUB&pqv=MLDSA65&ech=ECHDATA&pcs=SHA256PIN&finalmask=noise&finalmaskParam=16-64&dialerProxy=relay#V3",
+			want: configgen.Outbound{
+				Name:                 "V3",
+				Protocol:             "vless",
+				Address:              "v3.example.com",
+				Port:                 443,
+				Secret:               "11111111-2222-3333-4444-555555555555",
+				Network:              "httpupgrade",
+				Path:                 "/up",
+				Host:                 "h.example.com",
+				Security:             "reality",
+				PublicKey:            "PUB",
+				Mldsa65Verify:        "MLDSA65",
+				ECHConfigList:        "ECHDATA",
+				PinnedPeerCertSHA256: "SHA256PIN",
+				FinalMask:            "noise",
+				FinalMaskParam:       "16-64",
+				DialerProxy:          "relay",
+			},
+		},
+		{
+			name: "trojan and hy2 alias params",
+			link: "trojan://tpw@tr.example.com:443?security=tls&sni=tr.example.com&mldsa65Verify=ML2&echConfigList=ECH2&pinnedPeerCertSha256=PIN2&finalmask=salamander&finalmaskParam=k#TR2",
+			want: configgen.Outbound{
+				Name:                 "TR2",
+				Protocol:             "trojan",
+				Address:              "tr.example.com",
+				Port:                 443,
+				Secret:               "tpw",
+				Security:             "tls",
+				SNI:                  "tr.example.com",
+				Mldsa65Verify:        "ML2",
+				ECHConfigList:        "ECH2",
+				PinnedPeerCertSHA256: "PIN2",
+				FinalMask:            "salamander",
+				FinalMaskParam:       "k",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := parseLinkForTest(tc.link)
+			if err != nil {
+				t.Fatalf("parseLinkForTest: %v", err)
+			}
+			var got configgen.Outbound
+			if err := json.Unmarshal(p.RawOutbound, &got); err != nil {
+				t.Fatalf("unmarshal RawOutbound: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("outbound = %+v\nwant        %+v", got, tc.want)
+			}
+		})
 	}
 }
