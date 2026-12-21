@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/devnet"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 // settingsForm 是设置页面的可编辑副本。
@@ -21,32 +23,51 @@ import (
 // 它采用副本而非实时绑定：页面显示已存储的值，用户编辑草稿，保存时写入。
 // 直接编辑快照会让输入到一半的端口进入重连流程。
 type settingsForm struct {
-	tab                string
-	search             string
-	lookupKey          string
-	pending            bool
-	mode               string
-	port               string
-	logLevel           string
-	probeURL           string
-	autoLatency        bool
-	latencyIntervalMin string
-	latencyConcurrency string
-	latencyTimeoutMS   string
-	closeTray          bool
-	openLogin          bool
-	autoRecon          bool
-	autoUpdate         bool
-	trackProcesses     bool
-	devNet             devnet.Config
-	devNetExtraInput   string
-	devNetShell        string
-	devNetDetected     []devnet.DetectedNetwork
-	devNetProbed       bool
-	devNetProbing      bool
-	devNetProbeCh      <-chan []devnet.DetectedNetwork
-	envCopiedUntil     time.Time
-	pathCopiedUntil    time.Time
+	tab                   string
+	search                string
+	lookupKey             string
+	pending               bool
+	mode                  string
+	port                  string
+	allowLAN              bool
+	lanAuth               bool
+	lanUser               string
+	lanPassInput          string
+	lanPassMsg            string
+	lanCopiedUntil        time.Time
+	tun                   store.TunSettings
+	stealth               store.StealthConfig
+	dns                   store.DNSKernelConfig
+	muxConcStr            string
+	xudpConcStr           string
+	hostDomainInput       string
+	hostIPInput           string
+	sniffExcludeInput     string
+	headerCopiedUntil     time.Time
+	backupIncludeProfiles bool
+	backupText            string
+	backupMsg             string
+	backupErr             bool
+	logLevel              string
+	probeURL              string
+	autoLatency           bool
+	latencyIntervalMin    string
+	latencyConcurrency    string
+	latencyTimeoutMS      string
+	closeTray             bool
+	openLogin             bool
+	autoRecon             bool
+	autoUpdate            bool
+	trackProcesses        bool
+	devNet                devnet.Config
+	devNetExtraInput      string
+	devNetShell           string
+	devNetDetected        []devnet.DetectedNetwork
+	devNetProbed          bool
+	devNetProbing         bool
+	devNetProbeCh         <-chan []devnet.DetectedNetwork
+	envCopiedUntil        time.Time
+	pathCopiedUntil       time.Time
 
 	// loaded 表示草稿已填充过一次。此后草稿归用户所有：参见 sync。
 	loaded bool
@@ -85,6 +106,43 @@ func (f *settingsForm) fromSnapshot(snap app.Snapshot) {
 		f.mode = "system-proxy"
 	}
 	f.port = strconv.Itoa(snap.Settings.MixedPort)
+	f.allowLAN = snap.Settings.AllowLAN
+	f.lanAuth = snap.Settings.LANAuth
+	f.lanUser = snap.Settings.LANUser
+	f.tun = snap.Settings.Tun
+	if f.tun.MTU <= 0 {
+		f.tun.MTU = store.DefaultTunSettings().MTU
+	}
+	if f.tun.OutInterface == "" {
+		f.tun.OutInterface = store.DefaultTunSettings().OutInterface
+	}
+	if f.tun.RouteTable == "" {
+		f.tun.RouteTable = store.DefaultTunSettings().RouteTable
+	}
+	f.stealth = snap.Settings.Stealth
+	if f.stealth.UAPreset == "" {
+		f.stealth = store.DefaultStealthConfig()
+	} else if f.stealth.Scopes != nil {
+		f.stealth.Scopes = maps.Clone(f.stealth.Scopes)
+	}
+	f.dns = snap.Settings.DNS
+	if f.dns.Mode == "" {
+		f.dns = store.DefaultDNSKernelConfig()
+	} else {
+		f.dns.SniffExcluded = append([]string(nil), f.dns.SniffExcluded...)
+		f.dns.Hosts = append([]store.StaticHost(nil), f.dns.Hosts...)
+	}
+	if f.dns.MuxConcurrency <= 0 {
+		f.dns.MuxConcurrency = store.DefaultDNSKernelConfig().MuxConcurrency
+	}
+	if f.dns.XUDPConcurrency <= 0 {
+		f.dns.XUDPConcurrency = store.DefaultDNSKernelConfig().XUDPConcurrency
+	}
+	if f.dns.XUDPProxyUDP443 == "" {
+		f.dns.XUDPProxyUDP443 = store.DefaultDNSKernelConfig().XUDPProxyUDP443
+	}
+	f.muxConcStr = strconv.Itoa(f.dns.MuxConcurrency)
+	f.xudpConcStr = strconv.Itoa(f.dns.XUDPConcurrency)
 	f.logLevel = snap.Settings.LogLevel
 	f.probeURL = snap.Settings.ProbeURL
 	f.autoLatency = snap.Settings.AutoLatencyTest
@@ -114,9 +172,28 @@ func (f *settingsForm) view() app.SettingsView {
 	dn := f.devNet
 	dn.Rebind = dn.Loopback
 	dn.Extras = append([]string(nil), f.devNet.Extras...)
+	st := f.stealth
+	if st.Scopes != nil {
+		st.Scopes = maps.Clone(st.Scopes)
+	}
+	dnsCfg := f.dns
+	if n, err := strconv.Atoi(strings.TrimSpace(f.muxConcStr)); err == nil && n > 0 {
+		dnsCfg.MuxConcurrency = n
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(f.xudpConcStr)); err == nil && n > 0 {
+		dnsCfg.XUDPConcurrency = n
+	}
+	dnsCfg.SniffExcluded = append([]string(nil), f.dns.SniffExcluded...)
+	dnsCfg.Hosts = append([]store.StaticHost(nil), f.dns.Hosts...)
 	return app.SettingsView{
 		Mode:                   f.mode,
 		MixedPort:              port,
+		AllowLAN:               f.allowLAN,
+		LANAuth:                f.lanAuth,
+		LANUser:                strings.TrimSpace(f.lanUser),
+		Tun:                    f.tun,
+		Stealth:                st,
+		DNS:                    dnsCfg,
 		LogLevel:               f.logLevel,
 		ProbeURL:               strings.TrimSpace(f.probeURL),
 		AutoLatencyTest:        f.autoLatency,
@@ -158,12 +235,35 @@ func (f *settingsForm) isDirty(snap app.Snapshot) bool {
 	cur := f.view()
 	saved := snap.Settings
 	if cur.Mode != saved.Mode || cur.MixedPort != saved.MixedPort || cur.LogLevel != saved.LogLevel ||
+		cur.AllowLAN != saved.AllowLAN || cur.LANAuth != saved.LANAuth || cur.LANUser != saved.LANUser ||
+		cur.Tun != saved.Tun ||
 		cur.ProbeURL != saved.ProbeURL || cur.AutoLatencyTest != saved.AutoLatencyTest ||
 		cur.LatencyIntervalMinutes != saved.LatencyIntervalMinutes ||
 		cur.LatencyConcurrency != saved.LatencyConcurrency ||
 		cur.LatencyTimeoutMS != saved.LatencyTimeoutMS || cur.CloseToTray != saved.CloseToTray ||
 		cur.OpenAtLogin != saved.OpenAtLogin || cur.AutoReconnect != saved.AutoReconnect ||
 		cur.AutoUpdateChecks != saved.AutoUpdateChecks || cur.TrackProcesses != saved.TrackProcesses {
+		return true
+	}
+	sa, sb := cur.Stealth, saved.Stealth
+	if sa.UAPreset != sb.UAPreset || sa.CustomUA != sb.CustomUA || sa.AlignHeaders != sb.AlignHeaders ||
+		sa.UTLS != sb.UTLS || sa.SyncUTLS != sb.SyncUTLS || sa.TLSFragment != sb.TLSFragment ||
+		sa.FragMode != sb.FragMode || sa.FragLen != sb.FragLen || sa.FragInterval != sb.FragInterval ||
+		sa.ECHEnabled != sb.ECHEnabled || sa.ECHDoH != sb.ECHDoH || sa.NoStdTLSProbe != sb.NoStdTLSProbe ||
+		sa.UDPNoise != sb.UDPNoise || sa.NoiseType != sb.NoiseType || sa.NoisePacket != sb.NoisePacket ||
+		!maps.Equal(sa.Scopes, sb.Scopes) {
+		return true
+	}
+	da, db := cur.DNS, saved.DNS
+	if da.Mode != db.Mode || da.DomainStrategy != db.DomainStrategy || da.QueryStrategy != db.QueryStrategy ||
+		da.EnableParallelQuery != db.EnableParallelQuery || da.DomesticDNS != db.DomesticDNS ||
+		da.RemoteDNS != db.RemoteDNS || da.ExpectIPs != db.ExpectIPs || da.ServeStale != db.ServeStale ||
+		da.RouteOnly != db.RouteOnly || da.BlockQUIC != db.BlockQUIC ||
+		da.MuxEnabled != db.MuxEnabled || da.MuxConcurrency != db.MuxConcurrency ||
+		da.XUDPEnabled != db.XUDPEnabled || da.XUDPConcurrency != db.XUDPConcurrency ||
+		da.XUDPProxyUDP443 != db.XUDPProxyUDP443 || da.TCPFastOpen != db.TCPFastOpen ||
+		da.TCPMPTCP != db.TCPMPTCP || da.HappyEyeballs != db.HappyEyeballs ||
+		!slices.Equal(da.SniffExcluded, db.SniffExcluded) || !slices.Equal(da.Hosts, db.Hosts) {
 		return true
 	}
 	a, b := cur.DevNet, saved.DevNet
@@ -320,12 +420,21 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 		r.triggerDevNetProbe()
 	}
 
+	w, _ := c.Size()
+	searchW := float32(224)
+	tabPad := float32(9)
+	if w < 1080 {
+		searchW = 160
+		tabPad = 6
+	}
 	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Gap(12).Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Row(c).Height(32).Gap(2).Padding(2).Radius(9).AlignItems(ui.Center).
+		ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(c).MinHeight(32).Gap(2).Padding(2).Radius(9).AlignItems(ui.Center).
 				Background(t.Background.Alpha(0.55)).Border(1, t.Border).Wrap().Children(func() {
 				for _, tab := range []struct{ id, label string }{
 					{"general", "常规与代理"},
+					{"stealth", "抗审查"},
+					{"dns", "DNS 与内核"},
 					{"devnet", "开发者网络"},
 					{"telemetry", "观测与测速"},
 					{"storage", "存储与自检"},
@@ -336,13 +445,13 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 					if active {
 						bg, ink = t.Surface, t.Text
 					}
-					btn := ui.ButtonBase(c).Label("设置分类 "+tab.label).Height(26).Padding(0, 11).
+					btn := ui.ButtonBase(c).Label("设置分类 "+tab.label).Height(26).Padding(0, tabPad).
 						Radius(7).Background(bg)
 					if btn.Hovered() && !active {
 						btn.Background(t.SurfaceHover)
 					}
 					btn.Children(func() {
-						txt := ui.Text(c, tr(c, tab.label)).FontSize(11.5).SingleLine().TextColor(ink)
+						txt := ui.Text(c, tr(c, tab.label)).FontSize(11).SingleLine().TextColor(ink)
 						if active {
 							txt.Bold()
 						}
@@ -354,7 +463,7 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 				}
 			})
 			ui.Spacer(c)
-			ui.Box(c).Width(256).Children(func() {
+			ui.Box(c).Width(searchW).Children(func() {
 				searchInput(c, "搜索设置", &f.search, "搜索设置（如 EasyTier / 端口）")
 			})
 		})
@@ -367,13 +476,25 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 8, 0).Children(func() {
 				shown := 0
 
-				if f.showCard("general", "连接 代理模式 系统代理 仅代理 TUN 本地端口 2080 HTTP SOCKS5 断线后自动重连") {
+				if f.showCard("general", "连接 代理模式 系统代理 仅代理 TUN WFP MTU 路由表 本地端口 2080 HTTP SOCKS5 断线后自动重连") {
 					shown++
 					r.settingsProxySection(c)
 				}
 				if f.showCard("general", "窗口 桌面窗口与开机启动 关闭窗口时留在托盘继续运行 开机时自动启动") {
 					shown++
 					r.settingsWindowSection(c)
+				}
+				if f.showCard("general", "局域网共享 LAN 0.0.0.0 认证 账号 密码") {
+					shown++
+					r.settingsLANSection(c, snap)
+				}
+				if f.showCard("stealth", "抗审查 伪装 UA User-Agent Sec-CH-UA WAF uTLS Fragment 分片 ECH finalmask UDP Noise 钉扎") {
+					shown++
+					r.settingsStealthSection(c, snap)
+				}
+				if f.showCard("dns", "DNS 内核调优 FakeDNS DoH domainStrategy queryStrategy expectIPs serveStale Hosts 嗅探 routeOnly QUIC Mux XUDP TFO MPTCP HappyEyeballs") {
+					shown++
+					r.settingsDNSSection(c)
 				}
 				if f.showCard("devnet", "开发者网络直连放行 Tailscale EasyTier Astral ZeroTier Docker WSL VPN NO_PROXY 内网 局域网 MagicDNS") {
 					shown++
@@ -394,6 +515,10 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 				if f.showCard("storage", "环境自检 运行自检 平台 geoip geosite 端口 wintun") {
 					shown++
 					r.selfCheckCard(c, snap)
+				}
+				if f.showCard("storage", "配置预览 Xray config.json 脱敏 备份 恢复 导出 导入") {
+					shown++
+					r.settingsConfigAndBackupSection(c, snap)
 				}
 				if f.showCard("about", "软件更新 自动检查更新 版本 发布") {
 					shown++
@@ -486,6 +611,7 @@ func (r *Root) settingsProxySection(c *ui.Context) {
 				}
 			})
 		}
+		r.settingsTunSubpanel(c)
 
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Wrap().Children(func() {

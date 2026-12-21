@@ -55,6 +55,8 @@ func (r *Root) popupIsOpen(kind string) bool {
 		return r.sourceDeleting != ""
 	case "软件更新":
 		return r.updateOpen
+	case "Xray 配置预览":
+		return r.configPreview.open
 	case "免责声明与使用协议":
 		return r.legalOpen || r.consentOpen
 	}
@@ -91,6 +93,8 @@ func (r *Root) dismissPopup(kind string) {
 		r.sourceDeleting = ""
 	case "软件更新":
 		r.updateOpen = false
+	case "Xray 配置预览":
+		r.configPreview.open = false
 	case "免责声明与使用协议":
 		r.legalOpen = false
 		r.consentOpen = r.svc.State().Snapshot().ConsentRequired
@@ -159,6 +163,8 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 			height = 560
 		case "软件更新":
 			width, height = 520, 560
+		case "Xray 配置预览":
+			width, height = 720, 620
 		case "免责声明与使用协议":
 			width, height = 620, 640
 		}
@@ -297,6 +303,8 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 			r.importDialog(c, snap)
 		case "软件更新":
 			r.updateDialog(c, snap)
+		case "Xray 配置预览":
+			r.configPreviewDialog(c)
 		case "免责声明与使用协议":
 			r.legalDialog(c)
 			r.consentDialog(c, snap)

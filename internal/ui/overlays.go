@@ -61,6 +61,8 @@ func (r *Root) modalWithClose(c *ui.Context, title string, open *bool, closable 
 			panel.MaxWidth(500)
 		} else if title == "策略组编辑" {
 			panel.MaxWidth(700)
+		} else if title == "Xray 配置预览" {
+			panel.MaxWidth(720)
 		}
 		r.popupSurface(c, panel)
 		kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
