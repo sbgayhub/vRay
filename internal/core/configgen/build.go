@@ -817,28 +817,7 @@ func buildDNS(s Settings, dev *DevNetOverlay) *dnsConfig {
 	if s.FakeDNS {
 		cfg.Servers = append(cfg.Servers, dnsServer{Address: "fakedns"})
 	}
-	if dev != nil {
-		for _, sp := range dev.SplitDNS {
-			if sp.Server != "" && len(sp.Domains) > 0 {
-				cfg.Servers = append(cfg.Servers, dnsServer{
-					Address: sp.Server,
-					Domains: sp.Domains,
-				})
-			}
-		}
-		if dev.MeshDNSServer != "" && len(dev.MeshDNSDomain) > 0 {
-			cfg.Servers = append(cfg.Servers, dnsServer{
-				Address: dev.MeshDNSServer,
-				Domains: dev.MeshDNSDomain,
-			})
-		}
-		if len(dev.LocalDNS) > 0 {
-			cfg.Servers = append(cfg.Servers, dnsServer{
-				Address: "localhost",
-				Domains: dev.LocalDNS,
-			})
-		}
-	}
+	cfg.Servers = append(cfg.Servers, devNetSplitDNSServers(dev)...)
 	if s.DomesticDNS != "" {
 		domSrv := dnsServer{Address: s.DomesticDNS}
 		if s.GeoReady {
@@ -856,6 +835,50 @@ func buildDNS(s Settings, dev *DevNetOverlay) *dnsConfig {
 		return nil
 	}
 	return cfg
+}
+
+func devNetSplitDNSServers(dev *DevNetOverlay) []dnsServer {
+	if dev == nil {
+		return nil
+	}
+	var servers []dnsServer
+	for _, sp := range dev.SplitDNS {
+		if sp.Server != "" && len(sp.Domains) > 0 {
+			servers = append(servers, dnsServer{
+				Address:      sp.Server,
+				Domains:      sp.Domains,
+				SkipFallback: true,
+			})
+		}
+	}
+	if dev.MeshDNSServer != "" && len(dev.MeshDNSDomain) > 0 {
+		servers = append(servers, dnsServer{
+			Address:      dev.MeshDNSServer,
+			Domains:      dev.MeshDNSDomain,
+			SkipFallback: true,
+		})
+	}
+	if len(dev.LocalDNS) > 0 {
+		servers = append(servers, dnsServer{
+			Address:      "localhost",
+			Domains:      dev.LocalDNS,
+			SkipFallback: true,
+		})
+	}
+	return servers
+}
+
+func hasGenericDNSUpstream(s Settings) bool {
+	if addr := strings.TrimSpace(s.DomesticDNS); addr != "" && !strings.EqualFold(addr, "fakedns") {
+		return true
+	}
+	for _, addr := range s.DNSServers {
+		addr = strings.TrimSpace(addr)
+		if addr != "" && !strings.EqualFold(addr, "fakedns") {
+			return true
+		}
+	}
+	return false
 }
 
 func ruleOverlapsDevNet(r Rule, dev DevNetOverlay) bool {

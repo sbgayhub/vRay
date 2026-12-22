@@ -231,9 +231,10 @@ type dnsConfig struct {
 }
 
 type dnsServer struct {
-	Address   string   `json:"address"`
-	Domains   []string `json:"domains,omitempty"`
-	ExpectIPs []string `json:"expectedIPs,omitempty"`
+	Address      string   `json:"address"`
+	Domains      []string `json:"domains,omitempty"`
+	SkipFallback bool     `json:"skipFallback,omitempty"`
+	ExpectIPs    []string `json:"expectedIPs,omitempty"`
 }
 
 type observatoryConfig struct {

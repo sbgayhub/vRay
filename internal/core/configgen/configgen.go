@@ -386,6 +386,13 @@ func validate(in Input) []Diagnostic {
 			d = append(d, Diagnostic{Severity: SeverityError, Field: "mixedPort", Message: "本地端口必须在 1-65535 之间"})
 		}
 	}
+	if !hasGenericDNSUpstream(in.Settings) && len(devNetSplitDNSServers(in.DevNet)) > 0 {
+		d = append(d, Diagnostic{
+			Severity: SeverityError,
+			Field:    "dns",
+			Message:  "存在开发者网络分流 DNS，但缺少可用的通用 DNS 上游（FakeDNS 不能单独作为公网兜底）",
+		})
+	}
 
 	if in.Settings.RoutingMode == "global" || in.Settings.RoutingMode == "direct" {
 		return d

@@ -7,6 +7,7 @@ require (
 	github.com/ELY-Open-Source/CrychicUI v0.0.0-20261110123803-1c55e6a884bb
 	github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a
 	github.com/egoist/mygo v1.0.0-beta.12
+	github.com/miekg/dns v1.1.74
 	github.com/xiyaowong/flagicons v0.0.2
 	github.com/xtls/xray-core v1.260327.1-0.20261216235140-882272144349
 	golang.org/x/sys v0.51.0
@@ -33,7 +34,6 @@ require (
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/libp2p/go-nat v1.0.1-0.20250821073202-01afc089f138 // indirect
 	github.com/libp2p/go-netroute v0.4.0 // indirect
-	github.com/miekg/dns v1.1.74 // indirect
 	github.com/molecule-man/go-brrr v1.3.1 // indirect
 	github.com/pelletier/go-toml v1.9.5 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
