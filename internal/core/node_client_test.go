@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -155,5 +157,136 @@ func TestNodeHTTPClientCancellationClosesProxyRequest(t *testing.T) {
 	case <-cancelled:
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancel did not release the remote proxy request")
+	}
+}
+
+type inspectionStubConn struct {
+	readData string
+	readErr  error
+	writeN   int
+	writeErr error
+}
+
+func (c *inspectionStubConn) Read(p []byte) (int, error) {
+	return copy(p, c.readData), c.readErr
+}
+
+func (c *inspectionStubConn) Write([]byte) (int, error) { return c.writeN, c.writeErr }
+func (c *inspectionStubConn) Close() error              { return nil }
+func (c *inspectionStubConn) LocalAddr() net.Addr       { return nil }
+func (c *inspectionStubConn) RemoteAddr() net.Addr      { return nil }
+func (c *inspectionStubConn) SetDeadline(time.Time) error {
+	return nil
+}
+func (c *inspectionStubConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *inspectionStubConn) SetWriteDeadline(time.Time) error { return nil }
+
+func TestInspectionConnectionReplacesAmbiguousIOWithTrackedCause(t *testing.T) {
+	kernelErr := errors.New("failed to process outbound traffic > failed to find an available destination > auth failed code 404")
+	tracked := func() *inspectionErrorTracker {
+		tracker := &inspectionErrorTracker{}
+		tracker.SubmitError(kernelErr)
+		return tracker
+	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	deadlineCtx, deadlineCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer deadlineCancel()
+	tlsErr := errors.New("tls: failed to verify certificate")
+
+	cases := []struct {
+		name      string
+		write     bool
+		readData  string
+		ioErr     error
+		writeN    int
+		tracker   *inspectionErrorTracker
+		ctx       context.Context
+		wantCause bool
+		wantIs    error
+		wantN     int
+	}{
+		{name: "tracked closed pipe read", readData: "data", ioErr: io.ErrClosedPipe, tracker: tracked(), ctx: context.Background(), wantCause: true, wantN: 4},
+		{name: "tracked eof read", ioErr: io.EOF, tracker: tracked(), ctx: context.Background(), wantCause: true},
+		{name: "tracked unexpected eof read", ioErr: io.ErrUnexpectedEOF, tracker: tracked(), ctx: context.Background(), wantCause: true},
+		{name: "tracked closed pipe write", write: true, writeN: 4, ioErr: io.ErrClosedPipe, tracker: tracked(), ctx: context.Background(), wantCause: true, wantN: 4},
+		{name: "no tracker preserves closed pipe", ioErr: io.ErrClosedPipe, ctx: context.Background(), wantIs: io.ErrClosedPipe},
+		{name: "no tracker preserves eof", ioErr: io.EOF, ctx: context.Background(), wantIs: io.EOF},
+		{name: "empty tracker preserves eof", ioErr: io.EOF, tracker: &inspectionErrorTracker{}, ctx: context.Background(), wantIs: io.EOF},
+		{name: "own cancellation preserves closed pipe", ioErr: io.ErrClosedPipe, tracker: tracked(), ctx: canceledCtx, wantIs: io.ErrClosedPipe},
+		{name: "own deadline preserves eof", ioErr: io.EOF, tracker: tracked(), ctx: deadlineCtx, wantIs: io.EOF},
+		{name: "non ambiguous tls error unchanged", ioErr: tlsErr, tracker: tracked(), ctx: context.Background(), wantIs: tlsErr},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &inspectionStubConn{readData: tc.readData, readErr: tc.ioErr, writeN: tc.writeN, writeErr: tc.ioErr}
+			conn := &inspectionConnection{Conn: stub, ctx: tc.ctx, tracker: tc.tracker}
+			var n int
+			var err error
+			if tc.write {
+				n, err = conn.Write(make([]byte, 16))
+			} else {
+				n, err = conn.Read(make([]byte, 16))
+			}
+			if n != tc.wantN {
+				t.Fatalf("n = %d, want %d", n, tc.wantN)
+			}
+			if tc.wantCause {
+				if err == nil || !strings.Contains(err.Error(), "auth failed code 404") {
+					t.Fatalf("error = %v, want tracked kernel cause", err)
+				}
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+					t.Fatalf("error still ambiguous: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantIs) {
+				t.Fatalf("error = %v, want %v", err, tc.wantIs)
+			}
+		})
+	}
+}
+
+func TestInspectionTrackerRedactsKnownNodeCredentials(t *testing.T) {
+	const (
+		first  = "alpha-test-value"
+		second = "bravo-test-value"
+		third  = "charlie-test-value"
+		fourth = "delta-test-value"
+		fifth  = "echo-test-value"
+	)
+	node := configgen.Outbound{
+		Secret:         first,
+		FinalMaskParam: second,
+		PreSharedKey:   third,
+		Headers: map[string]string{
+			"Authorization": fourth,
+			"X-Api-Key":     fifth,
+			"User-Agent":    "normal-agent",
+		},
+	}
+	tracker := newInspectionErrorTracker(node)
+	tracker.SubmitError(errors.New("failed to process outbound traffic > auth failed for " + first +
+		"; mask=" + second + "; psk=" + third + "; Authorization: " + fourth + "; key=" + fifth))
+	tracker.SubmitError(errors.New("later error must not replace the first"))
+	cause := tracker.Err()
+	if cause == nil || !strings.Contains(cause.Error(), "auth failed") {
+		t.Fatalf("cause = %v, want first auth failure", cause)
+	}
+	for _, leaked := range []string{first, second, third, fourth, fifth, "later error"} {
+		if strings.Contains(cause.Error(), leaked) {
+			t.Fatalf("error leaked %q: %s", leaked, cause.Error())
+		}
+	}
+
+	shortTracker := newInspectionErrorTracker(configgen.Outbound{Secret: "cp"})
+	shortTracker.SubmitError(errors.New("dial tcp failed; auth secret cp"))
+	shortCause := shortTracker.Err()
+	if shortCause == nil || strings.Contains(shortCause.Error(), "secret cp") {
+		t.Fatalf("short secret was not redacted: %v", shortCause)
+	}
+	if !strings.Contains(shortCause.Error(), "tcp") {
+		t.Fatalf("word containing short secret was over-redacted: %v", shortCause)
 	}
 }

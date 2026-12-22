@@ -333,6 +333,43 @@ func TestExitLookupNodeChannelScrubsShortBareSecret(t *testing.T) {
 	}
 }
 
+func TestExitLookupNodeChannelScrubsFinalMaskAndAuthHeader(t *testing.T) {
+	svc, _ := newTestService(t)
+	p := testProfile()
+	p.Address = "8.8.8.8"
+	raw, err := json.Marshal(configgen.Outbound{
+		Protocol:       "hysteria2",
+		Address:        p.Address,
+		Port:           443,
+		FinalMask:      "salamander",
+		FinalMaskParam: "mask-test-value",
+		Headers:        map[string]string{"Authorization": "auth-header-test-value"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.RawOutbound = raw
+	if err := svc.AddTestProfile(p, "node-test-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	svc.nodeClient = func(context.Context, configgen.Outbound) (*http.Client, func(), error) {
+		return nil, nil, fmt.Errorf("dial failed for node-test-value; mask=mask-test-value; header=auth-header-test-value")
+	}
+	awaitOperation(t, svc.InspectNode(p.ID))
+	info := svc.State().Snapshot().NodeDetails[p.ID]
+	if info.IP != "" || !strings.Contains(info.Error, "无法建立节点测试通道") || !strings.Contains(info.Error, "dial failed") {
+		t.Fatalf("node channel failure lost its cause: %+v", info)
+	}
+	for _, leaked := range []string{"node-test-value", "mask-test-value", "auth-header-test-value"} {
+		if strings.Contains(info.Error, leaked) {
+			t.Fatalf("node channel failure leaked %q: %s", leaked, info.Error)
+		}
+	}
+}
+
 func TestExitLookupRequestFailureShowsRootCause(t *testing.T) {
 	svc, _ := newTestService(t)
 	p := testProfile()

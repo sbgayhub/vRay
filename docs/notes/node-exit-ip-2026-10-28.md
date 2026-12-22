@@ -10,6 +10,16 @@
 
 不能为每次查询随意新建完整 Xray：固定版本的 `core.New` 会重新绑定进程级 DNS/系统拨号器，JSON 配置默认添加的 log 模块也会替换进程日志处理器。本实现连接期间复用现有宿主，查询宿主排除 log 模块；并验证查询前后日志处理器仍有效。
 
+## 内核失败原因与脱敏
+
+节点出口 IP、下载测速和 Hysteria2 探测共用 `core.NodeHTTPClient`。该方法通过 `core.Dial` 返回 Xray 的异步管道连接；真实握手或认证失败由出站处理流程在中断管道前，通过 Xray 的 `TrackedConnectionError` 反馈 API 提交，不能依赖全局日志匹配。
+
+每条检查连接创建独立的同步 tracker，在互斥保护下保存首次内核失败。连接的 `Read`/`Write` 仅在遇到 `EOF`、`unexpected EOF`、closed pipe 或已关闭连接等模糊错误、tracker 已有真实失败，并且本次请求没有被调用方取消或超时的情况下，才用内核原因替换原错误。没有反馈、正常 EOF、目标 TLS 错误、HTTP 非 2xx 状态以及调用方取消/截止时间语义保持不变；替换错误时仍保留本次调用已读取或写入的字节数，避免 `net/http` 将提前结束的 body 改写成 `unexpected EOF` 时影响真实已读数据。
+
+错误进入 tracker 前只对已知节点凭据做受控脱敏：`Secret`、`FinalMaskParam`、`PreSharedKey` 以及 `Authorization`、`Proxy-Authorization`、`Cookie`、`Set-Cookie` 等敏感请求头的值；短凭据按词边界替换。应用层继续复用 `scrubErrorDetail` 清洗 URL、UUID、key/bearer 等模式并截断；Hysteria2 探测分支也复用该函数，不新增重复正则。Xray 错误链中由 Go `net/http` 带出的 URL 与节点主机不会泄漏到 UI。
+
+验证：本地真实 Hysteria2 错误认证在修复前只显示 `io: read/write on closed pipe`，修复后必须包含 `auth failed code`，且不含测试凭据、节点地址、SNI 或探测目标 URL；正常 204 探测、已连接状态探测、取消、下载截断与出口 IP 查询回归保持原语义。
+
 ## 显示和缓存
 
 - 列表只显示实测出口，未查询、查询中、失败分别有明确状态，不把服务器 IP 或本机直连 IP 回填成出口。手动刷新期间继续显示原成功记录，失败时保留记录并说明错误。

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -555,7 +554,7 @@ func probeErrorDetail(err error) string {
 	if err == nil {
 		return ""
 	}
-	return TrimDetail(diag.Scrub(err.Error()))
+	return scrubErrorDetail(err.Error())
 }
 
 // normalizedProbeLimits 返回可安全用于运行的限制值。默认值来自存储设置，

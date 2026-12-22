@@ -307,8 +307,13 @@ func TestRealHysteria2ProxyLatencyEndToEnd(t *testing.T) {
 		if got.State != LatencyFailed || got.Error == "" {
 			t.Fatalf("wrong-auth Hysteria2 latency = %+v, want failed with a diagnostic error", got)
 		}
-		if strings.Contains(got.Error, serverAuth) || strings.Contains(got.Error, clientAuth) {
-			t.Fatalf("probe error leaked test credentials: %q", got.Error)
+		if !strings.Contains(strings.ToLower(got.Error), "auth failed code") {
+			t.Fatalf("wrong-auth Hysteria2 latency = %+v, want concrete auth failed cause", got)
+		}
+		for _, leaked := range []string{serverAuth, clientAuth, "127.0.0.1", "hysteria2.test", "hy-probe.invalid"} {
+			if strings.Contains(got.Error, leaked) {
+				t.Fatalf("probe error leaked %q: %s", leaked, got.Error)
+			}
 		}
 		select {
 		case req := <-server.requests:

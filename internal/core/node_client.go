@@ -3,9 +3,13 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,6 +39,93 @@ func (h *inspectionOutbound) Close() error {
 	var err error
 	h.once.Do(func() { err = h.Handler.Close() })
 	return err
+}
+
+type inspectionErrorTracker struct {
+	mu      sync.Mutex
+	err     error
+	secrets []string
+}
+
+func newInspectionErrorTracker(node configgen.Outbound) *inspectionErrorTracker {
+	return &inspectionErrorTracker{secrets: inspectionSensitiveValues(node)}
+}
+
+func (t *inspectionErrorTracker) SubmitError(err error) {
+	if t == nil || err == nil {
+		return
+	}
+	detail := redactInspectionSecrets(err.Error(), t.secrets)
+	if detail == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.err == nil {
+		t.err = errors.New(detail)
+	}
+	t.mu.Unlock()
+}
+
+func (t *inspectionErrorTracker) Err() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.err
+}
+
+func inspectionSensitiveValues(node configgen.Outbound) []string {
+	values := []string{node.Secret, node.FinalMaskParam, node.PreSharedKey}
+	for key, value := range node.Headers {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "authorization", "proxy-authorization", "cookie", "set-cookie",
+			"x-api-key", "x-auth-token", "api-key", "access-token", "token":
+			values = append(values, value)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	return values
+}
+
+const inspectionRedacted = "[redacted]"
+
+func redactInspectionSecrets(text string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			text = replaceInspectionSecret(text, secret)
+		}
+	}
+	return text
+}
+
+func replaceInspectionSecret(text, secret string) string {
+	if len(secret) >= 3 {
+		return strings.ReplaceAll(text, secret, inspectionRedacted)
+	}
+	var out strings.Builder
+	for offset := 0; offset < len(text); {
+		index := strings.Index(text[offset:], secret)
+		if index < 0 {
+			out.WriteString(text[offset:])
+			break
+		}
+		index += offset
+		end := index + len(secret)
+		if (index == 0 || !isInspectionWordByte(text[index-1])) &&
+			(end == len(text) || !isInspectionWordByte(text[end])) {
+			out.WriteString(text[offset:index])
+			out.WriteString(inspectionRedacted)
+		} else {
+			out.WriteString(text[offset:end])
+		}
+		offset = end
+	}
+	return out.String()
+}
+
+func isInspectionWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // NodeHTTPClient 通过这个确切节点发送 HTTP 请求，不受当前路由规则和环境代理影响。
@@ -153,6 +244,8 @@ func (e *Engine) NodeHTTPClientWithSettings(
 			connectionContext, stop := context.WithCancel(dialContext)
 			stopParent := context.AfterFunc(lookupContext, stop)
 			connectionContext = session.SetForcedOutboundTagToContext(connectionContext, handler.tag)
+			tracker := newInspectionErrorTracker(node)
+			connectionContext = session.TrackedConnectionError(connectionContext, tracker)
 			conn, err := core.Dial(connectionContext, inst, destination)
 			if err != nil {
 				stopParent()
@@ -166,7 +259,10 @@ func (e *Engine) NodeHTTPClientWithSettings(
 				return closeError
 			}
 			stopClose := context.AfterFunc(connectionContext, func() { _ = closePipe() })
-			owned := &inspectionConnection{Conn: conn, cancel: stop, stopParent: stopParent, stopClose: stopClose, closePipe: closePipe}
+			owned := &inspectionConnection{
+				Conn: conn, ctx: connectionContext, tracker: tracker,
+				cancel: stop, stopParent: stopParent, stopClose: stopClose, closePipe: closePipe,
+			}
 			return owned, nil
 		},
 	}
@@ -189,10 +285,43 @@ func (e *Engine) NodeHTTPClientWithSettings(
 
 type inspectionConnection struct {
 	net.Conn
+	ctx                   context.Context
+	tracker               *inspectionErrorTracker
 	cancel                context.CancelFunc
 	stopParent, stopClose func() bool
 	closePipe             func() error
 	once                  sync.Once
+}
+
+func (c *inspectionConnection) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	return n, c.refineError(err)
+}
+
+func (c *inspectionConnection) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	return n, c.refineError(err)
+}
+
+func (c *inspectionConnection) refineError(err error) error {
+	if err == nil || !ambiguousInspectionError(err) {
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if c.ctx != nil && c.ctx.Err() != nil {
+		return err
+	}
+	if cause := c.tracker.Err(); cause != nil {
+		return cause
+	}
+	return err
+}
+
+func ambiguousInspectionError(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed)
 }
 
 func (c *inspectionConnection) Close() error {

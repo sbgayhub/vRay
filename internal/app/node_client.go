@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
@@ -41,10 +42,11 @@ func (s *Service) clientForNode(ctx context.Context, selected ProfileView) (*htt
 		return nil, nil, fmt.Errorf("无法读取节点凭据，请重新配置节点")
 	}
 	node := outboundOf(profile, secret)
+	knownSecrets := nodeErrorSecrets(node)
 	if s.nodeClient != nil {
 		client, cleanup, err := s.nodeClient(ctx, node)
 		if err != nil {
-			return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", scrubErrorDetail(err.Error(), secret))
+			return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", scrubErrorDetail(err.Error(), knownSecrets...))
 		}
 		return client, cleanup, nil
 	}
@@ -77,7 +79,20 @@ func (s *Service) clientForNode(ctx context.Context, selected ProfileView) (*htt
 		return nil, nil, fmt.Errorf("当前内核不支持节点网络测试")
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", scrubErrorDetail(err.Error(), secret))
+		return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", scrubErrorDetail(err.Error(), knownSecrets...))
 	}
 	return client, cleanup, nil
+}
+
+func nodeErrorSecrets(node configgen.Outbound) []string {
+	values := []string{node.Secret, node.FinalMaskParam, node.PreSharedKey}
+	for key, value := range node.Headers {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "authorization", "proxy-authorization", "cookie", "set-cookie",
+			"x-api-key", "x-auth-token", "api-key", "access-token", "token":
+			values = append(values, value)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	return values
 }
