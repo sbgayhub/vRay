@@ -92,6 +92,11 @@ type Root struct {
 	nodeSort                            string
 	nodeMore                            bool
 	nodeSource                          string
+	nodeProtoFilter                     string
+	nodeCountryFilter                   string
+	nodeDedupeMsg                       string
+	nodeDedupeUntil                     time.Time
+	nodeQR                              nodeQRState
 	nodeCollapsed                       map[string]bool
 	nodeListState                       ui.ListState
 	shareLinkCh                         <-chan string
@@ -316,6 +321,7 @@ func (r *Root) View(c *ui.Context) {
 	r.quickSwitchPopover(c, snap)
 	r.scenePickerPopover(c, snap)
 	r.editDialog(c)
+	r.nodeQRDialog(c)
 	r.ruleDialog(c)
 	r.policyGroupEditorDialog(c, snap)
 	r.sourceDialog(c, snap)

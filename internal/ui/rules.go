@@ -26,6 +26,7 @@ type ruleForm struct {
 	name     string
 	domains  string
 	ips      string
+	sources  string
 	ports    string
 	process  string
 	tcp      bool
@@ -43,6 +44,7 @@ func (f *ruleForm) loadRule(r store.Rule) {
 	f.name = r.Name
 	f.domains = strings.Join(r.Domains, "\n")
 	f.ips = strings.Join(r.IPs, "\n")
+	f.sources = strings.Join(r.Sources, "\n")
 	f.ports = r.Ports
 	f.process = strings.Join(r.Process, "\n")
 	f.tcp, f.udp = false, false
@@ -96,6 +98,7 @@ func (f *ruleForm) rule() store.Rule {
 		Enabled:  f.enabled,
 		Domains:  lines(f.domains),
 		IPs:      lines(f.ips),
+		Sources:  lines(f.sources),
 		Ports:    strings.TrimSpace(f.ports),
 		Process:  lines(f.process),
 		Networks: networks,
@@ -116,7 +119,7 @@ func (f *ruleForm) problemFor(field string) string {
 // hasMatcher 报告表单能否生成 Xray 可用的规则。
 func (f *ruleForm) hasMatcher() bool {
 	r := f.rule()
-	return len(r.Domains) > 0 || len(r.IPs) > 0 || r.Ports != "" || len(r.Process) > 0 || len(r.Networks) > 0
+	return len(r.Domains) > 0 || len(r.IPs) > 0 || len(r.Sources) > 0 || r.Ports != "" || len(r.Process) > 0 || len(r.Networks) > 0
 }
 
 // nextRuleID 生成一个未被使用的 ID。
@@ -192,7 +195,8 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 			}
 			if q != "" {
 				hay := strings.ToLower(rule.Name + " " + strings.Join(rule.Domains, " ") + " " +
-					strings.Join(rule.IPs, " ") + " " + rule.Ports + " " + strings.Join(rule.Process, " "))
+					strings.Join(rule.IPs, " ") + " " + strings.Join(rule.Sources, " ") + " " +
+					rule.Ports + " " + strings.Join(rule.Process, " "))
 				if !strings.Contains(hay, q) {
 					continue
 				}
@@ -251,7 +255,7 @@ func (r *Root) ruleRow(c *ui.Context, snap app.Snapshot, idx, total int, rule ap
 			}
 		})
 
-		if rule.Enabled && !geoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: rule.Domains, IPs: rule.IPs}) {
+		if rule.Enabled && !geoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: rule.Domains, IPs: rule.IPs, Sources: rule.Sources}) {
 			pillBadge(c, "等待规则库", t.Warning)
 		}
 
@@ -306,6 +310,9 @@ func (r *Root) ruleMatcherChips(c *ui.Context, rule app.RuleView) {
 	if len(rule.IPs) > 0 {
 		chips = append(chips, chip{"IP", firstN(rule.IPs, 2)})
 	}
+	if len(rule.Sources) > 0 {
+		chips = append(chips, chip{"来源", firstN(rule.Sources, 2)})
+	}
 	if rule.Ports != "" {
 		chips = append(chips, chip{"端口", rule.Ports})
 	}
@@ -336,7 +343,7 @@ func (r *Root) editRule(view app.RuleView) {
 	// 每次点击读取一次存储，使这里与节点编辑器保持一致。
 	stored := store.Rule{
 		ID: view.ID, Name: view.Name, Enabled: view.Enabled,
-		Domains: view.Domains, IPs: view.IPs, Ports: view.Ports,
+		Domains: view.Domains, IPs: view.IPs, Sources: view.Sources, Ports: view.Ports,
 		Process: view.Process, Networks: view.Networks, Outbound: view.Outbound,
 	}
 	r.ruleF.loadRule(stored)
@@ -350,6 +357,9 @@ func ruleSummary(rule app.RuleView) string {
 	}
 	if len(rule.IPs) > 0 {
 		parts = append(parts, "IP "+firstN(rule.IPs, 2))
+	}
+	if len(rule.Sources) > 0 {
+		parts = append(parts, "来源 "+firstN(rule.Sources, 2))
 	}
 	if rule.Ports != "" {
 		parts = append(parts, "端口 "+rule.Ports)
@@ -404,7 +414,7 @@ func (r *Root) ruleDialog(c *ui.Context) {
 	t := c.Theme()
 
 	f.problems = configgen.ValidateRule(configgen.Rule{
-		ID: f.id, Domains: lines(f.domains), IPs: lines(f.ips),
+		ID: f.id, Domains: lines(f.domains), IPs: lines(f.ips), Sources: lines(f.sources),
 		Ports: strings.TrimSpace(f.ports), Process: lines(f.process),
 	})
 	canSave := len(f.problems) == 0 && f.hasMatcher()
@@ -416,7 +426,7 @@ func (r *Root) ruleDialog(c *ui.Context) {
 
 	r.modal(c, title, &f.open, func() {
 		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			if !r.svc.State().Snapshot().GeoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: lines(f.domains), IPs: lines(f.ips)}) {
+			if !r.svc.State().Snapshot().GeoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: lines(f.domains), IPs: lines(f.ips), Sources: lines(f.sources)}) {
 				ui.Text(c, tr(c, "规则库未就绪：下载完成后重新连接，Geo 规则才会生效。")).FontSize(11).TextColor(t.Warning)
 			}
 			ui.Text(c, tr(c, "同一字段内任意一项匹配；不同字段需同时满足。")).FontSize(11).TextColor(t.TextMuted)
@@ -447,6 +457,13 @@ func (r *Root) ruleDialog(c *ui.Context) {
 						Error: f.problemFor(configgen.RuleFieldIPs),
 					}, func() {
 						ui.TextArea(c, &f.ips).FillWidth().Height(72)
+					})
+
+					form.FieldGroup(c, tr(c, "来源设备 IP / 网段"), form.FieldGroupOptions{
+						Help:  tr(c, "按局域网来源设备分流，每行一条：192.168.1.50 / 192.168.1.0/24 / geoip:private"),
+						Error: f.problemFor(configgen.RuleFieldSources),
+					}, func() {
+						ui.TextArea(c, &f.sources).Label("来源地址").FillWidth().Height(64)
 					})
 
 					form.FieldGroup(c, tr(c, "端口"), form.FieldGroupOptions{

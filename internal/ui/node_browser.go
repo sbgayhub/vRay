@@ -36,6 +36,24 @@ func (r *Root) visibleProfilesForNodes(snap app.Snapshot) []app.ProfileView {
 		}
 		profiles = scoped
 	}
+	if r.nodeProtoFilter != "" {
+		matched := make([]app.ProfileView, 0, len(profiles))
+		for _, p := range profiles {
+			if strings.EqualFold(p.Protocol, r.nodeProtoFilter) {
+				matched = append(matched, p)
+			}
+		}
+		profiles = matched
+	}
+	if r.nodeCountryFilter != "" {
+		matched := make([]app.ProfileView, 0, len(profiles))
+		for _, p := range profiles {
+			if app.MatchExitCountry(r.nodeCountryFilter, snap.NodeDetails[p.ID].Country) {
+				matched = append(matched, p)
+			}
+		}
+		profiles = matched
+	}
 	return profiles
 }
 
@@ -242,6 +260,23 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 		}
 
 		ui.Spacer(c)
+		if r.nodeDedupeMsg != "" && c.Now().Before(r.nodeDedupeUntil) {
+			pillBadge(c, r.nodeDedupeMsg, t.Success)
+		}
+		if len(snap.Profiles) > 1 {
+			if textButton(c, "清理去重", withIcon(lucide.Eraser())).Label("清理重复节点").
+				Tooltip(tr(c, "按协议与地址端口清理重复节点（保护当前连接节点）")).Height(28).FontSize(11).Clicked() {
+				removed, err := r.svc.CleanAndDedupeProfiles()
+				if err != nil {
+					r.nodeDedupeMsg = err.Error()
+				} else if removed > 0 {
+					r.nodeDedupeMsg = fmt.Sprintf(tr(c, "已清理 %d 个重复节点"), removed)
+				} else {
+					r.nodeDedupeMsg = tr(c, "无重复节点")
+				}
+				r.nodeDedupeUntil = c.Now().Add(3 * time.Second)
+			}
+		}
 		ui.Row(c).Height(28).Gap(2).Padding(2).Radius(8).AlignItems(ui.Center).
 			Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
 			for _, item := range []struct{ label, mode string }{
@@ -271,6 +306,74 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 			}
 		})
 	})
+
+	// 协议与实测出口国家次级筛选栏（仅在节点池存在多个协议或已测出口国家时显示，避免空占位）。
+	var protos []string
+	seenProto := map[string]bool{}
+	for _, p := range filteredAll {
+		pr := strings.ToLower(strings.TrimSpace(p.Protocol))
+		if pr != "" && !seenProto[pr] {
+			seenProto[pr] = true
+			protos = append(protos, pr)
+		}
+	}
+	slices.Sort(protos)
+	countries := availableExitCountries(snap, r.nodeCountryFilter)
+	if len(protos) > 1 || len(countries) > 0 || r.nodeProtoFilter != "" || r.nodeCountryFilter != "" {
+		ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			if len(protos) > 1 || r.nodeProtoFilter != "" {
+				ui.Text(c, tr(c, "协议")).FontSize(10.5).TextColor(t.TextMuted)
+				allProtoOpts := []buttonOption{}
+				if r.nodeProtoFilter == "" {
+					allProtoOpts = append(allProtoOpts, tinted())
+				}
+				if textButton(c, "全部", allProtoOpts...).Label("筛选协议 全部").Height(24).Padding(0, 8).FontSize(10.5).Clicked() {
+					r.nodeProtoFilter = ""
+					r.nodeListState.ScrollTo(0, ui.Start)
+				}
+				for _, pr := range protos {
+					opts := []buttonOption{}
+					if strings.EqualFold(r.nodeProtoFilter, pr) {
+						opts = append(opts, tinted())
+					}
+					if textButton(c, strings.ToUpper(pr), opts...).Label("筛选协议 "+pr).Height(24).Padding(0, 8).FontSize(10.5).Clicked() {
+						if strings.EqualFold(r.nodeProtoFilter, pr) {
+							r.nodeProtoFilter = ""
+						} else {
+							r.nodeProtoFilter = pr
+						}
+						r.nodeListState.ScrollTo(0, ui.Start)
+					}
+				}
+			}
+			if len(countries) > 0 || r.nodeCountryFilter != "" {
+				ui.Text(c, tr(c, "出口")).FontSize(10.5).TextColor(t.TextMuted)
+				allCCOpts := []buttonOption{}
+				if r.nodeCountryFilter == "" {
+					allCCOpts = append(allCCOpts, tinted())
+				}
+				if textButton(c, "全部", allCCOpts...).Label("筛选出口 全部").Height(24).Padding(0, 8).FontSize(10.5).Clicked() {
+					r.nodeCountryFilter = ""
+					r.nodeListState.ScrollTo(0, ui.Start)
+				}
+				for _, cc := range countries {
+					opts := []buttonOption{}
+					if app.MatchExitCountry(r.nodeCountryFilter, cc.Code) {
+						opts = append(opts, tinted())
+					}
+					label := fmt.Sprintf("%s (%d)", countryDisplayName(c, cc.Code), cc.Count)
+					if textButton(c, label, opts...).Label("筛选出口 "+cc.Code).Height(24).Padding(0, 8).FontSize(10.5).Clicked() {
+						if app.MatchExitCountry(r.nodeCountryFilter, cc.Code) {
+							r.nodeCountryFilter = ""
+						} else {
+							r.nodeCountryFilter = cc.Code
+						}
+						r.nodeListState.ScrollTo(0, ui.Start)
+					}
+				}
+			}
+		})
+	}
 }
 
 type nodeGroup struct {
@@ -890,6 +993,10 @@ func (r *Root) nodeDetailDrawer(
 				Tooltip(tr(c, "复制节点通用分享链接到剪贴板")).Height(32).Padding(0, 10).FontSize(11).Clicked() {
 				r.shareLinkNodeID = p.ID
 				r.shareLinkCh = r.svc.ProfileShareLink(p.ID)
+			}
+			if textButton(c, "", withIcon(lucide.QRCode())).Label("节点二维码分享").
+				Tooltip(tr(c, "显示节点二维码")).Size(32, 32).Padding(0).Clicked() {
+				r.openNodeQR(p.ID, p.Name)
 			}
 			if textButton(c, "", withIcon(lucide.SquarePen())).Label("编辑当前节点").
 				Tooltip(tr(c, "编辑")).Size(32, 32).Padding(0).Clicked() {

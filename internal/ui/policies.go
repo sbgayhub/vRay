@@ -19,6 +19,8 @@ func policyType(c *ui.Context, kind string) string {
 		return tr(c, "手动选择")
 	case "url-test":
 		return tr(c, "自动测速")
+	case "least-load":
+		return tr(c, "最稳负载")
 	case "fallback":
 		return tr(c, "故障转移")
 	case "load-balance":
@@ -35,6 +37,8 @@ func policyGlyph(kind string) string {
 		return "mouse-pointer-2"
 	case "url-test":
 		return "gauge"
+	case "least-load":
+		return "activity"
 	case "fallback":
 		return "shield"
 	case "load-balance":
@@ -51,6 +55,8 @@ func policyDescription(kind string) string {
 		return "点击成员即可选择并保存；组内箭头可进入下级分组。"
 	case "url-test":
 		return "按 HTTP 健康检测的延迟自动选择节点，无需手动切换。"
+	case "least-load":
+		return "综合多次测速延迟方差与丢包率，自动挑选最稳定的低负载节点。"
 	case "fallback":
 		return "优先使用靠前的健康节点；延迟排序仅改变显示顺序。"
 	case "load-balance":
@@ -289,7 +295,7 @@ func (r *Root) policyDetail(
 	_, windowHeight := c.Size()
 	compact := windowHeight < 640
 	pool := effectivePolicyMembers(snap, g)
-	isAuto := g.Type == "url-test" || g.Type == "fallback" || g.Type == "load-balance"
+	isAuto := g.Type == "url-test" || g.Type == "least-load" || g.Type == "fallback" || g.Type == "load-balance"
 	drifted := excludedDriftNodes(snap, g)
 	effID := effectivePolicyExitNode(snap, g, pool)
 	effNode, hasEffNode := index.nodes[effID]
@@ -442,7 +448,7 @@ func (r *Root) policyDetail(
 					ui.Spacer(c)
 					ui.Row(c).Height(26).Gap(2).Padding(2).Radius(7).AlignItems(ui.Center).
 						Background(t.Background.Alpha(0.55)).Border(1, t.Border).Children(func() {
-						for _, tp := range []string{"fixed", "url-test", "load-balance", "fallback", "select"} {
+						for _, tp := range []string{"fixed", "url-test", "least-load", "load-balance", "fallback", "select"} {
 							if g.ExitCountry == "" && len(g.Members) < 2 && tp != "fixed" && tp != "select" {
 								continue
 							}
@@ -608,7 +614,7 @@ func (r *Root) policyMemberRow(
 	info := snap.NodeDetails[id]
 	selectable := isNode || isGroup || id == "DIRECT" || id == "REJECT" || id == "REJECT-DROP"
 	canChoose := g.Type == "select" || g.Type == "fixed"
-	isAuto := g.Type == "url-test" || g.Type == "fallback" || g.Type == "load-balance"
+	isAuto := g.Type == "url-test" || g.Type == "least-load" || g.Type == "fallback" || g.Type == "load-balance"
 	selected := canChoose && effectivePolicySelection(g, pool) == id
 	pinned := (g.Type == "fixed" && selected) || (isAuto && g.Pinned == id)
 	bg, border := t.Background.Alpha(0.45), t.Border.Alpha(0.75)

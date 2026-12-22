@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -26,6 +28,15 @@ type editForm struct {
 	port     string // 文本类型，避免输入到一半的端口变成 0
 	favorite bool
 
+	// v3 抗审查与链式代理高级参数
+	dialerProxy          string
+	finalMask            string
+	finalMaskParam       string
+	fragmentMode         string
+	mldsa65Verify        string
+	pinnedPeerCertSHA256 string
+	echConfigList        string
+
 	// stored 是存储中的节点，用于校验：其中包含协议和出站 JSON，
 	// 二者均不可编辑。
 	stored store.Profile
@@ -40,6 +51,23 @@ func (f *editForm) load(p store.Profile) {
 	f.address = p.Address
 	f.port = strconv.Itoa(p.Port)
 	f.favorite = p.Favorite
+	var ob configgen.Outbound
+	if len(p.RawOutbound) > 0 {
+		_ = json.Unmarshal(p.RawOutbound, &ob)
+	}
+	f.dialerProxy = ob.DialerProxy
+	f.finalMask = ob.FinalMask
+	if f.finalMask == "" {
+		f.finalMask = "none"
+	}
+	f.finalMaskParam = ob.FinalMaskParam
+	f.fragmentMode = ob.FragmentMode
+	if f.fragmentMode == "" {
+		f.fragmentMode = "global"
+	}
+	f.mldsa65Verify = ob.Mldsa65Verify
+	f.pinnedPeerCertSHA256 = ob.PinnedPeerCertSHA256
+	f.echConfigList = ob.ECHConfigList
 	f.stored = p
 	f.open = true
 }
@@ -47,12 +75,28 @@ func (f *editForm) load(p store.Profile) {
 // edit 返回对话框的当前值。
 func (f *editForm) edit() app.ProfileEdit {
 	port, _ := strconv.Atoi(strings.TrimSpace(f.port))
+	mask := strings.TrimSpace(f.finalMask)
+	if mask == "none" {
+		mask = ""
+	}
+	frag := strings.TrimSpace(f.fragmentMode)
+	if frag == "global" {
+		frag = ""
+	}
 	return app.ProfileEdit{
-		ID:       f.id,
-		Name:     f.name,
-		Address:  f.address,
-		Port:     port,
-		Favorite: f.favorite,
+		ID:                   f.id,
+		Name:                 f.name,
+		Address:              f.address,
+		Port:                 port,
+		Favorite:             f.favorite,
+		UpdateAdvanced:       true,
+		DialerProxy:          strings.TrimSpace(f.dialerProxy),
+		FinalMask:            mask,
+		FinalMaskParam:       strings.TrimSpace(f.finalMaskParam),
+		FragmentMode:         frag,
+		Mldsa65Verify:        strings.TrimSpace(f.mldsa65Verify),
+		PinnedPeerCertSHA256: strings.TrimSpace(f.pinnedPeerCertSHA256),
+		ECHConfigList:        strings.TrimSpace(f.echConfigList),
 	}
 }
 
@@ -94,20 +138,80 @@ func (r *Root) editDialog(c *ui.Context) {
 	f.problems = app.EditProblems(f.edit(), f.stored)
 
 	r.modal(c, "编辑节点", &f.open, func() {
+		_, height := c.Size()
+		fieldH := min(float32(340), max(float32(180), height-200))
+		if r.renderingPopup {
+			fieldH = max(float32(180), r.popupLayoutHeight-180)
+		}
 		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
 			ui.Text(c, fmt.Sprintf("%s · %s", f.stored.Protocol, f.stored.Name)).
 				TextColor(t.TextMuted).FontSize(t.Rem(0.85))
 
-			form.FieldGroup(c, tr(c, "名称"), form.FieldGroupOptions{Error: f.problemFor("name")}, func() {
-				ui.TextInput(c, &f.name).FillWidth()
+			r.vScroll(c).FillWidth().MaxHeight(fieldH).Children(func() {
+				ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
+					form.FieldGroup(c, tr(c, "名称"), form.FieldGroupOptions{Error: f.problemFor("name")}, func() {
+						ui.TextInput(c, &f.name).FillWidth()
+					})
+					form.FieldGroup(c, tr(c, "地址"), form.FieldGroupOptions{Error: f.problemFor("address")}, func() {
+						ui.TextInput(c, &f.address).FillWidth()
+					})
+					form.FieldGroup(c, tr(c, "端口"), form.FieldGroupOptions{Error: f.problemFor("port")}, func() {
+						ui.TextInput(c, &f.port).FillWidth()
+					})
+					ui.Checkbox(c, &f.favorite, tr(c, "收藏"))
+
+					ui.Divider(c)
+					ui.Text(c, tr(c, "抗审查与链式跳板（可选）")).Bold().FontSize(12).TextColor(t.TextMuted)
+					form.FieldGroup(c, tr(c, "前置跳板 (dialerProxy)"), form.FieldGroupOptions{Help: tr(c, "填写前置节点 ID 或留空直连")}, func() {
+						ui.TextInput(c, &f.dialerProxy).Label("前置跳板").FillWidth().Placeholder("node-id")
+					})
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						ui.Text(c, tr(c, "TLS 分片覆写")).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							for _, item := range []struct{ id, label string }{
+								{"global", "跟随全局"},
+								{"on", "强制开启"},
+								{"off", "强制关闭"},
+							} {
+								opts := []buttonOption{}
+								if f.fragmentMode == item.id {
+									opts = append(opts, tinted())
+								}
+								if textButton(c, item.label, opts...).Label("节点分片 " + item.id).Height(26).FontSize(11).Clicked() {
+									f.fragmentMode = item.id
+								}
+							}
+						})
+					})
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						ui.Text(c, tr(c, "传输层混淆 (finalmask)")).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+							for _, m := range []string{"none", "noise", "udphop", "salamander", "sudoku", "header-wechat", "header-dtls"} {
+								opts := []buttonOption{}
+								if f.finalMask == m {
+									opts = append(opts, tinted())
+								}
+								if textButton(c, m, opts...).Label("节点混淆 "+m).Height(24).Padding(0, 7).FontSize(10.5).Clicked() {
+									f.finalMask = m
+								}
+							}
+						})
+						if f.finalMask != "none" && f.finalMask != "" {
+							ui.TextInput(c, &f.finalMaskParam).Label("混淆参数").FillWidth().Height(30).
+								Placeholder(tr(c, "密码、范围或跳频间隔（如 10-30）"))
+						}
+					})
+					form.FieldGroup(c, tr(c, "证书 SHA-256 钉扎 (pcs)"), form.FieldGroupOptions{}, func() {
+						ui.TextInput(c, &f.pinnedPeerCertSHA256).Label("证书钉扎").FillWidth()
+					})
+					form.FieldGroup(c, tr(c, "REALITY ML-DSA-65 公钥 (pqv)"), form.FieldGroupOptions{}, func() {
+						ui.TextInput(c, &f.mldsa65Verify).Label("ML-DSA-65 校验公钥").FillWidth()
+					})
+					form.FieldGroup(c, tr(c, "ECH 配置列表"), form.FieldGroupOptions{}, func() {
+						ui.TextInput(c, &f.echConfigList).Label("ECH 配置").FillWidth()
+					})
+				})
 			})
-			form.FieldGroup(c, tr(c, "地址"), form.FieldGroupOptions{Error: f.problemFor("address")}, func() {
-				ui.TextInput(c, &f.address).FillWidth()
-			})
-			form.FieldGroup(c, tr(c, "端口"), form.FieldGroupOptions{Error: f.problemFor("port")}, func() {
-				ui.TextInput(c, &f.port).FillWidth()
-			})
-			ui.Checkbox(c, &f.favorite, tr(c, "收藏"))
 
 			// 在此处无法修复的那个字段也会显示，使保存按钮被禁用的原因
 			// 始终可见。

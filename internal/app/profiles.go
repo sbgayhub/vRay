@@ -20,6 +20,16 @@ type ProfileEdit struct {
 	Address  string
 	Port     int
 	Favorite bool
+
+	// UpdateAdvanced 为 true 时将下方抗审查与链式跳板字段无损更新到 RawOutbound。
+	UpdateAdvanced       bool
+	DialerProxy          string
+	FinalMask            string
+	FinalMaskParam       string
+	FragmentMode         string
+	Mldsa65Verify        string
+	PinnedPeerCertSHA256 string
+	ECHConfigList        string
 }
 
 // EditProblem 是一个无法保存的字段，以用户需要修复的控件为键。对话框把
@@ -89,6 +99,27 @@ func (s *Service) SaveProfile(e ProfileEdit) {
 		p.Port = e.Port
 		p.Favorite = e.Favorite
 		p.UpdatedAt = time.Now()
+		if e.UpdateAdvanced {
+			var ob configgen.Outbound
+			if len(p.RawOutbound) > 0 {
+				_ = json.Unmarshal(p.RawOutbound, &ob)
+			}
+			ob.Name = e.Name
+			ob.Protocol = string(p.Protocol)
+			ob.Address = e.Address
+			ob.Port = e.Port
+			ob.Secret = ""
+			ob.DialerProxy = strings.TrimSpace(e.DialerProxy)
+			ob.FinalMask = strings.TrimSpace(e.FinalMask)
+			ob.FinalMaskParam = strings.TrimSpace(e.FinalMaskParam)
+			ob.FragmentMode = strings.TrimSpace(e.FragmentMode)
+			ob.Mldsa65Verify = strings.TrimSpace(e.Mldsa65Verify)
+			ob.PinnedPeerCertSHA256 = strings.TrimSpace(e.PinnedPeerCertSHA256)
+			ob.ECHConfigList = strings.TrimSpace(e.ECHConfigList)
+			if encoded, err := json.Marshal(ob); err == nil {
+				p.RawOutbound = encoded
+			}
+		}
 		p.RawOutbound = withoutOutboundSecret(p.RawOutbound)
 		if err := s.store.PutProfile(p); err != nil {
 			s.setProblem("STORE_ERROR", "保存节点失败", err)

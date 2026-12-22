@@ -274,6 +274,8 @@ func policyTypeText(kind string) string {
 		return "手动选择"
 	case "url-test":
 		return "自动测速"
+	case "least-load":
+		return "最稳负载"
 	case "fallback":
 		return "故障转移"
 	case "load-balance":
@@ -383,7 +385,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 		r.vScroll(c).FillWidth().MaxHeight(scrollHeight).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Stretch).Children(func() {
-					for _, kind := range []string{"select", "fixed", "url-test", "fallback", "load-balance"} {
+					for _, kind := range []string{"select", "fixed", "url-test", "least-load", "fallback", "load-balance"} {
 						r.policyGroupTypeCard(c, kind)
 					}
 				})
@@ -635,6 +637,8 @@ func policyEditorTypeHint(kind string) string {
 		return "手动固定"
 	case "url-test":
 		return "最低延迟"
+	case "least-load":
+		return "低抖动稳态"
 	case "fallback":
 		return "顺序容灾"
 	case "load-balance":

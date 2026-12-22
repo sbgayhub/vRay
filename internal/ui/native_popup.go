@@ -43,6 +43,8 @@ func (r *Root) popupIsOpen(kind string) bool {
 		return r.nodeMore
 	case "编辑节点":
 		return r.editF.open
+	case "节点二维码":
+		return r.nodeQR.open
 	case "策略组编辑":
 		return r.policyEditor.open
 	case "新建规则", "编辑规则":
@@ -80,6 +82,8 @@ func (r *Root) dismissPopup(kind string) {
 		r.nodeMore = false
 	case "编辑节点":
 		r.editF.open = false
+	case "节点二维码":
+		r.nodeQR.open = false
 	case "策略组编辑":
 		r.policyEditor = policyGroupEditor{}
 	case "新建规则", "编辑规则":
@@ -159,6 +163,8 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 			width, height = 700, 680
 		case "删除订阅":
 			height = 240
+		case "节点二维码":
+			width, height = 380, 440
 		case "新建规则", "编辑规则":
 			height = 560
 		case "软件更新":
@@ -295,6 +301,8 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 			r.scenePickerPopover(c, snap)
 		case "编辑节点":
 			r.editDialog(c)
+		case "节点二维码":
+			r.nodeQRDialog(c)
 		case "策略组编辑":
 			r.policyGroupEditorDialog(c, snap)
 		case "新建规则", "编辑规则":

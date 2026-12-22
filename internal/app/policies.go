@@ -544,7 +544,7 @@ func policyGroupEditable(g store.PolicyGroup) bool {
 
 func validPolicyGroupType(kind string) bool {
 	switch kind {
-	case "select", "fixed", "url-test", "fallback", "load-balance":
+	case "select", "fixed", "url-test", "least-load", "fallback", "load-balance":
 		return true
 	default:
 		return false

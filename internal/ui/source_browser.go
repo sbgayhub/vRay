@@ -176,6 +176,15 @@ func (r *Root) sourceCard(c *ui.Context, src app.SourceView) {
 			}
 			ui.Text(c, fmt.Sprintf(tr(c, "%d 个节点"), src.NodeCount)+" · "+updated).
 				FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+			if src.FilteredCount > 0 {
+				pillBadge(c, fmt.Sprintf(tr(c, "已过滤 %d 个"), src.FilteredCount), t.TextMuted)
+			}
+			switch src.FetchMode {
+			case "direct":
+				pillBadge(c, "直连拉取", t.TextMuted)
+			case "proxy":
+				pillBadge(c, "代理拉取", accentForeground(t))
+			}
 			ui.Spacer(c)
 			if !src.ExpireAt.IsZero() {
 				days := int(math.Ceil(src.ExpireAt.Sub(c.Now()).Hours() / 24))
@@ -253,15 +262,49 @@ func (r *Root) sourceDialog(c *ui.Context, snap app.Snapshot) {
 			ui.Column(c).FillWidth().Gap(12).Children(func() {
 				fieldHeight := float32(265)
 				if r.renderingPopup {
-					fieldHeight = max(fieldHeight, r.popupLayoutHeight-220)
+					fieldHeight = max(fieldHeight, r.popupLayoutHeight-145)
 				}
 				r.vScroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
-					ui.Column(c).FillWidth().Gap(12).Children(func() {
+					ui.Column(c).FillWidth().Gap(9).Children(func() {
 						form.FieldGroup(c, tr(c, "订阅名称"), form.FieldGroupOptions{}, func() { ui.TextInput(c, &f.draft.Name).FillWidth() })
 						form.FieldGroup(c, tr(c, "订阅链接"), form.FieldGroupOptions{}, func() { ui.TextInput(c, &f.draft.URL).FillWidth() })
-						form.FieldGroup(c, "User-Agent", form.FieldGroupOptions{Help: tr(c, "留空使用 vRay 默认值")}, func() { ui.TextInput(c, &f.draft.UserAgent).FillWidth() })
+						form.FieldGroup(c, "User-Agent", form.FieldGroupOptions{Help: tr(c, "留空使用抗审查伪装配置中的浏览器请求头")}, func() { ui.TextInput(c, &f.draft.UserAgent).FillWidth() })
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, tr(c, "拉取方式")).FontSize(11.5).TextColor(t.TextMuted)
+							curMode := f.draft.FetchMode
+							if curMode == "" {
+								curMode = "auto"
+							}
+							for _, fm := range []struct{ id, label string }{
+								{"auto", "自动回退"},
+								{"direct", "仅直连"},
+								{"proxy", "仅代理"},
+							} {
+								opts := []buttonOption{}
+								if curMode == fm.id {
+									opts = append(opts, tinted())
+								}
+								if textButton(c, fm.label, opts...).Label("订阅拉取方式 " + fm.id).Height(25).FontSize(11).Clicked() {
+									f.draft.FetchMode = fm.id
+								}
+							}
+						})
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+								ui.Text(c, tr(c, "包含正则（可选）")).FontSize(11).TextColor(t.TextMuted)
+								ui.TextInput(c, &f.draft.IncludeRegex).Label("包含正则").FillWidth().Height(30).Placeholder("^(JP|SG)")
+							})
+							ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+								ui.Text(c, tr(c, "排除正则（可选）")).FontSize(11).TextColor(t.TextMuted)
+								ui.TextInput(c, &f.draft.ExcludeRegex).Label("排除正则").FillWidth().Height(30).Placeholder("过期|官网")
+							})
+						})
 						form.FieldGroup(c, tr(c, "自动更新间隔（分钟）"), form.FieldGroupOptions{Help: tr(c, "0 为仅手动更新；自动更新最小 15 分钟")}, func() { ui.TextInput(c, &f.interval).Width(120) })
-						ui.Checkbox(c, &f.draft.Enabled, tr(c, "启用订阅"))
+						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Checkbox(c, &f.draft.Enabled, tr(c, "启用订阅"))
+							ui.Checkbox(c, &f.draft.AutoProbe, tr(c, "更新后自动测速"))
+							ui.Checkbox(c, &f.draft.AutoExit, tr(c, "更新后自动查出口"))
+						})
 					})
 				})
 				if snap.SourceResult != "" {

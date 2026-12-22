@@ -93,12 +93,24 @@ func (r *Root) logsPage(c *ui.Context, snap app.Snapshot) {
 		listBox.Children(func() {
 			r.vList(c, listState, len(r.logLines), func(i int) {
 				l := r.logLines[i]
-				ui.Row(c).FillWidth().Gap(10).Padding(6, 16).FontFeatures("tnum").
-					AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, l.Time).FontSize(11.5).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
-					ui.Text(c, levelLabels[l.Level]).Bold().FontSize(11.5).TextColor(levelInks[l.Level]).Width(46).Shrink(0).SingleLine()
-					ui.Text(c, l.Text).FontSize(12).Grow(1).Basis(0)
+				row := ui.ButtonBase(c).Label("复制日志行").Tooltip(tr(c, "点击复制此行日志")).
+					FillWidth().Justify(ui.Start).Padding(6, 16).Radius(6).Background(ui.Transparent)
+				if row.Hovered() {
+					row.Background(t.SurfaceHover)
+				}
+				row.Children(func() {
+					ui.Row(c).FillWidth().Gap(10).FontFeatures("tnum").
+						AlignItems(ui.Baseline).Children(func() {
+						ui.Text(c, l.Time).FontSize(11.5).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
+						ui.Text(c, levelLabels[l.Level]).Bold().FontSize(11.5).TextColor(levelInks[l.Level]).Width(46).Shrink(0).SingleLine()
+						ui.Text(c, l.Text).FontSize(12).Grow(1).Basis(0)
+					})
 				})
+				if row.Clicked() {
+					levelNames := [4]string{"DEBUG", "INFO", "WARN", "ERROR"}
+					c.WriteClipboard(fmt.Sprintf("%s [%s] %s", l.Time, levelNames[min(3, int(l.Level))], l.Text))
+					r.logCopiedUntil = c.Now().Add(2 * time.Second)
+				}
 			}).Label("logs").Grow(1).Basis(0).Padding(8, 0)
 		})
 	})
