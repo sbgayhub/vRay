@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -210,6 +213,71 @@ func TestDownloadRejectsErrorPagesAndTruncatedBodies(t *testing.T) {
 				t.Fatalf("bad response accepted: %+v", result)
 			}
 		})
+	}
+}
+
+func TestDownloadNodeChannelFailureShowsRootCause(t *testing.T) {
+	var requests atomic.Int32
+	svc, id, _ := downloadService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+	}))
+	old := seedDownload(t, svc, id)
+	secret := "private-test-secret"
+	svc.nodeClient = func(context.Context, configgen.Outbound) (*http.Client, func(), error) {
+		return nil, nil, fmt.Errorf("dial tcp: auth failed for %s: connection refused", secret)
+	}
+	awaitOperation(t, svc.TestDownload(id))
+	result := svc.State().Snapshot().NodeSpeeds[id]
+	if result.Running || !strings.Contains(result.Error, "无法建立节点测试通道") || !strings.Contains(result.Error, "dial tcp") || !strings.Contains(result.Error, "connection refused") || strings.Contains(result.Error, secret) || result.DownloadSpeed != old || requests.Load() != 0 {
+		t.Fatalf("node channel failure lost root cause or old result: %+v", result)
+	}
+}
+
+func TestDownloadRequestFailureShowsRootCauseAndScrubsSensitiveDetail(t *testing.T) {
+	svc, id, _ := downloadService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	old := seedDownload(t, svc, id)
+	secret := "private-test-secret"
+	bearer := "b3ar"
+	key := "k123"
+	svc.nodeClient = func(context.Context, configgen.Outbound) (*http.Client, func(), error) {
+		return &http.Client{Transport: sourceRoundTrip(func(*http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("proxyconnect tcp: dial tcp: connection refused; vless://%s@exit.example.com:443 failed; Authorization: Bearer %s; key=%s", secret, bearer, key)
+		})}, func() {}, nil
+	}
+	awaitOperation(t, svc.TestDownload(id))
+	result := svc.State().Snapshot().NodeSpeeds[id]
+	if result.Running || !strings.Contains(result.Error, "无法通过此节点下载测速文件") || !strings.Contains(result.Error, "proxyconnect tcp") || !strings.Contains(result.Error, "connection refused") || result.DownloadSpeed != old {
+		t.Fatalf("download request failure lost root cause or old result: %+v", result)
+	}
+	for _, leaked := range []string{secret, bearer, key, "exit.example.com"} {
+		if strings.Contains(result.Error, leaked) {
+			t.Fatalf("download error leaked %q: %s", leaked, result.Error)
+		}
+	}
+}
+
+func TestDownloadBodyReadFailureShowsRootCause(t *testing.T) {
+	svc, id, _ := downloadService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", "65536")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(bytes.Repeat([]byte{0xab}, 1024))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		if hijacker, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hijacker.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}))
+	old := seedDownload(t, svc, id)
+	awaitOperation(t, svc.TestDownload(id))
+	result := svc.State().Snapshot().NodeSpeeds[id]
+	if result.Running || !strings.Contains(result.Error, "下载测速中断") || !strings.Contains(result.Error, "EOF") || result.DownloadSpeed != old {
+		t.Fatalf("body read failure lost root cause or old result: %+v", result)
 	}
 }
 

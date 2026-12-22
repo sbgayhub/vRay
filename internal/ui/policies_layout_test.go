@@ -71,6 +71,64 @@ func TestPolicyTelemetryNeverBlocksFramesOrSurvivesDisconnect(t *testing.T) {
 	}
 }
 
+func TestPolicyManualProbeTooltipAndHysteria2LatencyDisplay(t *testing.T) {
+	r, svc := newRoot(t)
+	svc.State().Update(func(sn *app.Snapshot) {
+		sn.Phase = app.PhaseIdle
+		sn.Settings.ActiveGroup = "g"
+		sn.Profiles = []app.ProfileView{
+			{ID: "hy", Name: "HY Node", Protocol: "hysteria2", Address: "hy.example.com"},
+			{ID: "tcp", Name: "TCP Node", Protocol: "vless", Address: "tcp.example.com"},
+		}
+		sn.Groups = []store.PolicyGroup{{
+			ID: "g", Name: "Main", Type: "select", Selected: "hy",
+			Members: []string{"hy", "tcp"},
+		}}
+	})
+	svc.Prober().OverwriteHistoryForTest(map[string][]int64{"hy": {37}, "tcp": {12}})
+	r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
+	tester := ui.NewTester(r.View, 1120, 760)
+	tester.Frame()
+	if !tester.HasText("37 ms") || !tester.HasText("12 ms") {
+		t.Fatalf("manual probe results were not shown: %q", tester.Texts())
+	}
+	if tester.HasText("UDP") {
+		t.Fatalf("Hysteria2 member still shows UDP instead of measured result: %q", tester.Texts())
+	}
+	button, ok := tester.Find("检测组内节点")
+	if !ok {
+		t.Fatal("manual policy probe button is missing")
+	}
+	tester.Move(button.X+button.W/2, button.Y+button.H/2)
+	tester.Advance(time.Second)
+	if !tester.HasText("检测本组及下级分组的节点，不切换出站") {
+		t.Fatalf("manual policy probe tooltip is not protocol-neutral: %q", tester.Texts())
+	}
+	if tester.HasText("TCP 节点") {
+		t.Fatalf("manual policy probe tooltip still says TCP nodes: %q", tester.Texts())
+	}
+
+	since := time.Now()
+	svc.State().Update(func(sn *app.Snapshot) {
+		sn.Phase = app.PhaseConnected
+		sn.Since = since
+		sn.Settings.ActiveGroup = "g"
+	})
+	r.groups.healthSince, r.groups.healthGroup = since, "g"
+	r.groups.nextHealth = time.Now().Add(time.Hour)
+	r.groups.health = map[string]xcore.PolicyHealth{"hy": {Alive: true, Delay: 88, CheckedAt: time.Now()}}
+	tester.Frame()
+	if !tester.HasText("88 ms") {
+		t.Fatalf("kernel health observation did not take priority: %q", tester.Texts())
+	}
+	if tester.HasText("37 ms") {
+		t.Fatal("manual Hysteria2 latency overrode kernel health observation")
+	}
+	if !tester.HasText("12 ms") {
+		t.Fatal("ordinary node manual latency disappeared when another node had kernel health")
+	}
+}
+
 func policyFixture(t *testing.T, count int) (*Root, *app.Service) {
 	t.Helper()
 	r, svc := newRoot(t)

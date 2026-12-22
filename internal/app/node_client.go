@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
-	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -45,7 +44,7 @@ func (s *Service) clientForNode(ctx context.Context, selected ProfileView) (*htt
 	if s.nodeClient != nil {
 		client, cleanup, err := s.nodeClient(ctx, node)
 		if err != nil {
-			return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", TrimDetail(diag.Scrub(err.Error())))
+			return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", scrubErrorDetail(err.Error(), secret))
 		}
 		return client, cleanup, nil
 	}
@@ -72,7 +71,7 @@ func (s *Service) clientForNode(ctx context.Context, selected ProfileView) (*htt
 		return nil, nil, fmt.Errorf("当前内核不支持节点网络测试")
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", TrimDetail(diag.Scrub(err.Error())))
+		return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", scrubErrorDetail(err.Error(), secret))
 	}
 	return client, cleanup, nil
 }

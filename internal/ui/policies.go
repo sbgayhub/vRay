@@ -592,7 +592,7 @@ func (r *Root) policyMemberToolbar(c *ui.Context, snap app.Snapshot, g store.Pol
 			}
 		} else if textButton(c, "检测组内节点", withIcon(lucide.Zap())).
 			Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
-			Tooltip(tr(c, "检测本组及下级分组的 TCP 节点，不切换出站")).Clicked() {
+			Tooltip(tr(c, "检测本组及下级分组的节点，不切换出站")).Clicked() {
 			r.svc.TestPolicy(g.ID)
 		}
 	})
@@ -664,7 +664,7 @@ func (r *Root) policyMemberRow(
 				}
 				ui.Spacer(c)
 				if isNode {
-					r.policyLatencyInline(c, id, p.Protocol, latencies)
+					r.policyLatencyInline(c, id, latencies)
 				}
 			})
 		})
@@ -737,18 +737,15 @@ func (r *Root) openPolicyNode(id string) {
 	r.svc.InspectSelectedNode(id)
 }
 
-func (r *Root) policyLatencyInline(c *ui.Context, id, protocol string, latencies map[string]app.Latency) {
+func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[string]app.Latency) {
 	t := c.Theme()
 	value, ink := tr(c, "未检测"), t.TextMuted
-	if protocol == "hysteria2" || protocol == "hysteria" {
-		value = "UDP"
-	}
 	if health, ok := r.groups.health[id]; ok {
 		value, ink = tr(c, "不可用"), t.Warning
 		if health.Alive {
 			value, ink = fmt.Sprintf("%d ms", health.Delay), t.Success
 		}
-	} else if value != "UDP" {
+	} else {
 		result := latencies[id]
 		switch result.State {
 		case app.LatencyOK:

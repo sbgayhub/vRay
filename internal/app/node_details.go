@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
+	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -289,6 +291,46 @@ func ipDetailsFromStore(info store.NodeIPInfo) IPDetails {
 	}
 }
 
+var (
+	credentialPairRe = regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])["']?(?:proxy-authorization|authorization|x-api-key|x-auth-token|api[_-]?key|access[_-]?token|token|password|secret|key)["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|digest)\s+)?([^\s"'&;,)}\]]+)`)
+	bearerRe         = regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])\bbearer\s+)([^\s&,;)}\]]+)`)
+)
+
+func redactKnownSecrets(text string, knownSecrets ...string) string {
+	for _, secret := range knownSecrets {
+		if secret == "" {
+			continue
+		}
+		if len(secret) < 3 {
+			text = regexp.MustCompile(`\b`+regexp.QuoteMeta(secret)+`\b`).ReplaceAllString(text, diag.RedactedPassword)
+		} else {
+			text = strings.ReplaceAll(text, secret, diag.RedactedPassword)
+		}
+		if escaped, err := json.Marshal(secret); err == nil && len(escaped) > 2 {
+			if value := string(escaped[1 : len(escaped)-1]); value != secret {
+				text = strings.ReplaceAll(text, value, diag.RedactedPassword)
+			}
+		}
+	}
+	return text
+}
+
+// scrubErrorDetail 清洗、截断错误文本，并擦除显式传入的已知凭据。
+func scrubErrorDetail(text string, knownSecrets ...string) string {
+	text = redactKnownSecrets(text, knownSecrets...)
+	text = credentialPairRe.ReplaceAllString(text, "${1}"+diag.RedactedPassword)
+	text = bearerRe.ReplaceAllString(text, "${1}"+diag.RedactedPassword)
+	return TrimDetail(diag.Scrub(text))
+}
+
+// withErrorDetail 把经过脱敏与截断的具体原因接到中文业务前缀后，供 UI 展示。
+func withErrorDetail(prefix string, err error, knownSecrets ...string) error {
+	if detail := scrubErrorDetail(err.Error(), knownSecrets...); detail != "" {
+		return fmt.Errorf("%s：%s", prefix, detail)
+	}
+	return fmt.Errorf("%s", prefix)
+}
+
 func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails, error) {
 	info := IPDetails{Address: selected.Address, revision: selected.revision}
 	key := os.Getenv("VRAY_IPAPI_KEY")
@@ -323,7 +365,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	req.Header.Set("Content-Type", "application/json")
 	client, cleanup, err := s.clientForNode(ctx, selected)
 	if err != nil {
-		return info, fmt.Errorf("无法建立节点查询通道，请检查节点配置")
+		return info, err
 	}
 	defer cleanup()
 	s.viewMu.RLock()
@@ -331,7 +373,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	s.viewMu.RUnlock()
 	var result IPDetails
 	if !skipPrimary {
-		result, err = s.fetchIPDetails(client, req, info, false)
+		result, err = s.fetchIPDetails(client, req, info, false, key)
 		if err == nil || ctx.Err() != nil || s.ipEndpoint != "" {
 			return result, err
 		}
@@ -358,10 +400,10 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	return s.fetchIPDetails(client, req, info, true)
 }
 
-func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IPDetails, isFallback bool) (IPDetails, error) {
+func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IPDetails, isFallback bool, knownSecrets ...string) (IPDetails, error) {
 	response, err := client.Do(req)
 	if err != nil {
-		return info, fmt.Errorf("无法通过此节点查询出口 IP，请检查节点连接后重试")
+		return info, withErrorDetail("无法通过此节点查询出口 IP", err, knownSecrets...)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden {
@@ -382,7 +424,7 @@ func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IP
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 128<<10))
 	if err != nil {
-		return info, fmt.Errorf("读取 IP 信息失败")
+		return info, withErrorDetail("读取 IP 信息失败", err, knownSecrets...)
 	}
 	return decodeIPDetails(raw, info)
 }

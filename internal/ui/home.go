@@ -733,10 +733,11 @@ func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	node, hasNode := dashboardNode(snap)
 	latency := r.svc.Latency(node.ID)
+	probeHint, probeTooltip, probeLabel := homeLatencyTexts(node.Protocol)
 	homeCard(c, "首页节点质量", height, func() {
 		r.homeLinkAction(c, "节点质量", "gauge", PageNodes, func() {
 			if homeIconButton(c, homeActionOptions{
-				label: "检测节点", glyph: "activity", hint: "检测当前节点的 TCP 建连延迟",
+				label: "检测节点", glyph: "activity", hint: probeHint,
 				disabled: !hasNode || r.svc.Testing(), active: latency.State == app.LatencyPending,
 			}) {
 				r.svc.TestNode(node.ID)
@@ -749,8 +750,8 @@ func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot, height float32) {
 		if latency.State == app.LatencyPending {
 			value = "检测中…"
 		}
-		ui.Text(c, tr(c, value)).Bold().FontSize(22).Height(30).FontFeatures("tnum").SingleLine().Tooltip(tr(c, "当前节点的 TCP 建连耗时"))
-		ui.Text(c, tr(c, "TCP 建连延迟")).FontSize(11).Height(16).SingleLine().TextColor(t.TextMuted)
+		ui.Text(c, tr(c, value)).Bold().FontSize(22).Height(30).FontFeatures("tnum").SingleLine().Tooltip(tr(c, probeTooltip))
+		ui.Text(c, tr(c, probeLabel)).FontSize(11).Height(16).SingleLine().TextColor(t.TextMuted)
 		ui.Spacer(c)
 		speed := snap.NodeSpeeds[node.ID]
 		label := "下载速度未测试"
@@ -763,6 +764,18 @@ func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot, height float32) {
 		ui.Text(c, tr(c, label)).FontSize(10).Height(14).SingleLine().TextColor(t.TextMuted)
 	}).Gap(8)
 }
+
+func homeLatencyTexts(protocol string) (hint, tooltip, label string) {
+	if strings.EqualFold(protocol, "hysteria2") || strings.EqualFold(protocol, "hysteria") {
+		return "检测当前节点的代理延迟 (HTTP TTFB)",
+			"当前节点的代理延迟 (HTTP TTFB)",
+			"代理延迟 (HTTP TTFB)"
+	}
+	return "检测当前节点的 TCP 建连延迟",
+		"当前节点的 TCP 建连耗时",
+		"TCP 建连延迟"
+}
+
 func (r *Root) memoryCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	data := snap.Dashboard

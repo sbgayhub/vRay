@@ -42,10 +42,16 @@ func TestSettingsPageShowsStoredValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Frame()
-	for _, want := range []string{"追踪实时连接所属应用 / 进程", "并行数量", "单节点超时（毫秒）", "日志级别"} {
+	for _, want := range []string{
+		"追踪实时连接所属应用 / 进程", "并行数量", "单节点超时（毫秒）", "日志级别",
+		"普通协议测 TCP 端口建连耗时，Hysteria2 测经节点请求探测地址的代理延迟 (HTTP TTFB)",
+	} {
 		if !tr.HasText(want) {
 			t.Fatalf("%q is not on telemetry tab", want)
 		}
+	}
+	if tr.HasText("全部节点的 TCP 建连延迟") {
+		t.Fatal("auto latency description still claims every node is a TCP connection probe")
 	}
 	if err := tr.Click("设置分类 存储与自检"); err != nil {
 		t.Fatal(err)

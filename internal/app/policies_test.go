@@ -111,14 +111,14 @@ func TestPolicyChoicesInDirectModeDoNotReconnect(t *testing.T) {
 	}
 }
 
-func TestPolicyProbeDeduplicatesMembersAndSkipsUDP(t *testing.T) {
+func TestPolicyProbeDeduplicatesMembersAndProbesHysteria2ViaHTTP(t *testing.T) {
 	svc, _ := newTestService(t)
-	for _, id := range []string{"p1", "p2", "udp"} {
+	for _, id := range []string{"p1", "p2", "hy"} {
 		p := testProfile()
 		p.ID = id
 		p.Address = id + ".invalid"
-		if id == "udp" {
-			p.Protocol = "hysteria2"
+		if id == "hy" {
+			p.Protocol = store.ProtoHysteria2
 		}
 		if err := svc.AddTestProfile(p, "secret"); err != nil {
 			t.Fatal(err)
@@ -126,8 +126,8 @@ func TestPolicyProbeDeduplicatesMembersAndSkipsUDP(t *testing.T) {
 	}
 	d, _ := svc.store.Load()
 	d.Groups = []store.PolicyGroup{
-		{ID: "root", Type: "select", Members: []string{"p1", "child", "udp"}},
-		{ID: "child", Type: "select", Members: []string{"p1", "p2", "root"}},
+		{ID: "root", Type: "select", Members: []string{"p1", "child", "hy"}},
+		{ID: "child", Type: "select", Members: []string{"p1", "p2", "hy", "root"}},
 	}
 	if err := svc.store.Save(d); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,8 @@ func TestPolicyProbeDeduplicatesMembersAndSkipsUDP(t *testing.T) {
 	if err := svc.Load(); err != nil {
 		t.Fatal(err)
 	}
-	addresses := make(chan string, 2)
+	addresses := make(chan string, 4)
+	httpProbes := make(chan string, 4)
 	probe := svc.Prober()
 	probe.Dial = func(_ context.Context, address string) (net.Conn, error) {
 		addresses <- address
@@ -143,18 +144,88 @@ func TestPolicyProbeDeduplicatesMembersAndSkipsUDP(t *testing.T) {
 		_ = b.Close()
 		return a, nil
 	}
+	probe.HTTPClientForNode = func(_ context.Context, prof store.Profile) (*http.Client, func(), error) {
+		httpProbes <- prof.ID + ":" + string(prof.Protocol)
+		return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusNoContent,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+				Request:    r,
+			}, nil
+		})}, func() {}, nil
+	}
 	awaitOperation(t, svc.TestPolicy("root"))
 	probe.Wait()
 	close(addresses)
+	close(httpProbes)
 	got := make(map[string]bool, 2)
+	dials := 0
 	for address := range addresses {
 		got[address] = true
+		dials++
 	}
-	if len(got) != 2 || !got["p1.invalid:443"] || !got["p2.invalid:443"] {
-		t.Fatalf("probe did not respect scope, deduplication or UDP: %v", got)
+	if dials != 2 || len(got) != 2 || !got["p1.invalid:443"] || !got["p2.invalid:443"] {
+		t.Fatalf("TCP probes = %d %v, want p1/p2 once each", dials, got)
+	}
+	var probes []string
+	for entry := range httpProbes {
+		probes = append(probes, entry)
+	}
+	if len(probes) != 1 || probes[0] != "hy:hysteria2" {
+		t.Fatalf("HTTP probes = %v, want deduplicated Hysteria2 only", probes)
+	}
+	for _, id := range []string{"p1", "p2", "hy"} {
+		if result := probe.Result(id); result.State != LatencyOK {
+			t.Fatalf("probe result for %s = %+v, want ok", id, result)
+		}
 	}
 	if svc.State().Snapshot().Settings.ActiveGroup != "" {
 		t.Fatal("probing changed the active policy")
+	}
+}
+
+func TestPolicyProbeLimitCountsAllProtocols(t *testing.T) {
+	svc, _ := newTestService(t)
+	d, err := svc.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := make([]store.Profile, 0, 257)
+	members := make([]string, 0, 257)
+	for i := range 257 {
+		id := fmt.Sprintf("p%d", i)
+		p := testProfile()
+		p.ID, p.Name, p.Address = id, id, id+".invalid"
+		if i%2 == 0 {
+			p.Protocol = store.ProtoHysteria2
+		}
+		profiles = append(profiles, p)
+		members = append(members, id)
+	}
+	d.Profiles = profiles
+	d.Groups = []store.PolicyGroup{{ID: "root", Type: "select", Members: members}}
+	if err := svc.store.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	probe := svc.Prober()
+	probe.Dial = func(context.Context, string) (net.Conn, error) {
+		t.Error("oversized group must not dial")
+		return nil, fmt.Errorf("unexpected dial")
+	}
+	probe.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+		t.Error("oversized group must not probe HTTP")
+		return nil, nil, fmt.Errorf("unexpected HTTP probe")
+	}
+	awaitOperation(t, svc.TestPolicy("root"))
+	if got := svc.State().Snapshot().GroupResult; !strings.Contains(got, "256") || strings.Contains(got, "TCP") {
+		t.Fatalf("GroupResult = %q, want protocol-neutral 256 limit message", got)
+	}
+	if probe.Running() {
+		t.Fatal("oversized group started a probe run")
 	}
 }
 

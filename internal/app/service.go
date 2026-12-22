@@ -1102,6 +1102,9 @@ func (s *Service) Prober() *Prober {
 		s.prober = NewProber()
 		s.prober.SetOnChange(s.state.notifier())
 		s.prober.SetOnHistory(s.persistLatencyHistory)
+		s.prober.HTTPClientForNode = func(ctx context.Context, prof store.Profile) (*http.Client, func(), error) {
+			return s.clientForNode(ctx, viewOf(prof))
+		}
 	}
 	return s.prober
 }
@@ -1156,6 +1159,7 @@ func (s *Service) proberForSettings(set store.Settings) *Prober {
 	prober := s.Prober()
 	prober.SetLimits(set.LatencyConcurrency, time.Duration(timeoutMS)*time.Millisecond)
 	prober.SetStealth(set.EffectiveStealth())
+	prober.SetProbeURL(set.ProbeURL)
 	return prober
 }
 

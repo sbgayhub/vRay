@@ -981,7 +981,7 @@ func (r *Root) settingsProbeAndLogSection(c *ui.Context) {
 					ui.Text(c, tr(c, "定时自动测试所有节点延迟")).Bold().FontSize(13)
 					pillBadge(c, "默认 5 分钟", accentForeground(t))
 				})
-				ui.Text(c, tr(c, "按设定的分钟间隔在后台自动测量全部节点的 TCP 建连延迟，持续更新节点列表「最近 10 次」波动迷你图。")).
+				ui.Text(c, tr(c, "按设定间隔在后台自动测量全部节点延迟：普通协议测 TCP 端口建连耗时，Hysteria2 测经节点请求探测地址的代理延迟 (HTTP TTFB)，并更新「最近 10 次」迷你图。")).
 					FontSize(11.5).TextColor(t.TextMuted).MaxLines(2)
 			})
 			if toggleSwitch(c, "定时自动测试所有节点延迟", f.autoLatency, false) {
@@ -1028,7 +1028,7 @@ func (r *Root) settingsProbeAndLogSection(c *ui.Context) {
 			})
 			ui.Box(c).FillWidth().MinWidth(0).Children(func() {
 				form.FieldGroup(c, tr(c, "单节点超时（毫秒）"), form.FieldGroupOptions{
-					Help:  tr(c, "建立 TCP 连接的最长等待时间（1–60000 毫秒）"),
+					Help:  tr(c, "单个节点探测的最长等待时间（1–60000 毫秒）"),
 					Error: tr(c, f.latencyTimeoutProblem()),
 				}, func() {
 					ui.TextInput(c, &f.latencyTimeoutMS).Label("单节点超时（毫秒）").Width(120).Height(32).Placeholder("5000")

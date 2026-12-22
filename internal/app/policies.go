@@ -934,7 +934,8 @@ func routingDependsOnPolicy(d store.Data, groups []store.PolicyGroup, activeGrou
 	return false
 }
 
-// TestPolicy 探测本组（含嵌套分组）中去重后的 TCP 节点。
+// TestPolicy 探测本组（含嵌套分组）中去重后的节点。
+// 普通节点走 TCP 端点探测，Hysteria2 / Hysteria 经 Prober 发起真实 HTTP 探测。
 // 它复用现有的可取消探测器，且从不切换当前节点。
 func (s *Service) TestPolicy(groupID string) <-chan struct{} {
 	return s.runAsync(func() {
@@ -959,9 +960,7 @@ func (s *Service) TestPolicy(groupID string) <-chan struct{} {
 			}
 			seen[id] = true
 			if p, ok := nodes[id]; ok {
-				if p.Protocol != "hysteria2" && p.Protocol != "hysteria" {
-					profiles = append(profiles, p)
-				}
+				profiles = append(profiles, p)
 				return
 			}
 			for _, member := range groups[id].Members {
@@ -974,10 +973,10 @@ func (s *Service) TestPolicy(groupID string) <-chan struct{} {
 			problem = "策略组已不存在"
 		}
 		if len(profiles) == 0 && problem == "" {
-			problem = "本组没有可检测的 TCP 节点"
+			problem = "本组没有可检测的节点"
 		}
 		if len(profiles) > 256 {
-			problem = "组内 TCP 节点超过 256 个，请先缩小分组"
+			problem = "组内节点超过 256 个，请先缩小分组"
 		}
 		if problem != "" {
 			s.state.Update(func(sn *Snapshot) { sn.GroupResult = problem })

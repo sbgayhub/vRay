@@ -246,6 +246,67 @@ func TestHomeMissingMeasurementsAreExplicit(t *testing.T) {
 	}
 }
 
+// 首页节点质量卡的检测提示、Tooltip 和标签随当前节点协议切换，
+// 不再把 Hysteria2 的代理 HTTP TTFB 称为 TCP 建连延迟。
+func TestHomeQualityLatencyLabelFollowsProtocol(t *testing.T) {
+	cases := []struct {
+		name        string
+		protocol    store.Protocol
+		wantHint    string
+		wantTooltip string
+		wantLabel   string
+		notLabel    string
+	}{
+		{
+			name: "hysteria2", protocol: store.ProtoHysteria2,
+			wantHint:    "检测当前节点的代理延迟 (HTTP TTFB)",
+			wantTooltip: "当前节点的代理延迟 (HTTP TTFB)",
+			wantLabel:   "代理延迟 (HTTP TTFB)",
+			notLabel:    "TCP 建连延迟",
+		},
+		{
+			name: "ordinary", protocol: store.ProtoVLESS,
+			wantHint:    "检测当前节点的 TCP 建连延迟",
+			wantTooltip: "当前节点的 TCP 建连耗时",
+			wantLabel:   "TCP 建连延迟",
+			notLabel:    "代理延迟 (HTTP TTFB)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hint, tooltip, label := homeLatencyTexts(string(tc.protocol))
+			if hint != tc.wantHint || tooltip != tc.wantTooltip || label != tc.wantLabel {
+				t.Fatalf("home latency texts = (%q, %q, %q), want (%q, %q, %q)",
+					hint, tooltip, label, tc.wantHint, tc.wantTooltip, tc.wantLabel)
+			}
+
+			svc, _ := app.NewFake(t.TempDir())
+			profile := store.Profile{
+				ID: "node", Name: "node", Protocol: tc.protocol,
+				Address: "node.example.com", Port: 443,
+			}
+			if err := svc.AddTestProfile(profile, "secret"); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Load(); err != nil {
+				t.Fatal(err)
+			}
+			r := NewRoot(svc)
+			tr := ui.NewTester(r.View, 1120, 760)
+			tr.Frame()
+			if _, ok := tr.Find("检测节点"); !ok {
+				t.Fatal("home quality probe button is missing")
+			}
+			if !tr.HasText(tc.wantLabel) {
+				t.Fatalf("home quality card is missing %q", tc.wantLabel)
+			}
+			if tr.HasText(tc.notLabel) {
+				t.Fatalf("home quality card still shows %q", tc.notLabel)
+			}
+		})
+	}
+}
+
 func TestHomeTUNDoesNotClaimMixedPortIsListening(t *testing.T) {
 	r, svc := homeDashboardFixture(t)
 	svc.State().Update(func(sn *app.Snapshot) { sn.Mode, sn.Settings.Mode = "tun", "tun" })

@@ -208,7 +208,7 @@ func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, 
 	request.Header.Set("Cache-Control", "no-cache")
 	response, err := copyClient.Do(request)
 	if err != nil {
-		return result, fmt.Errorf("无法通过此节点下载测速文件")
+		return result, withErrorDetail("无法通过此节点下载测速文件", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -227,7 +227,7 @@ func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, 
 	timer.Stop()
 	result.Bytes, result.Duration = writer.bytes, time.Since(start)
 	if readError != nil && !durationReached.Load() {
-		return result, fmt.Errorf("下载测速中断，请重试")
+		return result, withErrorDetail("下载测速中断", readError)
 	}
 	if result.Bytes <= 0 || result.Duration <= 0 {
 		return result, fmt.Errorf("未收到可测量的下载数据")

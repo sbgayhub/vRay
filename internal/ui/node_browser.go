@@ -522,11 +522,7 @@ func (r *Root) nodeRow(
 	speedResult := snap.NodeSpeeds[p.ID]
 	speed := tr(c, nodeDownloadLabel(speedResult))
 	if label == "" {
-		if strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria") {
-			label = "QUIC"
-		} else {
-			label = "未测速"
-		}
+		label = "未测速"
 	}
 
 	wrap := ui.Row(c).FillWidth().Margin(1, 0).Padding(0, 10).Radius(9).
@@ -584,8 +580,7 @@ func (r *Root) nodeRow(
 						}
 					})
 					ui.Box(c).Width(72).Shrink(0).Children(func() {
-						isQUIC := strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria")
-						nodeLatencyMiniBars(c, hist, isQUIC)
+						nodeLatencyMiniBars(c, hist)
 					})
 					ui.Text(c, tr(c, label)).Width(64).FontSize(11.5).FontFeatures("tnum").SingleLine().TextColor(latencyColor(t, latency))
 					speedColor := t.TextMuted
@@ -622,7 +617,7 @@ func (r *Root) nodeRow(
 						}
 						ui.Text(c, speed).FontSize(11).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
 						if len(hist) > 0 {
-							nodeLatencyMiniBars(c, hist, false)
+							nodeLatencyMiniBars(c, hist)
 						}
 					})
 				})
@@ -694,13 +689,8 @@ func latencyColor(t *ui.Theme, latency app.Latency) ui.Color {
 
 // nodeLatencyMiniBars 绘制参考 Bowel 的最近 10 次延迟测试迷你柱状图：
 // 左侧淡色短横表示尚未填满的槽位，低延迟呈平稳短圆点/短柱，高延迟渐变为琥珀长柱，超时/失败呈红色满高警示柱。
-func nodeLatencyMiniBars(c *ui.Context, hist []int64, isQUIC bool) {
+func nodeLatencyMiniBars(c *ui.Context, hist []int64) {
 	t := c.Theme()
-	if isQUIC && len(hist) == 0 {
-		ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted.Alpha(0.55)).
-			Tooltip(tr(c, "QUIC 节点跳过 TCP 握手测速"))
-		return
-	}
 	if len(hist) > store.MaxLatencyHistory {
 		hist = hist[len(hist)-store.MaxLatencyHistory:]
 	}
@@ -1052,15 +1042,12 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr(c, "节点延迟与下载测速")).Bold().FontSize(11.5).SingleLine().TextColor(t.TextMuted)
 			ui.Spacer(c)
-			isQUIC := strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria")
-			if !isQUIC {
-				pingOpts := []buttonOption{withIcon(lucide.Zap())}
-				if lat.State == app.LatencyPending {
-					pingOpts = append(pingOpts, disabled())
-				}
-				if textButton(c, "测延迟", pingOpts...).Height(23).Padding(0, 7).FontSize(10.5).Clicked() {
-					r.svc.TestNode(id)
-				}
+			pingOpts := []buttonOption{withIcon(lucide.Zap())}
+			if lat.State == app.LatencyPending {
+				pingOpts = append(pingOpts, disabled())
+			}
+			if textButton(c, "测延迟", pingOpts...).Height(23).Padding(0, 7).FontSize(10.5).Clicked() {
+				r.svc.TestNode(id)
 			}
 			if result.Running {
 				if textButton(c, "停止本次测速", warningTone(), withIcon(lucide.Square())).Height(23).FontSize(10.5).Clicked() {
@@ -1079,18 +1066,18 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 		latencyText := app.LatencyLabel(lat)
 		latInk := latencyColor(t, lat)
 		if latencyText == "" {
-			if strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria") {
-				latencyText = tr(c, "QUIC (跳过 TCP 测速)")
-			} else {
-				latencyText = tr(c, "未测速")
-			}
+			latencyText = tr(c, "未测速")
 		}
-		drawerKV(c, "建连延迟", tr(c, latencyText), latInk, true)
+		latencyKey := "建连延迟"
+		if strings.EqualFold(p.Protocol, "hysteria2") || strings.EqualFold(p.Protocol, "hysteria") {
+			latencyKey = "代理延迟 (HTTP TTFB)"
+		}
+		drawerKV(c, latencyKey, tr(c, latencyText), latInk, true)
 		if hist := r.svc.LatencyHistoryOf(id); len(hist) > 0 {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr(c, "最近 10 次")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 				ui.Spacer(c)
-				nodeLatencyMiniBars(c, hist, false)
+				nodeLatencyMiniBars(c, hist)
 			})
 		}
 

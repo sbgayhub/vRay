@@ -3,13 +3,18 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -17,6 +22,24 @@ import (
 type fakeConn struct{ net.Conn }
 
 func (fakeConn) Close() error { return nil }
+
+type probeRoundTripper func(*http.Request) (*http.Response, error)
+
+func (fn probeRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+type probeTrackingBody struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *probeTrackingBody) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (b *probeTrackingBody) Close() error {
+	b.once.Do(func() { close(b.closed) })
+	return nil
+}
 
 // newTestProber 返回带脚本化拨号器的探测器。
 //
@@ -81,6 +104,270 @@ func TestProberReportsLatencyAndFailure(t *testing.T) {
 	}
 	if got := p.Result("dead"); got.State != LatencyFailed || got.Error == "" {
 		t.Fatalf("dead node = %+v, want a failure with a reason", got)
+	}
+}
+
+// 普通节点仍然探测 TCP 端点，不会被注入的 HTTP 探测通道接管。
+func TestProberOrdinaryNodeKeepsTCPProbe(t *testing.T) {
+	p, dialled := newTestProber(map[string]struct {
+		fail bool
+		took time.Duration
+	}{
+		"tcp.example.com:443": {took: 12 * time.Millisecond},
+	})
+	var httpCalls atomic.Int32
+	p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+		httpCalls.Add(1)
+		return nil, nil, errors.New("HTTP probe must not be used for ordinary nodes")
+	}
+
+	p.Start([]store.Profile{probeProfile("tcp", "tcp.example.com", 443)})
+	p.Wait()
+
+	if got := p.Result("tcp"); got.State != LatencyOK || got.MS != 12 {
+		t.Fatalf("tcp node = %+v, want 12 ms", got)
+	}
+	if httpCalls.Load() != 0 {
+		t.Fatalf("HTTP probe called %d times for an ordinary node", httpCalls.Load())
+	}
+	if got := *dialled; len(got) != 1 || got[0] != "tcp.example.com:443" {
+		t.Fatalf("dialled = %v, want the node's TCP endpoint", got)
+	}
+}
+
+// Hysteria2 不直拨 TCP 端口，而是经节点发出真实 HTTP GET；
+// 延迟按请求开始至收到响应头的时间计算。
+func TestProberHysteria2UsesProxyHTTPProbe(t *testing.T) {
+	p := NewProber()
+	var clockMu sync.Mutex
+	now := time.Unix(100, 0)
+	p.Now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	const target = "https://probe.example.test/generate_204"
+	p.SetProbeURL(target)
+
+	var dials atomic.Int32
+	p.Dial = func(context.Context, string) (net.Conn, error) {
+		dials.Add(1)
+		return nil, errors.New("Hysteria2 must not dial TCP")
+	}
+	var cleanups atomic.Int32
+	body := &probeTrackingBody{closed: make(chan struct{})}
+	var requests atomic.Int32
+	p.HTTPClientForNode = func(_ context.Context, prof store.Profile) (*http.Client, func(), error) {
+		if prof.ID != "hy" || prof.Protocol != store.ProtoHysteria2 {
+			return nil, nil, errors.New("wrong profile")
+		}
+		return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
+			requests.Add(1)
+			if r.Method != http.MethodGet {
+				t.Errorf("method = %s, want GET", r.Method)
+			}
+			if got := r.URL.String(); got != target {
+				t.Errorf("target = %q, want %q", got, target)
+			}
+			if _, ok := r.Context().Deadline(); !ok {
+				t.Error("probe request has no deadline")
+			}
+			if ua := r.Header.Get("User-Agent"); ua == "" || strings.Contains(strings.ToLower(ua), "go-http-client") {
+				t.Errorf("probe User-Agent = %q, want disguised browser UA", ua)
+			}
+			clockMu.Lock()
+			now = now.Add(37 * time.Millisecond)
+			clockMu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusNoContent,
+				Header:     make(http.Header),
+				Body:       body,
+				Request:    r,
+			}, nil
+		})}, func() { cleanups.Add(1) }, nil
+	}
+
+	p.Start([]store.Profile{{
+		ID: "hy", Name: "hy", Protocol: store.ProtoHysteria2,
+		Address: "hy.example.test", Port: 443,
+	}})
+	p.Wait()
+
+	if got := p.Result("hy"); got.State != LatencyOK || got.MS != 37 {
+		t.Fatalf("Hysteria2 result = %+v, want ok at 37 ms", got)
+	}
+	if dials.Load() != 0 {
+		t.Fatalf("Hysteria2 made %d TCP dials, want 0", dials.Load())
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("HTTP requests = %d, want 1", requests.Load())
+	}
+	if cleanups.Load() != 1 {
+		t.Fatalf("cleanup calls = %d, want 1", cleanups.Load())
+	}
+	select {
+	case <-body.closed:
+	default:
+		t.Fatal("probe response body was not closed")
+	}
+}
+
+// Hysteria2 的失败必须保留可诊断原因并脱敏，不能退回 skipped。
+func TestProberHysteria2ReportsFailure(t *testing.T) {
+	const secretUUID = "11111111-2222-3333-4444-555555555555"
+	profile := store.Profile{
+		ID: "hy", Name: "hy", Protocol: store.ProtoHysteria2,
+		Address: "hy.example.test", Port: 443,
+	}
+
+	t.Run("transport error scrubbed", func(t *testing.T) {
+		p := NewProber()
+		var cleanups atomic.Int32
+		p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+			return &http.Client{Transport: probeRoundTripper(func(*http.Request) (*http.Response, error) {
+				return nil, errors.New("request vless://" + secretUUID + "@secret-node.example.test:443 failed\nsecond line")
+			})}, func() { cleanups.Add(1) }, nil
+		}
+		p.Start([]store.Profile{profile})
+		p.Wait()
+
+		got := p.Result("hy")
+		if got.State != LatencyFailed || got.Error == "" {
+			t.Fatalf("result = %+v, want failed with a reason", got)
+		}
+		if strings.Contains(got.Error, secretUUID) || strings.Contains(got.Error, "secret-node.example.test") {
+			t.Fatalf("error leaked credentials or host: %q", got.Error)
+		}
+		if strings.Contains(got.Error, "second line") {
+			t.Fatalf("error was not trimmed: %q", got.Error)
+		}
+		if cleanups.Load() != 1 {
+			t.Fatalf("cleanup calls = %d, want 1", cleanups.Load())
+		}
+	})
+
+	t.Run("non-2xx status", func(t *testing.T) {
+		p := NewProber()
+		body := &probeTrackingBody{closed: make(chan struct{})}
+		p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+			return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusBadGateway, Header: make(http.Header), Body: body, Request: r}, nil
+			})}, func() {}, nil
+		}
+		p.Start([]store.Profile{profile})
+		p.Wait()
+
+		got := p.Result("hy")
+		if got.State != LatencyFailed || !strings.Contains(got.Error, "502") {
+			t.Fatalf("result = %+v, want failed 502", got)
+		}
+		select {
+		case <-body.closed:
+		default:
+			t.Fatal("failed response body was not closed")
+		}
+	})
+
+	t.Run("missing client", func(t *testing.T) {
+		p := NewProber()
+		p.Dial = func(context.Context, string) (net.Conn, error) {
+			t.Error("Hysteria2 must not fall back to TCP dial")
+			return fakeConn{}, nil
+		}
+		p.Start([]store.Profile{profile})
+		p.Wait()
+
+		got := p.Result("hy")
+		if got.State != LatencyFailed || got.Error == "" {
+			t.Fatalf("result = %+v, want failed when no HTTP path is configured", got)
+		}
+	})
+}
+
+// Hysteria2 的请求仍受单节点超时约束。
+func TestProberHysteria2RespectsTimeout(t *testing.T) {
+	p := NewProber()
+	p.SetLimits(1, 50*time.Millisecond)
+	p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+		return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})}, func() {}, nil
+	}
+
+	start := time.Now()
+	p.Start([]store.Profile{{
+		ID: "hole", Name: "hole", Protocol: store.ProtoHysteria2,
+		Address: "hole.example.test", Port: 443,
+	}})
+	p.Wait()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Hysteria2 probe took %s, the timeout did not apply", elapsed)
+	}
+	if got := p.Result("hole"); got.State != LatencyFailed {
+		t.Fatalf("result = %+v, want failed", got)
+	}
+}
+
+// Service 把 Hysteria2 探测绑定到 clientForNode，并使用保存的探测地址。
+func TestServiceHysteria2ProbeUsesClientForNodeAndConfiguredTarget(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/generate_204" {
+			t.Errorf("request path = %q, want /generate_204", r.URL.Path)
+		}
+		if r.Header.Get("User-Agent") == "" || strings.Contains(strings.ToLower(r.Header.Get("User-Agent")), "go-http-client") {
+			t.Errorf("User-Agent = %q, want disguised browser UA", r.Header.Get("User-Agent"))
+		}
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	svc, _ := newTestService(t)
+	profile := store.Profile{
+		ID: "hy", Name: "hy", Protocol: store.ProtoHysteria2,
+		Address: "hy.example.test", Port: 443,
+	}
+	if err := svc.AddTestProfile(profile, "hy-secret"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := svc.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Settings.ProbeURL = server.URL + "/generate_204"
+	if err := svc.store.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	var clients, cleanups atomic.Int32
+	svc.nodeClient = func(_ context.Context, node configgen.Outbound) (*http.Client, func(), error) {
+		clients.Add(1)
+		if node.Address != profile.Address || node.Protocol != "hysteria2" {
+			t.Errorf("node outbound address=%q protocol=%q, want the selected Hysteria2 node", node.Address, node.Protocol)
+		}
+		if node.Secret != "hy-secret" {
+			t.Error("node outbound did not carry the resolved profile secret")
+		}
+		return server.Client(), func() { cleanups.Add(1) }, nil
+	}
+
+	svc.TestAll()
+	svc.Prober().Wait()
+
+	if requests.Load() != 1 {
+		t.Fatalf("probe HTTP requests = %d, want 1", requests.Load())
+	}
+	if clients.Load() != 1 || cleanups.Load() != 1 {
+		t.Fatalf("clientForNode calls = %d, cleanups = %d, want 1/1", clients.Load(), cleanups.Load())
+	}
+	got := svc.Latencies()["hy"]
+	if got.State != LatencyOK || got.MS < 0 || got.Error != "" {
+		t.Fatalf("latency = %+v, want ok without error", got)
 	}
 }
 

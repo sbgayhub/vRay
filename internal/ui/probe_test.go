@@ -3,7 +3,12 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +17,24 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/store"
 )
+
+type probeUITransport func(*http.Request) (*http.Response, error)
+
+func (fn probeUITransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func waitForLatencyState(t *testing.T, svc *app.Service, id string, want app.LatencyState) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := svc.Latency(id); got.State == want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("latency state for %s = %+v, want %s", id, svc.Latency(id), want)
+}
 
 // 节点页提供测速按钮，运行期间它会变为取消按钮：死节点列表必须可以中断。
 func TestNodesTestButtonToggles(t *testing.T) {
@@ -48,6 +71,120 @@ func TestNodesTestButtonToggles(t *testing.T) {
 	tr.Frame()
 	if !tr.HasText("取消延迟测速") {
 		t.Fatal("the cancel label is missing while a run is in flight")
+	}
+}
+
+// Hysteria2 可以从详情抽屉手动发起实际代理延迟测试，成功与失败状态正常显示，
+// 不再出现“跳过 TCP 测速”的占位文案。
+func TestHysteria2DrawerAllowsProxyLatencyProbeAndShowsStates(t *testing.T) {
+	for _, width := range []int{760, 1120} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/generate_204" {
+					t.Errorf("request path = %q, want /generate_204", r.URL.Path)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+
+			svc, _ := app.NewFake(t.TempDir())
+			profile := store.Profile{
+				ID: "hy", Name: "hy-node", Protocol: store.ProtoHysteria2,
+				Address: "hy.example.com", Port: 443,
+			}
+			if err := svc.AddTestProfile(profile, "secret"); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Load(); err != nil {
+				t.Fatal(err)
+			}
+			view := svc.State().Snapshot().Settings
+			view.ProbeURL = server.URL + "/generate_204"
+			<-svc.SaveSettings(view)
+
+			prober := svc.Prober()
+			prober.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+				return server.Client(), func() {}, nil
+			}
+
+			r := NewRoot(svc)
+			r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+			tr := ui.NewTester(r.View, width, 820)
+			tr.Frame()
+			if tr.HasText("QUIC") || tr.HasText("跳过") {
+				t.Fatal("Hysteria2 row still renders the skipped TCP placeholder")
+			}
+			if !tr.HasText("未测速") {
+				t.Fatal("untested Hysteria2 row is not shown as untested")
+			}
+			if err := tr.Click("hy-node"); err != nil {
+				t.Fatal(err)
+			}
+			tr.Frame()
+			if !tr.HasText("代理延迟 (HTTP TTFB)") {
+				t.Fatal("Hysteria2 drawer does not identify the HTTP TTFB probe")
+			}
+			button, ok := tr.Find("测延迟")
+			drawer, drawerOK := tr.Find("节点详情抽屉")
+			if !ok || !drawerOK || button.W <= 0 || button.X < drawer.X || button.X+button.W > drawer.X+drawer.W {
+				t.Fatalf("Hysteria2 latency button is missing or outside the drawer: button=%+v drawer=%+v", button, drawer)
+			}
+
+			if err := tr.Click("测延迟"); err != nil {
+				t.Fatal(err)
+			}
+			waitForLatencyState(t, svc, "hy", app.LatencyOK)
+			tr.Frame()
+			if !tr.HasText("ms") {
+				t.Fatal("successful Hysteria2 proxy latency is not shown")
+			}
+			if tr.HasText("跳过") || tr.HasText("QUIC (跳过 TCP 测速)") {
+				t.Fatal("successful Hysteria2 result still shows the skipped placeholder")
+			}
+
+			prober.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+				return &http.Client{Transport: probeUITransport(func(r *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusBadGateway,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+						Request:    r,
+					}, nil
+				})}, func() {}, nil
+			}
+			if err := tr.Click("测延迟"); err != nil {
+				t.Fatal(err)
+			}
+			waitForLatencyState(t, svc, "hy", app.LatencyFailed)
+			tr.Frame()
+			if !tr.HasText("失败") {
+				t.Fatal("failed Hysteria2 proxy latency is not shown as failed")
+			}
+			if tr.HasText("跳过") {
+				t.Fatal("failed Hysteria2 result falls back to a skipped label")
+			}
+		})
+	}
+}
+
+// 普通协议仍以“建连延迟”标识 TCP 端点探测，不误称为代理延迟。
+func TestNodeDrawerKeepsConnectionLatencyLabelForOrdinaryProtocol(t *testing.T) {
+	r, _ := newRoot(t)
+	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+	tr := ui.NewTester(r.View, 960, 720)
+	tr.Frame()
+	if err := tr.Click("tokyo"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if !tr.HasText("建连延迟") {
+		t.Fatal("ordinary node drawer is missing the connection latency label")
+	}
+	if tr.HasText("代理延迟") || tr.HasText("HTTP TTFB") {
+		t.Fatal("ordinary node drawer is mislabeled as proxy latency")
+	}
+	if _, ok := tr.Find("测延迟"); !ok {
+		t.Fatal("ordinary node manual latency button is missing")
 	}
 }
 

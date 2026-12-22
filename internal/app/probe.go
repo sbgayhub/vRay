@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -35,6 +38,10 @@ type Latency struct {
 // ProbeDialer 向 addr 建立 TCP 连接。测试会替换它；生产环境使用真实网络。
 type ProbeDialer func(ctx context.Context, addr string) (net.Conn, error)
 
+// ProbeHTTPClientFunc 为指定节点提供经该节点发起 HTTP 请求的客户端。
+// 返回的 cleanup 必须在请求结束后执行；测试可注入本地客户端。
+type ProbeHTTPClientFunc func(ctx context.Context, prof store.Profile) (*http.Client, func(), error)
+
 // 延迟测试的配置范围。设置页与服务端都使用这些边界，避免把任意大的
 // 并发数或超时写进配置。
 const (
@@ -48,17 +55,22 @@ const (
 
 // Prober 测量节点可达性与连接耗时。
 //
-// 它刻意只做有限的测量：向节点自己的地址和端口发起 TCP 连接。它不把
-// 流量挤过隧道，因为那需要内核运行该节点，而为每个节点重启内核既慢又会
-// 打断正在使用的连接。因此这个数字的含义是“该端点多久接受连接”，
-// 正是列表需要的：快速找出死节点。
+// 普通节点向节点自己的地址和端口发起 TCP 连接，这个数字的含义是
+// “该端点多久接受连接”，用于快速找出死节点。Hysteria2 运行在 QUIC/UDP 上，
+// 不能通过 TCP 端口判断可用性，因此经由该节点向固定轻量 HTTP 目标发起真实
+// GET 请求，以请求开始至收到响应头的时间作为代理延迟（HTTP TTFB）。
 //
-// 它也刻意不尝试 TLS 或 REALITY 握手：错误的 SNI 或公钥会把可用节点
-// 报成死节点，那比诚实的“端口有响应”更令人困惑。
+// 普通节点的 TCP 端口探测刻意不尝试 TLS 或 REALITY 握手：错误的 SNI 或公钥
+// 会把可用节点报成死节点，那比诚实的“端口有响应”更令人困惑。Hysteria2 的
+// HTTP 探测则经由节点实际建立完整代理连接并请求目标地址，其耗时包含该代理
+// 路径上的连接与响应头等待，不代表单独的 QUIC 握手时间。
 type Prober struct {
 	// Dial 与 Now 可注入，测试因此能获得确定的时间。
 	Dial ProbeDialer
 	Now  func() time.Time
+	// HTTPClientForNode 为需要真实 HTTP 请求的协议提供经节点转发的客户端。
+	// 生产环境由 Service 绑定到 clientForNode；测试可注入本地 mock。
+	HTTPClientForNode ProbeHTTPClientFunc
 
 	// Concurrency 限制同时探测的节点数；Timeout 限制单个节点的探测时长。
 	Concurrency int
@@ -66,6 +78,7 @@ type Prober struct {
 
 	mu      sync.Mutex
 	stealth store.StealthConfig
+	probeURL string
 	results map[string]Latency
 	history map[string][]int64
 	// generation 防止已取消的运行写入更新的运行：取消后立即重新开始时，
@@ -91,6 +104,7 @@ func NewProber() *Prober {
 		Concurrency: concurrency,
 		Timeout:     timeout,
 		stealth:     store.DefaultStealthConfig(),
+		probeURL:    store.DefaultSettings().ProbeURL,
 		results:     map[string]Latency{},
 		history:     map[string][]int64{},
 	}
@@ -101,6 +115,28 @@ func (p *Prober) SetStealth(cfg store.StealthConfig) {
 	p.mu.Lock()
 	p.stealth = cloneStealthConfig(cfg)
 	p.mu.Unlock()
+}
+
+// SetProbeURL 更新 Hysteria2 经节点请求的轻量 HTTP 探测目标。
+// 空值或非 http(s) 地址回退到默认的 204 端点。
+func (p *Prober) SetProbeURL(raw string) {
+	raw = strings.TrimSpace(raw)
+	if !looksLikeURL(raw) {
+		raw = store.DefaultSettings().ProbeURL
+	}
+	p.mu.Lock()
+	p.probeURL = raw
+	p.mu.Unlock()
+}
+
+func (p *Prober) probeTargetURL() string {
+	p.mu.Lock()
+	target := p.probeURL
+	p.mu.Unlock()
+	if !looksLikeURL(target) {
+		return store.DefaultSettings().ProbeURL
+	}
+	return target
 }
 
 // NewHTTPRequest 构造应用了 probe 作用域伪装请求头的 HTTP 探测请求，避免暴露 Go 默认客户端指纹。
@@ -439,7 +475,7 @@ func (p *Prober) notify() {
 // probeOne 测量一个节点。
 func (p *Prober) probeOne(ctx context.Context, prof store.Profile, timeout time.Duration) Latency {
 	if prof.Protocol == store.ProtoHysteria2 || prof.Protocol == "hysteria" {
-		return Latency{State: LatencySkipped, Error: "Hysteria2 使用 QUIC/UDP，不支持 TCP 握手测速"}
+		return p.probeHTTP(ctx, prof, timeout)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -467,6 +503,59 @@ func (p *Prober) probeOne(ctx context.Context, prof store.Profile, timeout time.
 		ms = 0
 	}
 	return Latency{State: LatencyOK, MS: ms}
+}
+
+// probeHTTP 通过节点发出真实 HTTP GET，并测量请求开始至收到响应头的耗时。
+// 它不读取响应正文，避免把测速变成下载；非 2xx 响应与请求错误都报告失败。
+func (p *Prober) probeHTTP(ctx context.Context, prof store.Profile, timeout time.Duration) Latency {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := p.NewHTTPRequest(ctx, p.probeTargetURL())
+	if err != nil {
+		return Latency{State: LatencyFailed, Error: probeErrorDetail(err)}
+	}
+	clientForNode := p.HTTPClientForNode
+	if clientForNode == nil {
+		return Latency{State: LatencyFailed, Error: "未配置节点 HTTP 探测通道"}
+	}
+	client, cleanup, err := clientForNode(ctx, prof)
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		return Latency{State: LatencyFailed, Error: probeErrorDetail(err)}
+	}
+	if client == nil {
+		return Latency{State: LatencyFailed, Error: "节点 HTTP 探测通道不可用"}
+	}
+
+	start := p.Now()
+	resp, err := client.Do(req)
+	ms := p.Now().Sub(start).Milliseconds()
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return Latency{State: LatencyFailed, Error: probeErrorDetail(err)}
+	}
+	if resp == nil {
+		return Latency{State: LatencyFailed, Error: "HTTP 探测未返回响应"}
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return Latency{State: LatencyFailed, Error: fmt.Sprintf("HTTP 探测返回 %d", resp.StatusCode)}
+	}
+	if ms < 0 {
+		ms = 0
+	}
+	return Latency{State: LatencyOK, MS: ms}
+}
+
+func probeErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	return TrimDetail(diag.Scrub(err.Error()))
 }
 
 // normalizedProbeLimits 返回可安全用于运行的限制值。默认值来自存储设置，
