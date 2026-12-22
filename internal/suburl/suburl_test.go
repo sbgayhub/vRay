@@ -277,6 +277,170 @@ func TestParseHysteria2(t *testing.T) {
 	}
 }
 
+// 标准 Hysteria2 分享链接的 obfs=salamander/obfs-password 会映射到
+// FinalMask/FinalMaskParam；显式 vRay finalmask 参数优先，合法无混淆节点保持不变。
+func TestParseHysteria2ObfsMapping(t *testing.T) {
+	cases := []struct {
+		name      string
+		link      string
+		wantMask  string
+		wantParam string
+	}{
+		{
+			name:      "salamander",
+			link:      "hy2://auth@hy.example.com:443?sni=hy.example.com&obfs=salamander&obfs-password=obfs-secret#Obfs",
+			wantMask:  "salamander",
+			wantParam: "obfs-secret",
+		},
+		{
+			name:      "salamander case-insensitive",
+			link:      "hysteria2://auth@hy.example.com:443?obfs=Salamander&obfs-password=upper#Obfs",
+			wantMask:  "salamander",
+			wantParam: "upper",
+		},
+		{
+			name: "explicit finalmask wins",
+			link: "hy2://auth@hy.example.com:443?obfs=salamander" +
+				"&obfs-password=std&finalmask=noise&finalmaskParam=16-64#Obfs" +
+				"&finalmask=noise" +
+				"&finalmaskParam=16-64",
+			wantMask:  "noise",
+			wantParam: "16-64",
+		},
+		{
+			name:      "explicit finalmaskParam wins",
+			link:      "hy2://auth@hy.example.com:443?obfs=salamander&obfs-password=std&finalmaskParam=explicit#Param",
+			wantMask:  "salamander",
+			wantParam: "explicit",
+		},
+		{
+			name:      "explicit salamander inherits missing param",
+			link:      "hy2://auth@hy.example.com:443?obfs=salamander&obfs-password=std&finalmask=salamander#ExplicitSalamander",
+			wantMask:  "salamander",
+			wantParam: "std",
+		},
+		{
+			name:      "explicit finalmask does not inherit standard obfs password",
+			link:      "hy2://auth@hy.example.com:443?obfs=salamander&obfs-password=std&finalmask=noise#NoiseOnly",
+			wantMask:  "noise",
+			wantParam: "",
+		},
+		{
+			name:      "no obfs",
+			link:      "hy2://auth@hy.example.com:443?sni=hy.example.com#Plain",
+			wantMask:  "",
+			wantParam: "",
+		},
+		{
+			name:      "empty obfs",
+			link:      "hy2://auth@hy.example.com:443?obfs=&obfs-password=ignored#Empty",
+			wantMask:  "",
+			wantParam: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := parseLinkForTest(tc.link)
+			if err != nil {
+				t.Fatalf("parseLinkForTest: %v", err)
+			}
+			if p.Protocol != store.ProtoHysteria2 || p.SecretRef != "auth" {
+				t.Fatalf("protocol/secret = %s/%q, want hysteria2/auth", p.Protocol, p.SecretRef)
+			}
+			var got configgen.Outbound
+			if err := json.Unmarshal(p.RawOutbound, &got); err != nil {
+				t.Fatalf("unmarshal RawOutbound: %v", err)
+			}
+			if got.FinalMask != tc.wantMask || got.FinalMaskParam != tc.wantParam {
+				t.Fatalf("finalmask = %q/%q, want %q/%q", got.FinalMask, got.FinalMaskParam, tc.wantMask, tc.wantParam)
+			}
+		})
+	}
+}
+
+// 非空但不支持的 obfs 不能被静默当成无混淆 Hysteria2 导入。
+func TestParseHysteria2UnknownObfsProducesDiagnostic(t *testing.T) {
+	res := ParseText(strings.Join([]string{
+		"hy2://auth@bad.example.com:443?obfs=gecko&obfs-password=x#Bad",
+		"hy2://auth@ok.example.com:443#Good",
+	}, "\n"))
+	if len(res.Profiles) != 1 || res.Profiles[0].Name != "Good" {
+		t.Fatalf("profiles = %+v, want only Good", res.Profiles)
+	}
+	if len(res.Diagnostics) != 1 {
+		t.Fatalf("diagnostics = %+v, want 1", res.Diagnostics)
+	}
+	diag := res.Diagnostics[0]
+	if diag.Line != 1 || diag.Field != "obfs" || !strings.Contains(diag.Message, "gecko") {
+		t.Fatalf("diagnostic = %+v, want line 1 / field obfs / gecko", diag)
+	}
+}
+
+// Salamander 必须进入生成配置的 UDP stream finalmask，H2 auth 仍留在 hysteriaSettings。
+func TestHysteria2ObfsGeneratesUDPFinalMask(t *testing.T) {
+	p, err := parseLinkForTest("hy2://auth@hy.example.com:443?sni=hy.example.com&obfs=salamander&obfs-password=obfs-secret#Obfs")
+	if err != nil {
+		t.Fatalf("parseLinkForTest: %v", err)
+	}
+	var outbound configgen.Outbound
+	if err := json.Unmarshal(p.RawOutbound, &outbound); err != nil {
+		t.Fatalf("unmarshal RawOutbound: %v", err)
+	}
+	raw, diags, err := configgen.Build(configgen.Input{
+		Active:   outbound,
+		Mode:     configgen.ModeSystemProxy,
+		Settings: configgen.Settings{MixedPort: 2080},
+	})
+	if err != nil {
+		t.Fatalf("configgen.Build: %v (diagnostics: %+v)", err, diags)
+	}
+
+	var cfg struct {
+		Outbounds []struct {
+			Tag            string `json:"tag"`
+			StreamSettings struct {
+				Network          string `json:"network"`
+				HysteriaSettings struct {
+					Auth string `json:"auth"`
+				} `json:"hysteriaSettings"`
+				FinalMask *struct {
+					UDP []struct {
+						Type     string         `json:"type"`
+						Settings map[string]any `json:"settings"`
+					} `json:"udp"`
+				} `json:"finalmask"`
+			} `json:"streamSettings"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("unmarshal generated config: %v", err)
+	}
+	for _, o := range cfg.Outbounds {
+		if o.Tag != configgen.TagProxy {
+			continue
+		}
+		if o.StreamSettings.Network != "hysteria" {
+			t.Fatalf("stream network = %q, want hysteria", o.StreamSettings.Network)
+		}
+		if o.StreamSettings.HysteriaSettings.Auth != "auth" {
+			t.Fatalf("hysteria auth = %q, want auth", o.StreamSettings.HysteriaSettings.Auth)
+		}
+		fm := o.StreamSettings.FinalMask
+		if fm == nil || len(fm.UDP) != 1 {
+			t.Fatalf("finalmask = %+v, want one UDP entry", fm)
+		}
+		if fm.UDP[0].Type != "salamander" {
+			t.Fatalf("finalmask UDP type = %q, want salamander", fm.UDP[0].Type)
+		}
+		if fm.UDP[0].Settings["password"] != "obfs-secret" {
+			t.Fatalf("salamander settings = %+v, want obfs-secret", fm.UDP[0].Settings)
+		}
+		return
+	}
+	t.Fatalf("proxy outbound not found in generated config:\n%s", raw)
+}
+
 // 不支持的 scheme 会按名称拒绝。
 func TestParseUnsupportedScheme(t *testing.T) {
 	_, err := parseLinkForTest("ftp://abc@host:1")

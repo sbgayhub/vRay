@@ -2,6 +2,7 @@ package suburl
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
@@ -43,6 +44,74 @@ func TestInsecureAliasIsPreservedForCertificateMigration(t *testing.T) {
 		_ = json.Unmarshal(profile.RawOutbound, &node)
 		if !node.AllowInsecure {
 			t.Fatalf("%s lost insecure flag", scheme)
+		}
+	}
+}
+
+// Clash 的 Hysteria2 obfs/obfs-password 与分享链接走同一套映射，
+// 显式 vRay finalmask 参数优先，未知 obfs 必须产生诊断。
+func TestClashHysteria2ObfsMapping(t *testing.T) {
+	text := `proxies:
+  - name: Salamander
+    type: hysteria2
+    server: hy.example.com
+    port: 443
+    password: auth
+    sni: hy.example.com
+    obfs: salamander
+    obfs-password: obfs-secret
+  - name: Plain
+    type: hysteria2
+    server: plain.example.com
+    port: 443
+    password: auth2
+  - name: Explicit
+    type: hysteria2
+    server: explicit.example.com
+    port: 443
+    password: auth3
+    obfs: salamander
+    obfs-password: std
+    finalmask: noise
+    finalmaskParam: 16-64
+  - name: Bad
+    type: hysteria2
+    server: bad.example.com
+    port: 443
+    password: auth4
+    obfs: gecko
+    obfs-password: x
+`
+	result := ParseText(text)
+	if len(result.Profiles) != 3 || len(result.Diagnostics) != 1 {
+		t.Fatalf("profiles=%d diagnostics=%+v, want 3 profiles and 1 diagnostic", len(result.Profiles), result.Diagnostics)
+	}
+	diag := result.Diagnostics[0]
+	if diag.Line != 4 || diag.Field != "obfs" || !strings.Contains(diag.Message, "gecko") {
+		t.Fatalf("diagnostic = %+v, want line 4 / field obfs / gecko", diag)
+	}
+
+	want := []struct {
+		name      string
+		secret    string
+		wantMask  string
+		wantParam string
+	}{
+		{name: "Salamander", secret: "auth", wantMask: "salamander", wantParam: "obfs-secret"},
+		{name: "Plain", secret: "auth2", wantMask: "", wantParam: ""},
+		{name: "Explicit", secret: "auth3", wantMask: "noise", wantParam: "16-64"},
+	}
+	for i, tc := range want {
+		profile := result.Profiles[i]
+		if profile.Name != tc.name || profile.SecretRef != tc.secret {
+			t.Fatalf("profile[%d] = %s/%q, want %s/%q", i, profile.Name, profile.SecretRef, tc.name, tc.secret)
+		}
+		var got configgen.Outbound
+		if err := json.Unmarshal(profile.RawOutbound, &got); err != nil {
+			t.Fatalf("unmarshal %s RawOutbound: %v", tc.name, err)
+		}
+		if got.FinalMask != tc.wantMask || got.FinalMaskParam != tc.wantParam {
+			t.Fatalf("%s finalmask = %q/%q, want %q/%q", tc.name, got.FinalMask, got.FinalMaskParam, tc.wantMask, tc.wantParam)
 		}
 	}
 }

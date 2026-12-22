@@ -555,7 +555,8 @@ func TestStealthGeoECHNodeDialerAndNoStdTLSProbe(t *testing.T) {
 		t.Fatalf("Problem = %+v, want NODE_TLS_FAILED", prob)
 	}
 
-	// 4) clientForNode 应把 Stealth 设置与 allowStdTLSProbe=false 传入 NodeHTTPClientWithSettings。
+	// 4) clientForNode 应把 Stealth 设置与 allowStdTLSProbe=false 传入 NodeHTTPClientWithSettings，
+	//    并继承全局 HappyEyeballs / TCPFastOpen / TCPMPTCP，与活动主引擎一致。
 	snap := svc.State().Snapshot()
 	client, cleanup, err := svc.clientForNode(context.Background(), snap.Profiles[0])
 	if err != nil {
@@ -570,5 +571,27 @@ func TestStealthGeoECHNodeDialerAndNoStdTLSProbe(t *testing.T) {
 	}
 	if eng.gotSet.DefaultFingerprint != "chrome" || eng.gotSet.DefaultECHConfigList != "https://1.1.1.1/dns-query" {
 		t.Fatalf("NodeHTTPClientWithSettings did not receive Stealth settings: %+v", eng.gotSet)
+	}
+	if eng.gotSet.HappyEyeballs || eng.gotSet.TCPFastOpen || eng.gotSet.TCPMPTCP {
+		t.Fatalf("default TCP tuning settings should remain disabled: %+v", eng.gotSet)
+	}
+
+	v = svc.State().Snapshot().Settings
+	v.DNS.HappyEyeballs = true
+	v.DNS.TCPFastOpen = true
+	v.DNS.TCPMPTCP = true
+	<-svc.SaveSettings(v)
+
+	snap = svc.State().Snapshot()
+	client, cleanup, err = svc.clientForNode(context.Background(), snap.Profiles[0])
+	if err != nil {
+		t.Fatalf("clientForNode with TCP tuning: %v", err)
+	}
+	cleanup()
+	if client == nil {
+		t.Fatal("clientForNode with TCP tuning returned nil client")
+	}
+	if !eng.gotSet.HappyEyeballs || !eng.gotSet.TCPFastOpen || !eng.gotSet.TCPMPTCP {
+		t.Fatalf("NodeHTTPClientWithSettings did not receive global TCP tuning settings: %+v", eng.gotSet)
 	}
 }

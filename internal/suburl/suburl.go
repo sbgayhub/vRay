@@ -360,6 +360,32 @@ func parseShadowsocks(raw string) (store.Profile, *Diagnostic) {
 	return p, nil
 }
 
+// resolveHysteria2Obfs 将标准 Hysteria2 的 obfs/obfs-password 参数映射为
+// configgen 使用的 FinalMask/FinalMaskParam。
+//
+// 显式 vRay finalmask / finalmaskParam 优先，不被标准 obfs 覆盖；缺失的
+// finalmaskParam 仅在最终掩码为 salamander 时回退到 obfs-password。
+// 非空但不支持的 obfs 会返回诊断，避免静默退化成未混淆的 QUIC 连接。
+func resolveHysteria2Obfs(obfs, obfsPassword, finalMask, finalMaskParam string) (string, string, *Diagnostic) {
+	obfs = strings.TrimSpace(obfs)
+	if obfs == "" {
+		return finalMask, finalMaskParam, nil
+	}
+	if !strings.EqualFold(obfs, "salamander") {
+		return "", "", &Diagnostic{
+			Field:   "obfs",
+			Message: fmt.Sprintf("不支持的 Hysteria2 obfs %q（仅支持 salamander）", obfs),
+		}
+	}
+	if strings.TrimSpace(finalMask) == "" {
+		finalMask = "salamander"
+	}
+	if strings.EqualFold(strings.TrimSpace(finalMask), "salamander") && strings.TrimSpace(finalMaskParam) == "" {
+		finalMaskParam = obfsPassword
+	}
+	return finalMask, finalMaskParam, nil
+}
+
 func parseHysteria2(raw string) (store.Profile, *Diagnostic) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -369,16 +395,28 @@ func parseHysteria2(raw string) (store.Profile, *Diagnostic) {
 	if diag != nil {
 		return store.Profile{}, diag
 	}
+	q := u.Query()
 	auth := u.User.Username()
 	if auth == "" {
-		auth = u.Query().Get("auth")
+		auth = q.Get("auth")
+	}
+
+	finalMask, finalMaskParam, obfsDiag := resolveHysteria2Obfs(
+		q.Get("obfs"), q.Get("obfs-password"), q.Get("finalmask"), q.Get("finalmaskParam"))
+	if obfsDiag != nil {
+		return store.Profile{}, obfsDiag
+	}
+	if finalMask != q.Get("finalmask") {
+		q.Set("finalmask", finalMask)
+	}
+	if finalMaskParam != q.Get("finalmaskParam") {
+		q.Set("finalmaskParam", finalMaskParam)
 	}
 
 	name := fragmentName(u)
 	if name == "" {
 		name = fmt.Sprintf("%s:%d", host, port)
 	}
-	q := u.Query()
 	p := store.Profile{
 		Name:      name,
 		Protocol:  store.ProtoHysteria2,

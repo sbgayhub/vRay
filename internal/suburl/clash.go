@@ -11,22 +11,26 @@ import (
 )
 
 type clashProxy struct {
-	Name        string   `yaml:"name"`
-	Type        string   `yaml:"type"`
-	Server      string   `yaml:"server"`
-	Port        int      `yaml:"port"`
-	UUID        string   `yaml:"uuid"`
-	Password    string   `yaml:"password"`
-	Cipher      string   `yaml:"cipher"`
-	TLS         bool     `yaml:"tls"`
-	SkipCert    bool     `yaml:"skip-cert-verify"`
-	ServerName  string   `yaml:"servername"`
-	SNI         string   `yaml:"sni"`
-	Fingerprint string   `yaml:"client-fingerprint"`
-	Flow        string   `yaml:"flow"`
-	Network     string   `yaml:"network"`
-	ALPN        []string `yaml:"alpn"`
-	WS          struct {
+	Name           string   `yaml:"name"`
+	Type           string   `yaml:"type"`
+	Server         string   `yaml:"server"`
+	Port           int      `yaml:"port"`
+	UUID           string   `yaml:"uuid"`
+	Password       string   `yaml:"password"`
+	Obfs           string   `yaml:"obfs"`
+	ObfsPassword   string   `yaml:"obfs-password"`
+	FinalMask      string   `yaml:"finalmask"`
+	FinalMaskParam string   `yaml:"finalmaskParam"`
+	Cipher         string   `yaml:"cipher"`
+	TLS            bool     `yaml:"tls"`
+	SkipCert       bool     `yaml:"skip-cert-verify"`
+	ServerName     string   `yaml:"servername"`
+	SNI            string   `yaml:"sni"`
+	Fingerprint    string   `yaml:"client-fingerprint"`
+	Flow           string   `yaml:"flow"`
+	Network        string   `yaml:"network"`
+	ALPN           []string `yaml:"alpn"`
+	WS             struct {
 		Path    string            `yaml:"path"`
 		Headers map[string]string `yaml:"headers"`
 	} `yaml:"ws-opts"`
@@ -90,7 +94,8 @@ func parseClash(text string) Result {
 		}
 		o := configgen.Outbound{Name: p.Name, Protocol: protocol, Address: p.Server, Port: p.Port, Secret: secret,
 			Method: p.Cipher, Network: network, SNI: p.SNI, Fingerprint: p.Fingerprint, Flow: p.Flow,
-			ALPN: strings.Join(p.ALPN, ","), AllowInsecure: p.SkipCert, Path: p.WS.Path, Host: wsHost, Service: p.GRPC.Service}
+			ALPN: strings.Join(p.ALPN, ","), AllowInsecure: p.SkipCert, Path: p.WS.Path, Host: wsHost, Service: p.GRPC.Service,
+			FinalMask: p.FinalMask, FinalMaskParam: p.FinalMaskParam}
 		if o.SNI == "" {
 			o.SNI = p.ServerName
 		}
@@ -101,6 +106,15 @@ func parseClash(text string) Result {
 			o.Security = "reality"
 			o.PublicKey = p.Reality.PublicKey
 			o.ShortID = p.Reality.ShortID
+		}
+		if protocol == "hysteria2" {
+			finalMask, finalMaskParam, diag := resolveHysteria2Obfs(p.Obfs, p.ObfsPassword, o.FinalMask, o.FinalMaskParam)
+			if diag != nil {
+				diag.Line = i + 1
+				result.Diagnostics = append(result.Diagnostics, *diag)
+				continue
+			}
+			o.FinalMask, o.FinalMaskParam = finalMask, finalMaskParam
 		}
 		raw, _ := json.Marshal(o)
 		result.Profiles = append(result.Profiles, store.Profile{Name: p.Name, Protocol: store.Protocol(protocol), Address: p.Server, Port: p.Port, SecretRef: secret, RawOutbound: raw})

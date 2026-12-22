@@ -51,10 +51,16 @@ func (s *Service) clientForNode(ctx context.Context, selected ProfileView) (*htt
 
 	var dialSet configgen.Settings
 	allowStdTLSProbe := true
-	if d, loadErr := s.store.Load(); loadErr == nil && d.Settings.Stealth != nil {
-		st := d.Settings.EffectiveStealth()
-		applyStealthToConfiggen(st, &dialSet)
-		allowStdTLSProbe = !st.NoStdTLSProbe
+	if d, loadErr := s.store.Load(); loadErr == nil {
+		if d.Settings.Stealth != nil {
+			st := d.Settings.EffectiveStealth()
+			applyStealthToConfiggen(st, &dialSet)
+			allowStdTLSProbe = !st.NoStdTLSProbe
+		}
+		dnsCfg := d.Settings.EffectiveDNS()
+		dialSet.TCPFastOpen = dnsCfg.TCPFastOpen
+		dialSet.TCPMPTCP = dnsCfg.TCPMPTCP
+		dialSet.HappyEyeballs = dnsCfg.HappyEyeballs
 	}
 
 	var client *http.Client
