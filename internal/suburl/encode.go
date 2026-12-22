@@ -27,6 +27,9 @@ func EncodeOutbound(o configgen.Outbound) (string, error) {
 		if o.Flow != "" {
 			q.Set("flow", o.Flow)
 		}
+		if enc := strings.TrimSpace(o.Encryption); enc != "" && !strings.EqualFold(enc, "none") {
+			q.Set("encryption", enc)
+		}
 		u := &url.URL{
 			Scheme:   "vless",
 			User:     url.User(o.Secret),
@@ -243,6 +246,9 @@ func appendAntiCensorshipQuery(q url.Values, o configgen.Outbound) {
 	}
 	if o.PinnedPeerCertSHA256 != "" && q.Get("pinSHA256") == "" {
 		q.Set("pcs", o.PinnedPeerCertSHA256)
+	}
+	if o.VerifyPeerCertByName != "" {
+		q.Set("vcn", o.VerifyPeerCertByName)
 	}
 	if o.FinalMask != "" {
 		q.Set("finalmask", o.FinalMask)

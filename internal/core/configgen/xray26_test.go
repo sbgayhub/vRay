@@ -680,6 +680,9 @@ func TestInboundsRoutingDNSAndLeastLoad(t *testing.T) {
 		if !strings.Contains(string(rawGeo), `"geosite:cn"`) || !strings.Contains(string(rawGeo), `"geoip:cn"`) {
 			t.Fatalf("expected geosite:cn and geoip:cn when GeoReady=true:\n%s", rawGeo)
 		}
+		if !strings.Contains(string(rawGeo), `"expectedIPs"`) {
+			t.Fatalf("expected canonical expectedIPs field:\n%s", rawGeo)
+		}
 	})
 
 	t.Run("least-load-policy-group", func(t *testing.T) {
@@ -701,6 +704,169 @@ func TestInboundsRoutingDNSAndLeastLoad(t *testing.T) {
 		}
 		if !strings.Contains(string(raw), `"type": "leastLoad"`) {
 			t.Fatalf("expected leastLoad strategy:\n%s", raw)
+		}
+		if !strings.Contains(string(raw), `"burstObservatory"`) || strings.Contains(string(raw), `"observatory"`) {
+			t.Fatalf("expected burstObservatory (without observatory) for leastLoad:\n%s", raw)
+		}
+		obsSec, err := ExtractSectionJSON(raw, "observatory")
+		if err != nil || !strings.Contains(string(obsSec), `"burstObservatory"`) {
+			t.Fatalf("ExtractSectionJSON(observatory) should return burstObservatory, got %q err=%v", obsSec, err)
+		}
+	})
+}
+
+func TestOfficialXrayGuideOptimizations(t *testing.T) {
+	t.Run("ech-global-doh-normalization-and-ip-guard", func(t *testing.T) {
+		in := systemProxyInput()
+		in.Settings.DefaultECHConfigList = "doh://1.1.1.1/dns-query"
+		in.Active = Outbound{
+			Name:                 "vless-ws",
+			Protocol:             "vless",
+			Address:              "edge.example.com",
+			Port:                 443,
+			Secret:               "11111111-2222-3333-4444-555555555555",
+			Network:              "ws",
+			Security:             "tls",
+			ALPN:                 "h3,http/1.1",
+			VerifyPeerCertByName: "cert.example.com",
+		}
+		raw, diags, err := Build(in)
+		if err != nil {
+			t.Fatalf("Build: %v (diags: %+v)", err, diags)
+		}
+		if _, err := core.LoadConfig("json", bytes.NewReader(raw)); err != nil {
+			t.Fatalf("core.LoadConfig: %v\n%s", err, raw)
+		}
+		s := string(raw)
+		if !strings.Contains(s, `"echConfigList": "https://1.1.1.1/dns-query"`) {
+			t.Fatalf("expected doh:// normalized to https:// in echConfigList:\n%s", s)
+		}
+		if !strings.Contains(s, `"verifyPeerCertByName": "cert.example.com"`) {
+			t.Fatalf("expected verifyPeerCertByName:\n%s", s)
+		}
+		if strings.Contains(s, `"h3"`) {
+			t.Fatalf("expected h3 stripped from ws ALPN:\n%s", s)
+		}
+
+		// 纯 IP 节点不携带 SNI/Host 且全局 ECH 未指定 domain+ 时，自动跳过全局 ECH。
+		inIP := systemProxyInput()
+		inIP.Settings.DefaultECHConfigList = "https://1.1.1.1/dns-query"
+		inIP.Active = Outbound{
+			Name:     "vless-ip",
+			Protocol: "vless",
+			Address:  "1.2.3.4",
+			Port:     443,
+			Secret:   "11111111-2222-3333-4444-555555555555",
+			Network:  "ws",
+			Security: "tls",
+		}
+		rawIP, _, err := Build(inIP)
+		if err != nil {
+			t.Fatalf("Build IP node: %v", err)
+		}
+		if strings.Contains(string(rawIP), `"echConfigList"`) {
+			t.Fatalf("expected global ECH skipped for IP-only node:\n%s", rawIP)
+		}
+	})
+
+	t.Run("grpc-skips-mux-and-xhttp-uses-xhttp-headers", func(t *testing.T) {
+		inGRPC := systemProxyInput()
+		inGRPC.Settings.DefaultMux = &Mux{Enabled: true, Concurrency: 8}
+		inGRPC.Active = Outbound{
+			Name:     "vless-grpc",
+			Protocol: "vless",
+			Address:  "grpc.example.com",
+			Port:     443,
+			Secret:   "11111111-2222-3333-4444-555555555555",
+			Network:  "grpc",
+			Service:  "tun",
+			Security: "tls",
+		}
+		rawGRPC, _, err := Build(inGRPC)
+		if err != nil {
+			t.Fatalf("Build grpc: %v", err)
+		}
+		if _, err := core.LoadConfig("json", bytes.NewReader(rawGRPC)); err != nil {
+			t.Fatalf("core.LoadConfig grpc: %v\n%s", err, rawGRPC)
+		}
+		if strings.Contains(string(rawGRPC), `"multiplex"`) {
+			t.Fatalf("expected multiplex skipped on grpc:\n%s", rawGRPC)
+		}
+
+		inXHTTP := systemProxyInput()
+		inXHTTP.Settings.TransportHeaders = map[string]string{"Sec-Fetch-Mode": "websocket"}
+		inXHTTP.Settings.XHTTPHeaders = map[string]string{"Sec-Fetch-Mode": "cors"}
+		inXHTTP.Active = Outbound{
+			Name:     "vless-xhttp",
+			Protocol: "vless",
+			Address:  "xhttp.example.com",
+			Port:     443,
+			Secret:   "11111111-2222-3333-4444-555555555555",
+			Network:  "xhttp",
+			Security: "tls",
+		}
+		rawXHTTP, _, err := Build(inXHTTP)
+		if err != nil {
+			t.Fatalf("Build xhttp: %v", err)
+		}
+		if _, err := core.LoadConfig("json", bytes.NewReader(rawXHTTP)); err != nil {
+			t.Fatalf("core.LoadConfig xhttp: %v\n%s", err, rawXHTTP)
+		}
+		if !strings.Contains(string(rawXHTTP), `"Sec-Fetch-Mode": "cors"`) {
+			t.Fatalf("expected XHTTPHeaders used for xhttp:\n%s", rawXHTTP)
+		}
+	})
+
+	t.Run("reality-shortid-and-unsafe-fingerprint-guards", func(t *testing.T) {
+		inBadSID := systemProxyInput()
+		node := realityNode()
+		node.ShortID = "xyz"
+		inBadSID.Active = node
+		_, diags, err := Build(inBadSID)
+		if err != ErrInvalid || !hasDiagField(diags, "shortId") {
+			t.Fatalf("expected ErrInvalid with shortId diagnostic, got err=%v diags=%+v", err, diags)
+		}
+
+		inUnsafeFP := systemProxyInput()
+		node2 := realityNode()
+		node2.Fingerprint = "unsafe"
+		inUnsafeFP.Active = node2
+		raw, _, err := Build(inUnsafeFP)
+		if err != nil {
+			t.Fatalf("Build reality with unsafe fp: %v", err)
+		}
+		if _, err := core.LoadConfig("json", bytes.NewReader(raw)); err != nil {
+			t.Fatalf("core.LoadConfig reality: %v\n%s", err, raw)
+		}
+		if !strings.Contains(string(raw), `"fingerprint": "chrome"`) {
+			t.Fatalf("expected reality unsafe fingerprint normalized to chrome:\n%s", raw)
+		}
+	})
+
+	t.Run("node-dialer-inherits-stealth-settings", func(t *testing.T) {
+		node := Outbound{
+			Name:     "vless-ws",
+			Protocol: "vless",
+			Address:  "ws.example.com",
+			Port:     443,
+			Secret:   "11111111-2222-3333-4444-555555555555",
+			Network:  "ws",
+			Security: "tls",
+		}
+		raw, err := BuildNodeDialerWithSettings(node, Settings{
+			DefaultFingerprint:   "safari",
+			DefaultECHConfigList: "https://1.1.1.1/dns-query",
+			TransportHeaders:     map[string]string{"User-Agent": "TestBrowser/1.0"},
+		})
+		if err != nil {
+			t.Fatalf("BuildNodeDialerWithSettings: %v", err)
+		}
+		if _, err := core.LoadConfig("json", bytes.NewReader(raw)); err != nil {
+			t.Fatalf("core.LoadConfig node dialer: %v\n%s", err, raw)
+		}
+		s := string(raw)
+		if !strings.Contains(s, `"fingerprint":"safari"`) || !strings.Contains(s, `"User-Agent":"TestBrowser/1.0"`) || !strings.Contains(s, `"echConfigList":"https://1.1.1.1/dns-query"`) {
+			t.Fatalf("expected stealth settings in node dialer config: %s", s)
 		}
 	})
 }
@@ -768,5 +934,24 @@ func TestRedactAndExtractSectionJSON(t *testing.T) {
 	}
 	if string(missingSec) != "null" {
 		t.Fatalf("expected null for missing section, got %q", string(missingSec))
+	}
+
+	// VLESS 后量子 encryption 应脱敏，常规 "none" 保持明文。
+	if !strings.Contains(redactedStr, `"encryption": "none"`) {
+		t.Fatalf("expected encryption none kept unredacted:\n%s", redactedStr)
+	}
+	inPQ := systemProxyInput()
+	inPQ.Active = realityNode()
+	inPQ.Active.Encryption = "mlkem768x25519plus.native.0rtt.SECRETKEYMATERIAL"
+	rawPQ, _, err := Build(inPQ)
+	if err != nil {
+		t.Fatalf("Build PQ: %v", err)
+	}
+	redPQ, err := RedactJSON(rawPQ)
+	if err != nil {
+		t.Fatalf("RedactJSON PQ: %v", err)
+	}
+	if strings.Contains(string(redPQ), "SECRETKEYMATERIAL") || !strings.Contains(string(redPQ), "<REDACTED:VLESS_ENC>") {
+		t.Fatalf("expected VLESS PQ encryption redacted:\n%s", redPQ)
 	}
 }

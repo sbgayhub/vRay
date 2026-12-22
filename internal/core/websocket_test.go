@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +18,8 @@ import (
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/core/logs"
+	"github.com/sbgayhub/vray/internal/stealth"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 // 服务器会检查 WebSocket Host，因此请求被接受证明新的
@@ -85,5 +90,92 @@ func TestWebSocketIndependentHostReachesServer(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "websocket-relayed" {
 		t.Fatalf("response status=%d body=%q err=%v", resp.StatusCode, body, err)
+	}
+}
+
+// TestWebSocketStealthHeadersOnWire 验证真实 Xray WebSocket 拨号在 TCP 线上发出的
+// HTTP Upgrade 握手头已携带浏览器伪装头、不含 Go-http-client，且使用 websocket 语义头而非页面导航头。
+func TestWebSocketStealthHeadersOnWire(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		gotHost    string
+		gotHeaders http.Header
+	)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotHost = r.Host
+		gotHeaders = r.Header.Clone()
+		mu.Unlock()
+		http.Error(w, "captured", http.StatusTeapot)
+	}))
+	defer gateway.Close()
+
+	u, err := url.Parse(gateway.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st := store.DefaultStealthConfig()
+	wsHeaders := stealth.TransportHeadersFor(st, "ws")
+	e := New()
+	defer e.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, cleanup, err := e.NodeHTTPClientWithSettings(ctx, configgen.Outbound{
+		Protocol: "vless",
+		Address:  "127.0.0.1",
+		Port:     port,
+		Secret:   "11111111-2222-3333-4444-555555555555",
+		Network:  "ws",
+		Host:     "cdn.example.com",
+		Path:     "/proxy",
+	}, configgen.Settings{
+		DefaultFingerprint: stealth.ResolveUTLS(st),
+		TransportHeaders:   wsHeaders,
+	}, true)
+	if err != nil {
+		t.Fatalf("NodeHTTPClientWithSettings: %v", err)
+	}
+	defer cleanup()
+
+	// 网关会返回 418 中止 WS 握手，我们只需触发真实拨号并校验线上捕获的 Upgrade 请求头。
+	_, _ = client.Get("http://capture.invalid/")
+
+	mu.Lock()
+	host := gotHost
+	hdrs := gotHeaders
+	mu.Unlock()
+
+	if hdrs == nil {
+		t.Fatal("gateway did not receive WebSocket upgrade handshake")
+	}
+	if host != "cdn.example.com" {
+		t.Errorf("wire Host = %q, want cdn.example.com", host)
+	}
+	if !strings.EqualFold(hdrs.Get("Upgrade"), "websocket") {
+		t.Errorf("wire Upgrade = %q, want websocket", hdrs.Get("Upgrade"))
+	}
+	ua := hdrs.Get("User-Agent")
+	if ua == "" || strings.Contains(strings.ToLower(ua), "go-http-client") {
+		t.Fatalf("wire User-Agent = %q, must be browser UA without Go-http-client", ua)
+	}
+	if ua != wsHeaders["User-Agent"] {
+		t.Errorf("wire User-Agent = %q, want %q", ua, wsHeaders["User-Agent"])
+	}
+	if hdrs.Get("Sec-CH-UA") == "" {
+		t.Errorf("wire Sec-CH-UA missing: %+v", hdrs)
+	}
+	if hdrs.Get("Sec-Fetch-Mode") != "websocket" || hdrs.Get("Sec-Fetch-Dest") != "empty" || hdrs.Get("Sec-Fetch-Site") != "same-origin" {
+		t.Errorf("wire Sec-Fetch-* mismatch: mode=%q dest=%q site=%q",
+			hdrs.Get("Sec-Fetch-Mode"), hdrs.Get("Sec-Fetch-Dest"), hdrs.Get("Sec-Fetch-Site"))
+	}
+	if hdrs.Get("Accept") != "*/*" {
+		t.Errorf("wire Accept = %q, want */*", hdrs.Get("Accept"))
 	}
 }

@@ -48,6 +48,8 @@ type Downloader struct {
 	Client *http.Client
 	// Files 是要获取的文件名；为 nil 时使用包默认值。
 	Files []string
+	// PrepareRequest 在发送每个下载/校验和 HTTP 请求前注入伪装请求头（可选）。
+	PrepareRequest func(*http.Request)
 
 	mu         sync.Mutex
 	status     Status
@@ -204,6 +206,9 @@ func (d *Downloader) fetch(ctx context.Context, name string) error {
 	if err != nil {
 		return fmt.Errorf("地理数据：创建 %s 下载请求失败：%w", name, err)
 	}
+	if d.PrepareRequest != nil {
+		d.PrepareRequest(req)
+	}
 
 	resp, err := d.Client.Do(req)
 	if err != nil {
@@ -274,6 +279,9 @@ func (d *Downloader) checksum(ctx context.Context, name string) (string, error) 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.sourceOf()+"/"+name+".sha256sum", nil)
 	if err != nil {
 		return "", err
+	}
+	if d.PrepareRequest != nil {
+		d.PrepareRequest(req)
 	}
 	resp, err := d.Client.Do(req)
 	if err != nil {

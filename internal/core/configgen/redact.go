@@ -44,6 +44,12 @@ func ExtractSectionJSON(raw []byte, section string) ([]byte, error) {
 		return nil, err
 	}
 	val, ok := root[section]
+	key := section
+	if !ok && section == "observatory" {
+		if burstVal, hasBurst := root["burstObservatory"]; hasBurst {
+			val, ok, key = burstVal, true, "burstObservatory"
+		}
+	}
 	if !ok {
 		return []byte("null"), nil
 	}
@@ -51,7 +57,7 @@ func ExtractSectionJSON(raw []byte, section string) ([]byte, error) {
 	if err := json.Unmarshal(val, &parsed); err != nil {
 		return val, nil
 	}
-	return json.MarshalIndent(map[string]any{section: parsed}, "", "  ")
+	return json.MarshalIndent(map[string]any{key: parsed}, "", "  ")
 }
 
 func redactMap(m map[string]any, parentKey string) {
@@ -63,6 +69,10 @@ func redactMap(m map[string]any, parentKey string) {
 		switch val := v.(type) {
 		case string:
 			if val == "" {
+				continue
+			}
+			if lower == "encryption" && parentKey == "settings" && !strings.EqualFold(val, "none") {
+				m[k] = "<REDACTED:VLESS_ENC>"
 				continue
 			}
 			if mask, ok := sensitivePlaceholder(lower, parentKey); ok {

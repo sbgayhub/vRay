@@ -13,11 +13,13 @@ func TestEncodeOutboundRoundTripsProtocols(t *testing.T) {
 		{
 			Name: "Tokyo IEPL 01", Protocol: "vless", Address: "tyo.example.com", Port: 443,
 			Secret: "11111111-2222-3333-4444-555555555555", Flow: "xtls-rprx-vision",
-			Network: "httpupgrade", Path: "/hu", Host: "cdn.example.com",
+			Encryption: "mlkem768x25519plus.native.0rtt.TESTKEY",
+			Network:    "httpupgrade", Path: "/hu", Host: "cdn.example.com",
 			Security: "reality", SNI: "www.microsoft.com", Fingerprint: "chrome",
 			PublicKey: "TESTPUBKEY", ShortID: "01ab",
 			Mldsa65Verify: "MLDSA65KEY", ECHConfigList: "ECHB64", PinnedPeerCertSHA256: "PIN256",
-			FinalMask: "noise", FinalMaskParam: "16-64", DialerProxy: "hop-1",
+			VerifyPeerCertByName: "cert.example.com",
+			FinalMask:            "noise", FinalMaskParam: "16-64", DialerProxy: "hop-1",
 		},
 		{
 			Name: "London WS", Protocol: "vmess", Address: "lon.example.com", Port: 443,

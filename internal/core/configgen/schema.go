@@ -5,16 +5,17 @@ import "encoding/json"
 // 下面的 JSON 结构对应 Xray 自身的配置加载器（infra/conf）。字段名与嵌套
 // 关系是与 LoadConfig 的契约；黄金测试会验证每种可生成的配置都能真正加载。
 type config struct {
-	Policies    *PolicyMetadata    `json:"vrayPolicies,omitempty"`
-	Log         logConfig          `json:"log"`
-	API         apiConfig          `json:"api"`
-	Stats       struct{}           `json:"stats"`
-	Policy      policyConfig       `json:"policy"`
-	Inbounds    []inbound          `json:"inbounds"`
-	Outbounds   []outbound         `json:"outbounds"`
-	Routing     routingConfig      `json:"routing"`
-	DNS         *dnsConfig         `json:"dns,omitempty"`
-	Observatory *observatoryConfig `json:"observatory,omitempty"`
+	Policies         *PolicyMetadata         `json:"vrayPolicies,omitempty"`
+	Log              logConfig               `json:"log"`
+	API              apiConfig               `json:"api"`
+	Stats            struct{}                `json:"stats"`
+	Policy           policyConfig            `json:"policy"`
+	Inbounds         []inbound               `json:"inbounds"`
+	Outbounds        []outbound              `json:"outbounds"`
+	Routing          routingConfig           `json:"routing"`
+	DNS              *dnsConfig              `json:"dns,omitempty"`
+	Observatory      *observatoryConfig      `json:"observatory,omitempty"`
+	BurstObservatory *burstObservatoryConfig `json:"burstObservatory,omitempty"`
 }
 
 type logConfig struct {
@@ -161,6 +162,7 @@ type tlsSettings struct {
 	ALPN                 []string `json:"alpn,omitempty"`
 	AllowInsecure        bool     `json:"allowInsecure,omitempty"`
 	PinnedPeerCertSHA256 string   `json:"pinnedPeerCertSha256,omitempty"`
+	VerifyPeerCertByName string   `json:"verifyPeerCertByName,omitempty"`
 	ECHConfigList        string   `json:"echConfigList,omitempty"`
 }
 
@@ -231,7 +233,7 @@ type dnsConfig struct {
 type dnsServer struct {
 	Address   string   `json:"address"`
 	Domains   []string `json:"domains,omitempty"`
-	ExpectIPs []string `json:"expectIPs,omitempty"`
+	ExpectIPs []string `json:"expectedIPs,omitempty"`
 }
 
 type observatoryConfig struct {
@@ -239,4 +241,17 @@ type observatoryConfig struct {
 	ProbeURL          string   `json:"probeUrl"`
 	ProbeInterval     string   `json:"probeInterval"`
 	EnableConcurrency bool     `json:"enableConcurrency"`
+}
+
+type burstObservatoryConfig struct {
+	SubjectSelector []string        `json:"subjectSelector"`
+	PingConfig      burstPingConfig `json:"pingConfig"`
+}
+
+type burstPingConfig struct {
+	Destination  string `json:"destination"`
+	Connectivity string `json:"connectivity,omitempty"`
+	Interval     string `json:"interval"`
+	Sampling     int    `json:"sampling"`
+	Timeout      string `json:"timeout"`
 }

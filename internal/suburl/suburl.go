@@ -712,6 +712,7 @@ func rawOutbound(name, protocol, host string, port int, secret string, q url.Val
 	o.Mldsa65Verify = firstNonEmpty(q.Get("mldsa65Verify"), q.Get("pqv"))
 	o.ECHConfigList = firstNonEmpty(q.Get("echConfigList"), q.Get("ech"))
 	o.PinnedPeerCertSHA256 = firstNonEmpty(q.Get("pinnedPeerCertSha256"), q.Get("pcs"), q.Get("pinSHA256"))
+	o.VerifyPeerCertByName = firstNonEmpty(q.Get("verifyPeerCertByName"), q.Get("vcn"))
 	o.FinalMask = q.Get("finalmask")
 	o.FinalMaskParam = q.Get("finalmaskParam")
 	o.DialerProxy = q.Get("dialerProxy")
@@ -735,8 +736,13 @@ func rawOutbound(name, protocol, host string, port int, secret string, q url.Val
 		o.Reserved = parseReservedBytes(q.Get("reserved"))
 	}
 
-	// VLESS flow，例如 xtls-rprx-vision。
+	// VLESS flow（如 xtls-rprx-vision）与后量子加密参数（非 none 时保留）。
 	o.Flow = q.Get("flow")
+	if protocol == string(store.ProtoVLESS) {
+		if enc := strings.TrimSpace(q.Get("encryption")); enc != "" && !strings.EqualFold(enc, "none") {
+			o.Encryption = enc
+		}
+	}
 
 	raw, err := json.Marshal(o)
 	if err != nil {

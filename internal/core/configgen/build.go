@@ -88,7 +88,7 @@ func effectiveMux(o Outbound, set Settings) *Mux {
 		return nil
 	}
 	netLower := strings.ToLower(o.Network)
-	if netLower == "xhttp" || netLower == "splithttp" {
+	if netLower == "xhttp" || netLower == "splithttp" || netLower == "grpc" {
 		return nil
 	}
 	if o.Mux != nil {
@@ -105,7 +105,7 @@ func proxySettings(o Outbound, set Settings) json.RawMessage {
 			"address":    o.Address,
 			"port":       o.Port,
 			"id":         o.Secret,
-			"encryption": "none",
+			"encryption": orDefault(o.Encryption, "none"),
 		}
 		if o.Flow != "" {
 			cfg["flow"] = o.Flow
@@ -436,20 +436,23 @@ func streamSettingsFor(o Outbound, set Settings) *streamSettings {
 	}
 
 	fp := firstNonEmpty(o.Fingerprint, set.DefaultFingerprint)
+	serverName := firstNonEmpty(o.SNI, o.Host, o.Address)
+	echCfg := resolveECHConfigList(o.ECHConfigList, set.DefaultECHConfigList, serverName)
 
 	switch security {
 	case "tls":
 		s.TLSSettings = &tlsSettings{
-			ServerName:           firstNonEmpty(o.SNI, o.Host, o.Address),
+			ServerName:           serverName,
 			Fingerprint:          fp,
-			ALPN:                 splitALPN(o.ALPN),
+			ALPN:                 alpnForNetwork(o.ALPN, network),
 			PinnedPeerCertSHA256: o.PinnedPeerCertSHA256,
-			ECHConfigList:        o.ECHConfigList,
+			VerifyPeerCertByName: o.VerifyPeerCertByName,
+			ECHConfigList:        echCfg,
 		}
 	case "reality":
 		s.RealitySettings = &realitySettings{
 			ServerName:    firstNonEmpty(o.SNI, o.Host),
-			Fingerprint:   orDefault(fp, "chrome"),
+			Fingerprint:   realityFingerprint(fp),
 			PublicKey:     o.PublicKey,
 			ShortID:       o.ShortID,
 			Mldsa65Verify: o.Mldsa65Verify,
@@ -473,11 +476,15 @@ func streamSettingsFor(o Outbound, set Settings) *streamSettings {
 			Headers: mergeTransportHeaders(set.TransportHeaders, o.Headers, false, false),
 		}
 	case "xhttp", "splithttp":
+		xhttpGlobal := set.XHTTPHeaders
+		if len(xhttpGlobal) == 0 {
+			xhttpGlobal = set.TransportHeaders
+		}
 		s.XHTTPSettings = &xhttpSettings{
 			Host:    o.Host,
 			Path:    orDefault(o.Path, "/"),
 			Mode:    o.XHTTPMode,
-			Headers: mergeTransportHeaders(set.TransportHeaders, o.Headers, false, false),
+			Headers: mergeTransportHeaders(xhttpGlobal, o.Headers, false, false),
 		}
 	case "kcp":
 		s.KCPSettings = &kcpSettings{}
@@ -491,11 +498,12 @@ func streamSettingsFor(o Outbound, set Settings) *streamSettings {
 		}
 		if s.TLSSettings == nil && s.RealitySettings == nil {
 			s.TLSSettings = &tlsSettings{
-				ServerName:           firstNonEmpty(o.SNI, o.Host, o.Address),
+				ServerName:           serverName,
 				Fingerprint:          fp,
-				ALPN:                 splitALPN(o.ALPN),
+				ALPN:                 alpnForNetwork(o.ALPN, network),
 				PinnedPeerCertSHA256: o.PinnedPeerCertSHA256,
-				ECHConfigList:        o.ECHConfigList,
+				VerifyPeerCertByName: o.VerifyPeerCertByName,
+				ECHConfigList:        echCfg,
 			}
 		}
 	case "masque":
@@ -923,6 +931,80 @@ func splitALPN(s string) []string {
 		}
 	}
 	return out
+}
+
+// alpnForNetwork 按传输层类型过滤不兼容的 ALPN 项：
+// WebSocket / HTTPUpgrade 运行在 TCP HTTP/1.1 上，不应携带 QUIC 的 h3。
+func alpnForNetwork(alpn, network string) []string {
+	items := splitALPN(alpn)
+	if len(items) == 0 {
+		return nil
+	}
+	netLower := strings.ToLower(strings.TrimSpace(network))
+	if netLower != "ws" && netLower != "httpupgrade" {
+		return items
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if strings.EqualFold(item, "h3") {
+			continue
+		}
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// realityFingerprint 确保 REALITY 不会拿到 Xray 明确拒绝的 "unsafe" / "hellogolang" 指纹。
+func realityFingerprint(fp string) string {
+	norm := strings.ToLower(strings.TrimSpace(fp))
+	if norm == "" || norm == "unsafe" || norm == "hellogolang" {
+		return "chrome"
+	}
+	return norm
+}
+
+// normalizeECHConfigList 规整 Xray tlsSettings.echConfigList：
+// Xray 支持静态 Base64 或 "https://..." / "udp://..." / "h2c://..." / "domain+https://..."，
+// 将误写的 "doh://" 前缀自动修正为 "https://"。
+func normalizeECHConfigList(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if idx := strings.Index(v, "+"); idx > 0 {
+		prefix := strings.TrimSpace(v[:idx])
+		rest := strings.TrimSpace(v[idx+1:])
+		if strings.HasPrefix(strings.ToLower(rest), "doh://") {
+			rest = "https://" + rest[len("doh://"):]
+		}
+		return prefix + "+" + rest
+	}
+	if strings.HasPrefix(strings.ToLower(v), "doh://") {
+		return "https://" + v[len("doh://"):]
+	}
+	return v
+}
+
+// resolveECHConfigList 优先采用单节点 ECH 配置，否则在目标具备域名（或显式指定 domain+URL / 静态 Base64）
+// 时回退到全局 DefaultECHConfigList，避免纯 IP 节点误触发 ECH DNS 查询失败。
+func resolveECHConfigList(nodeECH, defaultECH, serverName string) string {
+	if v := normalizeECHConfigList(nodeECH); v != "" {
+		return v
+	}
+	def := normalizeECHConfigList(defaultECH)
+	if def == "" {
+		return ""
+	}
+	if strings.Contains(def, "://") && !strings.Contains(def, "+") {
+		sn := strings.Trim(strings.TrimSpace(serverName), "[]")
+		if sn == "" || net.ParseIP(sn) != nil {
+			return ""
+		}
+	}
+	return def
 }
 
 func orDefaultInt(v, def int) int {

@@ -108,7 +108,7 @@ func TestResolveUTLS(t *testing.T) {
 		{
 			name: "sync rotate",
 			cfg:  store.StealthConfig{UAPreset: "rotate", SyncUTLS: true},
-			want: "randomized",
+			want: "random",
 		},
 		{
 			name: "sync custom uses explicit utls",
@@ -244,7 +244,7 @@ func TestTransportHeaders(t *testing.T) {
 		t.Fatalf("TransportHeaders(disabled) = %v, want nil", got)
 	}
 
-	// 开启时返回伪装头，且严格不含 Host。
+	// 开启时返回 WS 语义伪装头，不含页面导航头与 Host。
 	hdrs := TransportHeaders(store.DefaultStealthConfig())
 	if hdrs["User-Agent"] == "" {
 		t.Fatal("TransportHeaders missing User-Agent")
@@ -252,10 +252,25 @@ func TestTransportHeaders(t *testing.T) {
 	if hdrs["Accept-Language"] == "" || hdrs["Sec-CH-UA"] == "" {
 		t.Errorf("TransportHeaders missing aligned headers: %v", hdrs)
 	}
+	if hdrs["Sec-Fetch-Mode"] != "websocket" || hdrs["Sec-Fetch-Dest"] != "empty" || hdrs["Sec-Fetch-Site"] != "same-origin" || hdrs["Accept"] != "*/*" {
+		t.Errorf("WS TransportHeaders must use websocket fetch metadata, got %v", hdrs)
+	}
 	for k := range hdrs {
 		if strings.EqualFold(k, "host") {
 			t.Fatalf("TransportHeaders must not include Host header, found %q", k)
 		}
+	}
+
+	// XHTTP 传输层应使用 fetch/cors 语义头。
+	xhttpHdrs := TransportHeadersFor(store.DefaultStealthConfig(), "xhttp")
+	if xhttpHdrs["Sec-Fetch-Mode"] != "cors" || xhttpHdrs["Sec-Fetch-Dest"] != "empty" || xhttpHdrs["Accept"] != "*/*" {
+		t.Errorf("XHTTP TransportHeadersFor got %v", xhttpHdrs)
+	}
+
+	// Edge 预设 UA 应在 Safari/537.36 与 Edg/ 之间保留空格。
+	edgeUA := LookupPreset("edge-win").UserAgent
+	if !strings.Contains(edgeUA, "Safari/537.36 Edg/") {
+		t.Errorf("edge-win UA missing space before Edg/: %q", edgeUA)
 	}
 }
 
@@ -270,7 +285,7 @@ func TestHeaderSnapshot(t *testing.T) {
 		":authority: cdn.example.net",
 		"user-agent: Mozilla/5.0",
 		"sec-ch-ua:",
-		"uTLS: chrome",
+		"uTLS fingerprint: chrome",
 		"TLS Fragment: enabled",
 		"ECH: enabled",
 		"UDP Noise: enabled",

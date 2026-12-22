@@ -40,6 +40,18 @@ func (h *inspectionOutbound) Close() error {
 // NodeHTTPClient 通过这个确切节点发送 HTTP 请求，不受当前路由规则和环境代理影响。
 // 请求结束后必须运行 cleanup。
 func (e *Engine) NodeHTTPClient(ctx context.Context, node configgen.Outbound) (client *http.Client, cleanup func(), err error) {
+	return e.NodeHTTPClientWithSettings(ctx, node, configgen.Settings{}, true)
+}
+
+// NodeHTTPClientWithSettings 通过指定节点发送 HTTP 请求，并继承全局抗审查设置
+// （uTLS 指纹、传输伪装头、TLS Fragment、ECH 等）。当 allowStdTLSProbe 为 false 时，
+// 禁止使用 Go 标准库 crypto/tls 对跳过校验的节点执行证书取证探测。
+func (e *Engine) NodeHTTPClientWithSettings(
+	ctx context.Context,
+	node configgen.Outbound,
+	set configgen.Settings,
+	allowStdTLSProbe bool,
+) (client *http.Client, cleanup func(), err error) {
 	var failureCleanup func()
 	defer func() {
 		if recover() != nil {
@@ -49,11 +61,16 @@ func (e *Engine) NodeHTTPClient(ctx context.Context, node configgen.Outbound) (c
 			client, cleanup, err = nil, nil, fmt.Errorf("节点探测内核启动失败")
 		}
 	}()
-	node, err = e.PrepareNode(ctx, node)
-	if err != nil {
-		return nil, nil, err
+	if node.AllowInsecure && node.Security != "reality" && node.PinnedPeerCertSHA256 == "" && !allowStdTLSProbe {
+		return nil, nil, fmt.Errorf("已禁止使用 Go 标准 TLS 探针获取节点证书指纹")
 	}
-	raw, err := configgen.BuildNodeDialer(node)
+	if allowStdTLSProbe {
+		node, err = e.PrepareNode(ctx, node)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	raw, err := configgen.BuildNodeDialerWithSettings(node, set)
 	if err != nil {
 		return nil, nil, err
 	}

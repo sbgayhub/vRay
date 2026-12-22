@@ -5,6 +5,7 @@
 package configgen
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -25,13 +26,14 @@ const (
 
 // Outbound 是用户可选择的一个代理节点，由节点信息描述。
 type Outbound struct {
-	Name     string `json:"name"`
-	Protocol string `json:"protocol"` // 协议：vless | vmess | trojan | shadowsocks | hysteria2 | masque | wireguard | socks | http
-	Address  string `json:"address"`
-	Port     int    `json:"port"`
-	Secret   string `json:"secret"` // 凭据：UUID、密码、WireGuard 私钥或 SOCKS/HTTP 密码
-	Username string `json:"username,omitempty"`
-	Flow     string `json:"flow,omitempty"`
+	Name       string `json:"name"`
+	Protocol   string `json:"protocol"` // 协议：vless | vmess | trojan | shadowsocks | hysteria2 | masque | wireguard | socks | http
+	Address    string `json:"address"`
+	Port       int    `json:"port"`
+	Secret     string `json:"secret"` // 凭据：UUID、密码、WireGuard 私钥或 SOCKS/HTTP 密码
+	Username   string `json:"username,omitempty"`
+	Flow       string `json:"flow,omitempty"`
+	Encryption string `json:"encryption,omitempty"` // VLESS 加密参数（空或 "none"，或后量子 mlkem768x25519plus.*）
 
 	// 传输：tcp | ws | grpc | httpupgrade | xhttp | kcp | hysteria | masque
 	Network   string `json:"network,omitempty"`
@@ -47,6 +49,7 @@ type Outbound struct {
 	ALPN                 string `json:"alpn,omitempty"`
 	AllowInsecure        bool   `json:"allowInsecure,omitempty"`
 	PinnedPeerCertSHA256 string `json:"pinnedPeerCertSha256,omitempty"`
+	VerifyPeerCertByName string `json:"verifyPeerCertByName,omitempty"`
 	ECHConfigList        string `json:"echConfigList,omitempty"`
 
 	// REALITY 参数
@@ -122,19 +125,21 @@ type Settings struct {
 	BlockQUIC      bool
 
 	// 全局抗审查与底层调优（空值/零值保持与历史黄金配置完全一致）
-	DefaultFingerprint string
-	TransportHeaders   map[string]string
-	TLSFragment        bool
-	FragMode           string // tlshello | 1-3
-	FragLen            string // 如 10-30
-	FragInterval       string // 如 10-20
-	UDPNoise           bool
-	NoiseType          string // rand | str | base64
-	NoisePacket        string // 如 16-64
-	DefaultMux         *Mux
-	TCPFastOpen        bool
-	TCPMPTCP           bool
-	HappyEyeballs      bool
+	DefaultFingerprint   string
+	DefaultECHConfigList string
+	TransportHeaders     map[string]string
+	XHTTPHeaders         map[string]string
+	TLSFragment          bool
+	FragMode             string // tlshello | 1-3
+	FragLen              string // 如 10-30
+	FragInterval         string // 如 10-20
+	UDPNoise             bool
+	NoiseType            string // rand | str | base64
+	NoisePacket          string // 如 16-64
+	DefaultMux           *Mux
+	TCPFastOpen          bool
+	TCPMPTCP             bool
+	HappyEyeballs        bool
 
 	// 进程内 gRPC 客户端使用的 API 端口；0 表示启动时选择。
 	APIPort int
@@ -267,17 +272,36 @@ func Build(in Input) ([]byte, []Diagnostic, error) {
 		cfg.DNS = buildDNS(in.Settings, in.DevNet)
 	}
 	if (in.Settings.ProbeURL != "" || len(cfg.Routing.Balancers) > 0) && in.Settings.RoutingMode != "direct" {
-		cfg.Observatory = &observatoryConfig{
-			SubjectSelector:   []string{TagProxy},
-			ProbeURL:          orDefault(in.Settings.ProbeURL, "https://www.gstatic.com/generate_204"),
-			ProbeInterval:     orDefault(in.Settings.ProbeInterval, "30s"),
-			EnableConcurrency: true,
-		}
+		selector := []string{TagProxy}
 		if cfg.Policies != nil && len(cfg.Policies.Nodes) > 0 {
 			if in.ActivePolicy != "" {
-				cfg.Observatory.SubjectSelector = []string{PolicyNodePrefix}
+				selector = []string{PolicyNodePrefix}
 			} else {
-				cfg.Observatory.SubjectSelector = []string{TagProxy, PolicyNodePrefix}
+				selector = []string{TagProxy, PolicyNodePrefix}
+			}
+		}
+		probeURL := orDefault(in.Settings.ProbeURL, "https://www.gstatic.com/generate_204")
+		probeInterval := orDefault(in.Settings.ProbeInterval, "30s")
+
+		if hasLeastLoadBalancer(cfg.Routing.Balancers) {
+			// Xray 源码规定同时存在 observatory 与 burstObservatory 时优先前者，
+			// 而 leastLoad 策略依赖 burstObservatory 上报的 HealthPing 抖动/丢包统计，
+			// 因此存在 leastLoad 均衡器时仅输出 burstObservatory（其结果同时兼容 leastPing 与 API 查询）。
+			cfg.BurstObservatory = &burstObservatoryConfig{
+				SubjectSelector: selector,
+				PingConfig: burstPingConfig{
+					Destination: probeURL,
+					Interval:    probeInterval,
+					Sampling:    3,
+					Timeout:     "5s",
+				},
+			}
+		} else {
+			cfg.Observatory = &observatoryConfig{
+				SubjectSelector:   selector,
+				ProbeURL:          probeURL,
+				ProbeInterval:     probeInterval,
+				EnableConcurrency: true,
 			}
 		}
 	}
@@ -321,8 +345,17 @@ func validate(in Input) []Diagnostic {
 		d = append(d, Diagnostic{Severity: SeverityError, Field: "protocol", Message: fmt.Sprintf("不支持的协议 %q", in.Active.Protocol)})
 	}
 
-	if in.Active.Security == "reality" && in.Active.PublicKey == "" {
-		d = append(d, Diagnostic{Severity: SeverityError, Field: "publicKey", Message: "REALITY 缺少公钥"})
+	if in.Active.Security == "reality" {
+		if in.Active.PublicKey == "" {
+			d = append(d, Diagnostic{Severity: SeverityError, Field: "publicKey", Message: "REALITY 缺少公钥"})
+		}
+		if sid := in.Active.ShortID; sid != "" {
+			if len(sid) > 16 || len(sid)%2 != 0 {
+				d = append(d, Diagnostic{Severity: SeverityError, Field: "shortId", Message: "REALITY shortId 必须为不超过 16 位的偶数长度十六进制串"})
+			} else if _, err := hex.DecodeString(sid); err != nil {
+				d = append(d, Diagnostic{Severity: SeverityError, Field: "shortId", Message: "REALITY shortId 包含非法十六进制字符"})
+			}
+		}
 	}
 	if protoLower == "wireguard" {
 		if in.Active.PeerPublicKey == "" {
@@ -442,6 +475,15 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+func hasLeastLoadBalancer(balancers []policyBalancer) bool {
+	for _, b := range balancers {
+		if strings.EqualFold(b.Strategy.Type, "leastLoad") {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeDialerProxyID(ref string) string {

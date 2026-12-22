@@ -308,3 +308,36 @@ func TestSourceDefault(t *testing.T) {
 		t.Fatalf("sourceOf = %q, want the trailing slash trimmed", got)
 	}
 }
+
+func TestPrepareRequestAppliedToBothRequests(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path+"|"+r.Header.Get("User-Agent"))
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".sha256sum"):
+			fmt.Fprintf(w, "%s  %s\n", sha(), "file")
+		case strings.HasSuffix(r.URL.Path, ".dat"):
+			w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+			fmt.Fprint(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	d := newForServer(t, srv, t.TempDir())
+	d.PrepareRequest = func(req *http.Request) {
+		req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	}
+	if err := d.run(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("expected 2 requests (.sha256sum and .dat), got %v", seen)
+	}
+	for _, entry := range seen {
+		if !strings.HasSuffix(entry, "|Mozilla/5.0 TestBrowser") {
+			t.Fatalf("request did not receive PrepareRequest UA: %v", seen)
+		}
+	}
+}

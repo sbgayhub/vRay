@@ -1,12 +1,19 @@
 // Package stealth 集中管理 vRay 的抗审查浏览器伪装预设、请求头对齐、
 // uTLS 指纹同步、作用域开关、请求头快照与网关风控自检。
+//
+// 浏览器版本号与 GREASE Sec-CH-UA 复用 xray-core/common/utils 的实时计算结果，
+// 避免写死过期版本号，并按请求场景（网页导航 / WebSocket 握手 / XHTTP Fetch）
+// 输出符合真实浏览器语义的 Sec-Fetch-* 与 Accept 请求头。
 package stealth
 
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
+
+	xutils "github.com/xtls/xray-core/common/utils"
 
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -37,29 +44,40 @@ type Preset struct {
 	UTLS      string
 }
 
+var (
+	chromeMajor  = xutils.AnchoredChromeVersion
+	firefoxMajor = xutils.AnchoredFirefoxVersion
+	safariVer    = xutils.SafariVersion()
+	chromeUA     = xutils.ChromeUA
+	// xray-core 的 MSEdgeUA 漏掉了 Safari/537.36 与 Edg/ 之间的空格，这里规范补齐。
+	edgeUA    = chromeUA + " Edg/" + strconv.Itoa(chromeMajor) + ".0.0.0"
+	firefoxUA = xutils.FirefoxUA
+	safariUA  = xutils.SafariUA
+)
+
 var builtinPresets = []Preset{
 	{
 		ID:        "chrome-win",
-		Label:     "Chrome 135 (Windows)",
-		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
-		SecCHUA:   `"Google Chrome";v="135", "Not-A.Brand";v="8", "Chromium";v="135"`,
+		Label:     fmt.Sprintf("Chrome %d (Windows)", chromeMajor),
+		UserAgent: chromeUA,
+		SecCHUA:   xutils.ChromeUACH,
 		Platform:  "Windows",
 		Accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		UTLS:      "chrome",
 	},
 	{
 		ID:        "edge-win",
-		Label:     "Edge 135 (Windows)",
-		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0",
-		SecCHUA:   `"Microsoft Edge";v="135", "Not-A.Brand";v="8", "Chromium";v="135"`,
+		Label:     fmt.Sprintf("Edge %d (Windows)", chromeMajor),
+		UserAgent: edgeUA,
+		SecCHUA:   xutils.MSEdgeUACH,
 		Platform:  "Windows",
 		Accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		UTLS:      "edge",
 	},
 	{
 		ID:        "firefox-win",
-		Label:     "Firefox 137 (Windows)",
-		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+		Label:     fmt.Sprintf("Firefox %s (Windows)", firefoxMajor),
+		UserAgent: firefoxUA,
 		SecCHUA:   "",
 		Platform:  "Windows",
 		Accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -67,8 +85,8 @@ var builtinPresets = []Preset{
 	},
 	{
 		ID:        "safari-mac",
-		Label:     "Safari 18 (macOS)",
-		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+		Label:     fmt.Sprintf("Safari %s (macOS)", safariVer),
+		UserAgent: safariUA,
 		SecCHUA:   "",
 		Platform:  "macOS",
 		Accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -81,7 +99,9 @@ var builtinPresets = []Preset{
 		SecCHUA:   "",
 		Platform:  "",
 		Accept:    defaultAccept,
-		UTLS:      "randomized",
+		// 使用 Xray 官方 "random"（启动时从支持 MLKEM 的现代浏览器指纹池中随机选取），
+		// 同时兼容 TLS 与 REALITY 服务端。
+		UTLS: "random",
 	},
 	{
 		ID:        "custom",
@@ -92,6 +112,11 @@ var builtinPresets = []Preset{
 		Accept:    defaultAccept,
 		UTLS:      "chrome",
 	},
+}
+
+// SupportedFingerprints 返回 Xray 官方 TLSObject / REALITY 推荐的 uTLS 指纹选项列表。
+func SupportedFingerprints() []string {
+	return []string{"chrome", "firefox", "safari", "edge", "ios", "android", "random", "randomized"}
 }
 
 var rotatePool = []string{"chrome-win", "edge-win", "firefox-win", "safari-mac"}
@@ -212,9 +237,16 @@ func ApplyHTTPHeaders(req *http.Request, cfg store.StealthConfig, scope string) 
 	req.Header.Set("Sec-Fetch-Site", "none")
 }
 
-// TransportHeaders 当 transport 作用域启用时，返回适合注入 Xray ws/httpupgrade/xhttp
+// TransportHeaders 当 transport 作用域启用时，返回适合注入 Xray WebSocket / HTTPUpgrade
 // 传输层的伪装请求头（严格不包含 Host）。
 func TransportHeaders(cfg store.StealthConfig) map[string]string {
+	return TransportHeadersFor(cfg, "ws")
+}
+
+// TransportHeadersFor 按具体传输层类型（ws / httpupgrade / xhttp / splithttp / masque）
+// 生成符合真实浏览器语义的伪装请求头（严格不包含 Host），避免向 WebSocket/Fetch 写入
+// 矛盾的页面导航头（document / navigate / text/html）。
+func TransportHeadersFor(cfg store.StealthConfig, network string) map[string]string {
 	if !ScopeEnabled(cfg, ScopeTransport) {
 		return nil
 	}
@@ -222,23 +254,38 @@ func TransportHeaders(cfg store.StealthConfig) map[string]string {
 	headers := map[string]string{
 		"User-Agent": ua,
 	}
-	if cfg.AlignHeaders {
-		accept := preset.Accept
-		if accept == "" {
-			accept = defaultAccept
+	if !cfg.AlignHeaders {
+		return headers
+	}
+	headers["Accept-Language"] = defaultAcceptLanguage
+	if preset.SecCHUA != "" {
+		headers["Sec-CH-UA"] = preset.SecCHUA
+		headers["Sec-CH-UA-Mobile"] = "?0"
+		if preset.Platform != "" {
+			headers["Sec-CH-UA-Platform"] = fmt.Sprintf("%q", preset.Platform)
 		}
-		headers["Accept"] = accept
-		headers["Accept-Language"] = defaultAcceptLanguage
-		headers["Sec-Fetch-Dest"] = "document"
-		headers["Sec-Fetch-Mode"] = "navigate"
-		headers["Sec-Fetch-Site"] = "none"
-		if preset.SecCHUA != "" {
-			headers["Sec-CH-UA"] = preset.SecCHUA
-			headers["Sec-CH-UA-Mobile"] = "?0"
-			if preset.Platform != "" {
-				headers["Sec-CH-UA-Platform"] = fmt.Sprintf("%q", preset.Platform)
-			}
+	}
+	switch strings.ToLower(strings.TrimSpace(network)) {
+	case "ws", "websocket", "httpupgrade", "":
+		headers["Accept"] = "*/*"
+		headers["Cache-Control"] = "no-cache"
+		headers["Pragma"] = "no-cache"
+		headers["Sec-Fetch-Mode"] = "websocket"
+		if preset.ID == "safari-mac" {
+			headers["Sec-Fetch-Dest"] = "websocket"
+		} else {
+			headers["Sec-Fetch-Dest"] = "empty"
 		}
+		headers["Sec-Fetch-Site"] = "same-origin"
+	case "xhttp", "splithttp":
+		headers["Accept"] = "*/*"
+		headers["Cache-Control"] = "no-cache"
+		headers["Pragma"] = "no-cache"
+		headers["Sec-Fetch-Mode"] = "cors"
+		headers["Sec-Fetch-Dest"] = "empty"
+		headers["Sec-Fetch-Site"] = "same-origin"
+	default:
+		headers["Accept"] = "*/*"
 	}
 	return headers
 }
@@ -272,13 +319,13 @@ func HeaderSnapshot(cfg store.StealthConfig, sampleHost string) string {
 				b.WriteString(fmt.Sprintf("sec-ch-ua-platform: %q\n", preset.Platform))
 			}
 		}
-		b.WriteString("sec-fetch-dest: document\n")
-		b.WriteString("sec-fetch-mode: navigate\n")
+		b.WriteString("sec-fetch-dest: document (WS 握手自动切换为 empty / websocket)\n")
+		b.WriteString("sec-fetch-mode: navigate (WS 握手自动切换为 websocket)\n")
 		b.WriteString("sec-fetch-site: none\n")
 	}
 
-	b.WriteString("\n[TLS / 传输伪装]\n")
-	b.WriteString("uTLS: " + utls + "\n")
+	b.WriteString("\n[TLS ClientHello / 传输伪装]\n")
+	b.WriteString("uTLS fingerprint: " + utls + " (仅作用于 TLS/REALITY ClientHello)\n")
 	if cfg.TLSFragment {
 		b.WriteString(fmt.Sprintf("TLS Fragment: enabled (mode=%s, len=%s, interval=%s)\n",
 			cfg.FragMode, cfg.FragLen, cfg.FragInterval))
