@@ -76,11 +76,11 @@ type Prober struct {
 	Concurrency int
 	Timeout     time.Duration
 
-	mu      sync.Mutex
-	stealth store.StealthConfig
+	mu       sync.Mutex
+	stealth  store.StealthConfig
 	probeURL string
-	results map[string]Latency
-	history map[string][]int64
+	results  map[string]Latency
+	history  map[string][]int64
 	// generation 防止已取消的运行写入更新的运行：取消后立即重新开始时，
 	// 旧运行的残余任务不得覆盖新结果。
 	generation  uint64
