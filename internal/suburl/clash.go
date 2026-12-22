@@ -7,7 +7,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 type clashProxy struct {
@@ -55,7 +55,7 @@ func parseClash(text string) Result {
 			Interval int      `yaml:"interval"`
 		} `yaml:"proxy-groups"`
 	}
-	if err := yaml.Unmarshal([]byte(text), &document); err != nil {
+	if err := yaml.Load([]byte(text), &document, yaml.WithV2Defaults()); err != nil {
 		result.Diagnostics = append(result.Diagnostics, Diagnostic{Field: "format", Message: "Clash 订阅格式无效"})
 		return result
 	}

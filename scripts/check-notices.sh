@@ -9,6 +9,7 @@
 #   scripts/check-notices.sh            # 检查
 #   scripts/check-notices.sh --update   # 重写生成的模块表
 set -eu
+export LC_ALL=C
 
 cd "$(dirname "$0")/.."
 
@@ -42,10 +43,12 @@ trap 'rm -rf "$tmp"' EXIT
 # 重要的模块。
 #
 # deps 提供主模块间接导入的包所属的模块。
-go list -deps -f '{{if .Module}}{{.Module.Path}} {{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}{{end}}' . |
-	grep -v '^$' |
-	grep -v '^github.com/sbgayhub/vray ' |
-	sort -u >"$tmp/want"
+for os in linux windows darwin; do
+	for arch in amd64 arm64; do
+		CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}{{end}}{{end}}' . >>"$tmp/deps"
+	done
+done
+sort -u "$tmp/deps" >"$tmp/want"
 
 # 标记之间的表格。
 BEGIN='<!-- BEGIN GENERATED -->'

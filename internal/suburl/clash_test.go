@@ -34,6 +34,21 @@ func TestClashPreservesNodesGroupsAndTLS(t *testing.T) {
 	}
 }
 
+func TestClashLegacyBooleanScalars(t *testing.T) {
+	content := strings.ReplaceAll(clashFixture, ": true", ": yes")
+	result := ParseText(content)
+	if len(result.Profiles) != 2 || len(result.Diagnostics) != 0 {
+		t.Fatalf("legacy YAML import: %d nodes, diagnostics=%v", len(result.Profiles), result.Diagnostics)
+	}
+	var node configgen.Outbound
+	if err := json.Unmarshal(result.Profiles[0].RawOutbound, &node); err != nil {
+		t.Fatal(err)
+	}
+	if node.Security != "tls" || !node.AllowInsecure {
+		t.Fatal("legacy boolean scalars were not decoded")
+	}
+}
+
 func TestInsecureAliasIsPreservedForCertificateMigration(t *testing.T) {
 	for _, scheme := range []string{"vless", "trojan", "hysteria2"} {
 		profile, err := parseLinkForTest(scheme + "://11111111-2222-3333-4444-555555555555@node.example.com:443?security=tls&insecure=1")

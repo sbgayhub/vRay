@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/sbgayhub/vray/actions/workflows/ci.yml"><img src="https://github.com/sbgayhub/vray/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Go-1.27.3-00ADD8?logo=go" alt="Go 1.27.3">
+  <img src="https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go" alt="Go 1.27.5">
   <img src="https://img.shields.io/badge/UI-Native-2563EB" alt="Native UI">
   <img src="https://img.shields.io/badge/Xray-Embedded-16A34A" alt="Embedded Xray">
 </p>
@@ -48,7 +48,7 @@
 
 ### 从源码运行
 
-需要 Go 1.27.3 或更高版本：
+需要 Go 1.27.5 或更高版本：
 
 ```bash
 git clone https://github.com/sbgayhub/vray.git
@@ -59,7 +59,7 @@ go run .
 生成平台安装包需要 MyGO CLI 0.7.1：
 
 ```bash
-go install github.com/egoist/mygo/cmd/mygo@v0.7.1
+go install github.com/egoist/mygo/cmd/mygo@v0.11.1
 mygo build -platform "windows/amd64"
 ```
 

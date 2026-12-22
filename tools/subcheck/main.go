@@ -19,7 +19,7 @@ import (
 	"github.com/sbgayhub/vray/internal/suburl"
 	xlog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/core"
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 type quietLog struct{}
@@ -60,7 +60,7 @@ func main() {
 				} `yaml:"proxy-groups"`
 				Rules []string `yaml:"rules"`
 			}
-			if yaml.Unmarshal(body, &config) == nil {
+			if yaml.Load(body, &config, yaml.WithV2Defaults()) == nil {
 				types := map[string]int{}
 				obfuscated := 0
 				for _, proxy := range config.Proxies {
