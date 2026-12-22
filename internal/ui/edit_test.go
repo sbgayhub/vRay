@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/profiles"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -26,7 +27,7 @@ func realityProfile(raw string) store.Profile {
 // 接受保存只会把失败推迟到连接时，而那里的消息会是不透明的 TLS 错误。
 func TestEditProblemsRealitiesNeedsPublicKey(t *testing.T) {
 	stored := realityProfile(`{"protocol":"vless","security":"reality","sni":"www.microsoft.com"}`)
-	got := app.EditProblems(app.ProfileEdit{
+	got := profiles.EditProblems(profiles.Edit{
 		ID: "p1", Name: "tokyo", Address: "jp.example.com", Port: 443,
 	}, stored)
 	if len(got) != 1 {
@@ -43,7 +44,7 @@ func TestEditProblemsRealitiesNeedsPublicKey(t *testing.T) {
 // 有公钥的 REALITY 节点可正常保存。
 func TestEditProblemsAcceptsRealityWithKey(t *testing.T) {
 	stored := realityProfile(`{"protocol":"vless","security":"reality","publicKey":"PUBKEY"}`)
-	if got := app.EditProblems(app.ProfileEdit{
+	if got := profiles.EditProblems(profiles.Edit{
 		ID: "p1", Name: "tokyo", Address: "jp.example.com", Port: 443,
 	}, stored); len(got) != 0 {
 		t.Fatalf("problems = %+v, want none", got)
@@ -53,7 +54,7 @@ func TestEditProblemsAcceptsRealityWithKey(t *testing.T) {
 // TLS 节点不需要公钥，因此绝不会继承 REALITY 规则。
 func TestEditProblemsTLSNeedsNoKey(t *testing.T) {
 	stored := realityProfile(`{"protocol":"vless","security":"tls"}`)
-	if got := app.EditProblems(app.ProfileEdit{
+	if got := profiles.EditProblems(profiles.Edit{
 		ID: "p1", Name: "tokyo", Address: "jp.example.com", Port: 443,
 	}, stored); len(got) != 0 {
 		t.Fatalf("problems = %+v, want none", got)
@@ -65,17 +66,17 @@ func TestEditProblemsTLSNeedsNoKey(t *testing.T) {
 func TestEditProblemsNamesEachField(t *testing.T) {
 	cases := []struct {
 		name  string
-		edit  app.ProfileEdit
+		edit  profiles.Edit
 		field string
 	}{
-		{"empty name", app.ProfileEdit{Name: "  ", Address: "a.com", Port: 1}, "name"},
-		{"empty address", app.ProfileEdit{Name: "n", Address: "", Port: 1}, "address"},
-		{"port zero", app.ProfileEdit{Name: "n", Address: "a.com", Port: 0}, "port"},
-		{"port too high", app.ProfileEdit{Name: "n", Address: "a.com", Port: 70000}, "port"},
+		{"empty name", profiles.Edit{Name: "  ", Address: "a.com", Port: 1}, "name"},
+		{"empty address", profiles.Edit{Name: "n", Address: "", Port: 1}, "address"},
+		{"port zero", profiles.Edit{Name: "n", Address: "a.com", Port: 0}, "port"},
+		{"port too high", profiles.Edit{Name: "n", Address: "a.com", Port: 70000}, "port"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := app.EditProblems(tc.edit, profileForTest())
+			got := profiles.EditProblems(tc.edit, profileForTest())
 			if len(got) != 1 {
 				t.Fatalf("problems = %+v, want exactly one", got)
 			}
@@ -152,7 +153,7 @@ func TestEditDialogBlocksSaveWhenKeyMissing(t *testing.T) {
 		t.Fatal("dialog closed, so something saved")
 	}
 	// 而且原因在编辑后仍然存在：它会被重新计算，而不是只显示一次。
-	r.editF.problems = app.EditProblems(r.editF.edit(), r.editF.stored)
+	r.editF.problems = profiles.EditProblems(r.editF.edit(), r.editF.stored)
 	if len(r.editF.problems) == 0 {
 		t.Fatal("problems became empty without the node changing")
 	}
@@ -166,7 +167,7 @@ func TestEditDialogSavesTypedValues(t *testing.T) {
 
 	r.editF.name = "osaka"
 	r.editF.port = "8443"
-	if len(app.EditProblems(r.editF.edit(), r.editF.stored)) != 0 {
+	if len(profiles.EditProblems(r.editF.edit(), r.editF.stored)) != 0 {
 		t.Fatal("a complete edit was reported as invalid")
 	}
 	svc.SaveProfile(r.editF.edit())

@@ -4,30 +4,18 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/probe"
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
-
-func seedSceneTestProfile(t *testing.T, svc *Service, id, name string) {
-	t.Helper()
-	if err := svc.store.PutProfile(store.Profile{
-		ID:       id,
-		Name:     name,
-		Protocol: store.ProtoVLESS,
-		Address:  "127.0.0.1",
-		Port:     443,
-	}); err != nil {
-		t.Fatalf("PutProfile: %v", err)
-	}
-	if err := svc.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-}
 
 func TestProberMaintainsRolling10LatencyHistoryAndPersists(t *testing.T) {
 	svc, _ := newTestService(t)
@@ -86,53 +74,6 @@ func TestProberMaintainsRolling10LatencyHistoryAndPersists(t *testing.T) {
 	d, err := svc.store.Load()
 	if err != nil || len(d.LatencyHistory[id]) != store.MaxLatencyHistory {
 		t.Fatalf("persisted LatencyHistory = %v (err=%v), want %d entries", d.LatencyHistory[id], err, store.MaxLatencyHistory)
-	}
-}
-
-func TestSceneRoutingAndCreateAndBindPolicy(t *testing.T) {
-	svc, _ := newTestService(t)
-	seedSceneTestProfile(t, svc, "p-jp", "tokyo-test-node")
-	profiles := svc.State().Snapshot().Profiles
-	if len(profiles) == 0 {
-		t.Fatal("expected seeded profile")
-	}
-	jpID := profiles[0].ID
-
-	// 1. 流媒体直接绑定固定节点
-	<-svc.SetSceneOutbound("streaming", "node:"+jpID)
-	// 2. AI 服务一键创建并绑定「美国固定出口」策略
-	<-svc.CreateAndBindScenePolicy("ai", "美国固定出口", "fixed", "US")
-	// 3. 开发服务一键创建并绑定「开发手动选择」策略
-	<-svc.CreateAndBindScenePolicy("dev", "开发手动选择", "select", "")
-	// 4. 其他流量一键创建并绑定「全局最低延迟」策略
-	<-svc.CreateAndBindScenePolicy("default", "全局最低延迟", "url-test", "")
-
-	snap := svc.State().Snapshot()
-	if snap.Settings.SceneRoutes["streaming"] != "node:"+jpID {
-		t.Fatalf("streaming route = %q, want node:%s", snap.Settings.SceneRoutes["streaming"], jpID)
-	}
-	aiTarget := snap.Settings.SceneRoutes["ai"]
-	devTarget := snap.Settings.SceneRoutes["dev"]
-	if aiTarget == "" || devTarget == "" || snap.Settings.ActiveGroup == "" {
-		t.Fatalf("expected ai/dev/default policies bound, got routes=%+v activeGroup=%q",
-			snap.Settings.SceneRoutes, snap.Settings.ActiveGroup)
-	}
-
-	// 验证场景域名/IP 模拟匹配与编译
-	spec, target, ok := MatchSceneTarget(snap.Settings.SceneRoutes, "api.claude.ai", netip.Addr{}, false)
-	if !ok || spec.ID != "ai" || target != aiTarget {
-		t.Fatalf("MatchSceneTarget(api.claude.ai) = (%s, %s, %v)", spec.ID, target, ok)
-	}
-	compiled := CompileSceneRules(snap.Settings.SceneRoutes)
-	if len(compiled) != 3 {
-		t.Fatalf("CompileSceneRules count = %d, want 3 (ai, streaming, dev)", len(compiled))
-	}
-
-	// 验证控件通透度保存
-	<-svc.SaveAppearanceWithOpacity("dark", "acrylic", "#2563eb", 78)
-	got := svc.State().Snapshot().Settings
-	if got.MaterialOpacity != 78 {
-		t.Fatalf("appearance MaterialOpacity = %d, want 78", got.MaterialOpacity)
 	}
 }
 
@@ -198,20 +139,64 @@ func TestAutomaticLatencySchedulerDefaultsTo5MinutesAndHonorsToggle(t *testing.T
 	})
 }
 
-func TestEffectiveNodeCountryPrefersMeasuredAndInfersUnprobed(t *testing.T) {
-	// 已测出口优先：防止名称写东京、实际出口在美国的漂移节点混入日本组
-	if got := EffectiveNodeCountry("东京欺骗节点", "United States"); got != "US" {
-		t.Fatalf("measured country overridden by name: got %q, want US", got)
-	}
-	// 未测出口回退按节点名称识别
-	for name, want := range map[string]string{
-		"【亚洲】香港 01 | IEPL": "HK",
-		"🇯🇵 日本东京 VLESS":    "JP",
-		"US-LAX-02 Native": "US",
-		"Relay Unknown":    "",
-	} {
-		if got := EffectiveNodeCountry(name, ""); got != want {
-			t.Fatalf("EffectiveNodeCountry(%q, empty) = %q, want %q", name, got, want)
+// Service 把 Hysteria2 探测绑定到 clientForNode，并使用保存的探测地址。
+func TestServiceHysteria2ProbeUsesClientForNodeAndConfiguredTarget(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/generate_204" {
+			t.Errorf("request path = %q, want /generate_204", r.URL.Path)
 		}
+		if r.Header.Get("User-Agent") == "" || strings.Contains(strings.ToLower(r.Header.Get("User-Agent")), "go-http-client") {
+			t.Errorf("User-Agent = %q, want disguised browser UA", r.Header.Get("User-Agent"))
+		}
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	svc, _ := newTestService(t)
+	profile := store.Profile{
+		ID: "hy", Name: "hy", Protocol: store.ProtoHysteria2,
+		Address: "hy.example.test", Port: 443,
+	}
+	if err := svc.AddTestProfile(profile, "hy-secret"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := svc.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Settings.ProbeURL = server.URL + "/generate_204"
+	if err := svc.store.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	var clients, cleanups atomic.Int32
+	svc.nodeClient = func(_ context.Context, node configgen.Outbound) (*http.Client, func(), error) {
+		clients.Add(1)
+		if node.Address != profile.Address || node.Protocol != "hysteria2" {
+			t.Errorf("node outbound address=%q protocol=%q, want the selected Hysteria2 node", node.Address, node.Protocol)
+		}
+		if node.Secret != "hy-secret" {
+			t.Error("node outbound did not carry the resolved profile secret")
+		}
+		return server.Client(), func() { cleanups.Add(1) }, nil
+	}
+
+	svc.TestAll()
+	svc.Prober().Wait()
+
+	if requests.Load() != 1 {
+		t.Fatalf("probe HTTP requests = %d, want 1", requests.Load())
+	}
+	if clients.Load() != 1 || cleanups.Load() != 1 {
+		t.Fatalf("clientForNode calls = %d, cleanups = %d, want 1/1", clients.Load(), cleanups.Load())
+	}
+	got := svc.Latencies()["hy"]
+	if got.State != probe.OK || got.MS < 0 || got.Error != "" {
+		t.Fatalf("latency = %+v, want ok without error", got)
 	}
 }

@@ -41,6 +41,36 @@ func TestFrameReadsDoNotWaitForEngineOperation(t *testing.T) {
 	}
 }
 
+// connectForTest 同步执行连接路径，测试无需轮询即可断言结果。
+func (s *Service) connectForTest(profileID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.connectLocked(profileID)
+}
+
+func TestRuleSnapshotsDoNotShareMatchSlices(t *testing.T) {
+	rules := []RuleView{{
+		ID: "rule", Domains: []string{"example.com"}, IPs: []string{"10.0.0.0/8"},
+		Process: []string{"browser"}, Networks: []string{"tcp"},
+	}}
+	s := NewState(Snapshot{})
+	s.SetRules(rules)
+	rules[0].Domains[0] = "input mutation"
+	first := s.Snapshot()
+	if first.Rules[0].Domains[0] != "example.com" {
+		t.Fatal("SetRules retained caller-owned match values")
+	}
+	first.Rules[0].Domains[0] = "snapshot mutation"
+	first.Rules[0].IPs[0] = "snapshot mutation"
+	first.Rules[0].Process[0] = "snapshot mutation"
+	first.Rules[0].Networks[0] = "snapshot mutation"
+	second := s.Snapshot().Rules[0]
+	if second.Domains[0] != "example.com" || second.IPs[0] != "10.0.0.0/8" ||
+		second.Process[0] != "browser" || second.Networks[0] != "tcp" {
+		t.Fatalf("snapshot mutation reached shared state: %+v", second)
+	}
+}
+
 // waitPhase 阻塞等待状态进入 phase。
 func waitPhase(t *testing.T, svc *Service, phase Phase) {
 	t.Helper()

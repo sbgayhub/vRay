@@ -1,4 +1,4 @@
-package app
+package probe
 
 import (
 	"context"
@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -47,8 +45,8 @@ func (b *probeTrackingBody) Close() error {
 func newTestProber(script map[string]struct {
 	fail bool
 	took time.Duration
-}) (*Prober, *[]string) {
-	p := NewProber()
+}) (*Runner, *[]string) {
+	p := New()
 	var mu sync.Mutex
 	var dialled []string
 	now := time.Unix(0, 0)
@@ -99,10 +97,10 @@ func TestProberReportsLatencyAndFailure(t *testing.T) {
 	})
 	p.Wait()
 
-	if got := p.Result("ok"); got.State != LatencyOK || got.MS != 42 {
+	if got := p.Result("ok"); got.State != OK || got.MS != 42 {
 		t.Fatalf("ok node = %+v, want 42 ms", got)
 	}
-	if got := p.Result("dead"); got.State != LatencyFailed || got.Error == "" {
+	if got := p.Result("dead"); got.State != Failed || got.Error == "" {
 		t.Fatalf("dead node = %+v, want a failure with a reason", got)
 	}
 }
@@ -124,7 +122,7 @@ func TestProberOrdinaryNodeKeepsTCPProbe(t *testing.T) {
 	p.Start([]store.Profile{probeProfile("tcp", "tcp.example.com", 443)})
 	p.Wait()
 
-	if got := p.Result("tcp"); got.State != LatencyOK || got.MS != 12 {
+	if got := p.Result("tcp"); got.State != OK || got.MS != 12 {
 		t.Fatalf("tcp node = %+v, want 12 ms", got)
 	}
 	if httpCalls.Load() != 0 {
@@ -138,7 +136,7 @@ func TestProberOrdinaryNodeKeepsTCPProbe(t *testing.T) {
 // Hysteria2 不直拨 TCP 端口，而是经节点发出真实 HTTP GET；
 // 延迟按请求开始至收到响应头的时间计算。
 func TestProberHysteria2UsesProxyHTTPProbe(t *testing.T) {
-	p := NewProber()
+	p := New()
 	var clockMu sync.Mutex
 	now := time.Unix(100, 0)
 	p.Now = func() time.Time {
@@ -193,7 +191,7 @@ func TestProberHysteria2UsesProxyHTTPProbe(t *testing.T) {
 	}})
 	p.Wait()
 
-	if got := p.Result("hy"); got.State != LatencyOK || got.MS != 37 {
+	if got := p.Result("hy"); got.State != OK || got.MS != 37 {
 		t.Fatalf("Hysteria2 result = %+v, want ok at 37 ms", got)
 	}
 	if dials.Load() != 0 {
@@ -221,7 +219,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 	}
 
 	t.Run("transport error scrubbed", func(t *testing.T) {
-		p := NewProber()
+		p := New()
 		var cleanups atomic.Int32
 		p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
 			return &http.Client{Transport: probeRoundTripper(func(*http.Request) (*http.Response, error) {
@@ -232,7 +230,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 		p.Wait()
 
 		got := p.Result("hy")
-		if got.State != LatencyFailed || got.Error == "" {
+		if got.State != Failed || got.Error == "" {
 			t.Fatalf("result = %+v, want failed with a reason", got)
 		}
 		if strings.Contains(got.Error, secretUUID) || strings.Contains(got.Error, "secret-node.example.test") {
@@ -247,7 +245,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 	})
 
 	t.Run("non-2xx status", func(t *testing.T) {
-		p := NewProber()
+		p := New()
 		body := &probeTrackingBody{closed: make(chan struct{})}
 		p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
 			return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
@@ -258,7 +256,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 		p.Wait()
 
 		got := p.Result("hy")
-		if got.State != LatencyFailed || !strings.Contains(got.Error, "502") {
+		if got.State != Failed || !strings.Contains(got.Error, "502") {
 			t.Fatalf("result = %+v, want failed 502", got)
 		}
 		select {
@@ -269,7 +267,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 	})
 
 	t.Run("missing client", func(t *testing.T) {
-		p := NewProber()
+		p := New()
 		p.Dial = func(context.Context, string) (net.Conn, error) {
 			t.Error("Hysteria2 must not fall back to TCP dial")
 			return fakeConn{}, nil
@@ -278,7 +276,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 		p.Wait()
 
 		got := p.Result("hy")
-		if got.State != LatencyFailed || got.Error == "" {
+		if got.State != Failed || got.Error == "" {
 			t.Fatalf("result = %+v, want failed when no HTTP path is configured", got)
 		}
 	})
@@ -286,7 +284,7 @@ func TestProberHysteria2ReportsFailure(t *testing.T) {
 
 // Hysteria2 的请求仍受单节点超时约束。
 func TestProberHysteria2RespectsTimeout(t *testing.T) {
-	p := NewProber()
+	p := New()
 	p.SetLimits(1, 50*time.Millisecond)
 	p.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
 		return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
@@ -304,70 +302,8 @@ func TestProberHysteria2RespectsTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("Hysteria2 probe took %s, the timeout did not apply", elapsed)
 	}
-	if got := p.Result("hole"); got.State != LatencyFailed {
+	if got := p.Result("hole"); got.State != Failed {
 		t.Fatalf("result = %+v, want failed", got)
-	}
-}
-
-// Service 把 Hysteria2 探测绑定到 clientForNode，并使用保存的探测地址。
-func TestServiceHysteria2ProbeUsesClientForNodeAndConfiguredTarget(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/generate_204" {
-			t.Errorf("request path = %q, want /generate_204", r.URL.Path)
-		}
-		if r.Header.Get("User-Agent") == "" || strings.Contains(strings.ToLower(r.Header.Get("User-Agent")), "go-http-client") {
-			t.Errorf("User-Agent = %q, want disguised browser UA", r.Header.Get("User-Agent"))
-		}
-		requests.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	svc, _ := newTestService(t)
-	profile := store.Profile{
-		ID: "hy", Name: "hy", Protocol: store.ProtoHysteria2,
-		Address: "hy.example.test", Port: 443,
-	}
-	if err := svc.AddTestProfile(profile, "hy-secret"); err != nil {
-		t.Fatal(err)
-	}
-	d, err := svc.store.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.Settings.ProbeURL = server.URL + "/generate_204"
-	if err := svc.store.Save(d); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.Load(); err != nil {
-		t.Fatal(err)
-	}
-
-	var clients, cleanups atomic.Int32
-	svc.nodeClient = func(_ context.Context, node configgen.Outbound) (*http.Client, func(), error) {
-		clients.Add(1)
-		if node.Address != profile.Address || node.Protocol != "hysteria2" {
-			t.Errorf("node outbound address=%q protocol=%q, want the selected Hysteria2 node", node.Address, node.Protocol)
-		}
-		if node.Secret != "hy-secret" {
-			t.Error("node outbound did not carry the resolved profile secret")
-		}
-		return server.Client(), func() { cleanups.Add(1) }, nil
-	}
-
-	svc.TestAll()
-	svc.Prober().Wait()
-
-	if requests.Load() != 1 {
-		t.Fatalf("probe HTTP requests = %d, want 1", requests.Load())
-	}
-	if clients.Load() != 1 || cleanups.Load() != 1 {
-		t.Fatalf("clientForNode calls = %d, cleanups = %d, want 1/1", clients.Load(), cleanups.Load())
-	}
-	got := svc.Latencies()["hy"]
-	if got.State != LatencyOK || got.MS < 0 || got.Error != "" {
-		t.Fatalf("latency = %+v, want ok without error", got)
 	}
 }
 
@@ -407,7 +343,7 @@ func TestProberPublishesEachResultAsItLands(t *testing.T) {
 // 并发数必须真正限制同时在途的探测，而不是一次性启动所有节点。
 func TestProberRunsAtConfiguredConcurrency(t *testing.T) {
 	const concurrency = 3
-	p := NewProber()
+	p := New()
 	p.SetLimits(concurrency, 2*time.Second)
 
 	started := make(chan struct{}, 5)
@@ -467,7 +403,7 @@ func TestProberRunsAtConfiguredConcurrency(t *testing.T) {
 // Cancel 停止运行，不留下仍在自旋的任务。
 func TestProberCancelLeavesNothingPending(t *testing.T) {
 	block := make(chan struct{})
-	p := NewProber()
+	p := New()
 	p.Now = time.Now
 	p.Dial = func(ctx context.Context, addr string) (net.Conn, error) {
 		<-block // 自身永远不会响应
@@ -486,7 +422,7 @@ func TestProberCancelLeavesNothingPending(t *testing.T) {
 	p.Start([]store.Profile{probeProfile("slow", "slow.example.com", 443)})
 	// 等到运行将其标记为 pending。
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && p.Result("slow").State != LatencyPending {
+	for time.Now().Before(deadline) && p.Result("slow").State != Pending {
 		time.Sleep(time.Millisecond)
 	}
 
@@ -497,7 +433,7 @@ func TestProberCancelLeavesNothingPending(t *testing.T) {
 	if p.Running() {
 		t.Fatal("still running after Cancel")
 	}
-	if got := p.Result("slow"); got.State == LatencyPending {
+	if got := p.Result("slow"); got.State == Pending {
 		t.Fatalf("node still pending after Cancel: %+v", got)
 	}
 }
@@ -507,7 +443,7 @@ func TestProberCancelLeavesNothingPending(t *testing.T) {
 // Cancel 会把结果设为 skipped；否则旧运行中迟到的结果在新 Start 之后落地，会用过期数据覆盖新运行的实时状态。
 func TestProberStaleRunDoesNotOverwriteNewRun(t *testing.T) {
 	release := make(chan struct{})
-	p := NewProber()
+	p := New()
 	p.Now = time.Now
 	first := true
 	var mu sync.Mutex
@@ -533,14 +469,14 @@ func TestProberStaleRunDoesNotOverwriteNewRun(t *testing.T) {
 	// 新运行获胜：现在发布的内容必须来自它。
 	p.Start([]store.Profile{probeProfile("n", "n.example.com", 443)})
 	p.Wait()
-	if got := p.Result("n"); got.State != LatencyOK {
+	if got := p.Result("n"); got.State != OK {
 		t.Fatalf("node = %+v, want the second run's ok result", got)
 	}
 }
 
 // 探测会超时，而不是在黑洞地址上永远挂起。
 func TestProberRespectsTimeout(t *testing.T) {
-	p := NewProber()
+	p := New()
 	p.Now = time.Now
 	p.SetLimits(1, 50*time.Millisecond)
 	p.Dial = func(ctx context.Context, addr string) (net.Conn, error) {
@@ -554,7 +490,7 @@ func TestProberRespectsTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("probe took %s, the timeout did not apply", elapsed)
 	}
-	if got := p.Result("hole"); got.State != LatencyFailed {
+	if got := p.Result("hole"); got.State != Failed {
 		t.Fatalf("node = %+v, want a failure", got)
 	}
 }
@@ -562,14 +498,14 @@ func TestProberRespectsTimeout(t *testing.T) {
 // 对需要显示的状态，标签绝不能为空。
 func TestLatencyLabel(t *testing.T) {
 	cases := map[Latency]string{
-		{State: LatencyPending}:    "…",
-		{State: LatencyOK, MS: 88}: "88 ms",
-		{State: LatencyFailed}:     "失败",
-		{State: LatencySkipped}:    "—",
-		{State: LatencyIdle}:       "",
+		{State: Pending}:    "…",
+		{State: OK, MS: 88}: "88 ms",
+		{State: Failed}:     "失败",
+		{State: Skipped}:    "—",
+		{State: Idle}:       "",
 	}
 	for in, want := range cases {
-		if got := LatencyLabel(in); got != want {
+		if got := Label(in); got != want {
 			t.Fatalf("LatencyLabel(%+v) = %q, want %q", in, got, want)
 		}
 	}
@@ -595,12 +531,12 @@ func TestProberRealListener(t *testing.T) {
 	}()
 	port := l.Addr().(*net.TCPAddr).Port
 
-	p := NewProber()
+	p := New()
 	p.Start([]store.Profile{probeProfile("local", "127.0.0.1", port)})
 	p.Wait()
 
 	got := p.Result("local")
-	if got.State != LatencyOK {
+	if got.State != OK {
 		t.Fatalf("local listener = %+v, want ok", got)
 	}
 	if got.MS < 0 || got.MS > 5000 {

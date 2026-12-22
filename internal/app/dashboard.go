@@ -4,6 +4,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/probe"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/store"
@@ -97,12 +98,12 @@ func (s *Service) ConnectionCount() int {
 	return len(s.Connections())
 }
 
-func (s *Service) Latency(id string) Latency {
+func (s *Service) Latency(id string) probe.Latency {
 	s.viewMu.RLock()
 	p := s.prober
 	s.viewMu.RUnlock()
 	if p == nil {
-		return Latency{}
+		return probe.Latency{}
 	}
 	return p.Result(id)
 }
@@ -126,4 +127,12 @@ func (s *Service) TestNode(id string) {
 		}
 		s.setProblem("NO_PROFILE", "找不到该节点", nil)
 	}()
+}
+
+// Connections 读取瞬时连接元数据；它从不加载存储，也不持久化目标/来源地址。
+func (s *Service) Connections() []xcore.Connection {
+	if source, ok := s.engine.(interface{ Connections() []xcore.Connection }); ok {
+		return source.Connections()
+	}
+	return nil
 }

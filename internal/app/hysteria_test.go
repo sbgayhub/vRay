@@ -21,6 +21,7 @@ import (
 
 	xray "github.com/xtls/xray-core/core"
 
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/store"
@@ -274,7 +275,7 @@ func TestRealHysteria2ProxyLatencyEndToEnd(t *testing.T) {
 		svc.TestAll()
 		svc.Prober().Wait()
 		got := svc.Latencies()["hy"]
-		if got.State != LatencyOK || got.Error != "" || got.MS < 0 {
+		if got.State != probe.OK || got.Error != "" || got.MS < 0 {
 			t.Fatalf("TestAll Hysteria2 latency = %+v, want ok", got)
 		}
 		assertLocalHysteria2Request(t, awaitLocalHysteria2Request(t, server))
@@ -284,12 +285,12 @@ func TestRealHysteria2ProxyLatencyEndToEnd(t *testing.T) {
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			res := svc.Latency("hy")
-			if res.State == LatencyOK && res.Error == "" && !svc.Testing() {
+			if res.State == probe.OK && res.Error == "" && !svc.Testing() {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if res := svc.Latency("hy"); res.State != LatencyOK || res.Error != "" {
+		if res := svc.Latency("hy"); res.State != probe.OK || res.Error != "" {
 			t.Fatalf("TestNode Hysteria2 latency = %+v, want ok", res)
 		}
 		if svc.Testing() {
@@ -304,7 +305,7 @@ func TestRealHysteria2ProxyLatencyEndToEnd(t *testing.T) {
 		svc.TestAll()
 		svc.Prober().Wait()
 		got := svc.Latencies()["hy"]
-		if got.State != LatencyFailed || got.Error == "" {
+		if got.State != probe.Failed || got.Error == "" {
 			t.Fatalf("wrong-auth Hysteria2 latency = %+v, want failed with a diagnostic error", got)
 		}
 		if !strings.Contains(strings.ToLower(got.Error), "auth failed code") {
@@ -338,12 +339,12 @@ func TestRealHysteria2ProxyLatencyEndToEnd(t *testing.T) {
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			res := svc.Latency("hy")
-			if res.State == LatencyOK && res.Error == "" && !svc.Testing() {
+			if res.State == probe.OK && res.Error == "" && !svc.Testing() {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if res := svc.Latency("hy"); res.State != LatencyOK || res.Error != "" {
+		if res := svc.Latency("hy"); res.State != probe.OK || res.Error != "" {
 			t.Fatalf("connected Hysteria2 latency = %+v, want ok", res)
 		}
 		if svc.State().Snapshot().Phase != PhaseConnected || !engine.Running() {

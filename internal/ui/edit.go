@@ -10,7 +10,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/form"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/profiles"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -41,7 +41,7 @@ type editForm struct {
 	// 二者均不可编辑。
 	stored store.Profile
 	// problems 是本帧的 EditProblems 快照，用于渲染。
-	problems []app.EditProblem
+	problems []profiles.EditProblem
 }
 
 // load 从已存储的节点填充表单。
@@ -73,7 +73,7 @@ func (f *editForm) load(p store.Profile) {
 }
 
 // edit 返回对话框的当前值。
-func (f *editForm) edit() app.ProfileEdit {
+func (f *editForm) edit() profiles.Edit {
 	port, _ := strconv.Atoi(strings.TrimSpace(f.port))
 	mask := strings.TrimSpace(f.finalMask)
 	if mask == "none" {
@@ -83,7 +83,7 @@ func (f *editForm) edit() app.ProfileEdit {
 	if frag == "global" {
 		frag = ""
 	}
-	return app.ProfileEdit{
+	return profiles.Edit{
 		ID:                   f.id,
 		Name:                 f.name,
 		Address:              f.address,
@@ -135,7 +135,7 @@ func (r *Root) editDialog(c *ui.Context) {
 	t := c.Theme()
 
 	// 每帧根据当前输入重新计算，因此字段修正后错误会立即消失。
-	f.problems = app.EditProblems(f.edit(), f.stored)
+	f.problems = profiles.EditProblems(f.edit(), f.stored)
 
 	r.modal(c, "编辑节点", &f.open, func() {
 		_, height := c.Size()

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/prefs"
 )
 
 // 设置页显示它可编辑的每个已存储值。
@@ -238,12 +239,12 @@ func TestSelfCheckRendersWords(t *testing.T) {
 // checkLabel 为每种状态命名，因此新状态不会只渲染成一个裸标记。
 func TestCheckLabelWords(t *testing.T) {
 	for _, tc := range []struct {
-		state app.CheckState
+		state prefs.CheckState
 		want  string
 	}{
-		{app.CheckOK, "正常"},
-		{app.CheckWarn, "注意"},
-		{app.CheckFail, "失败"},
+		{prefs.CheckOK, "正常"},
+		{prefs.CheckWarn, "注意"},
+		{prefs.CheckFail, "失败"},
 	} {
 		if got, _ := checkLabel(tc.state, ui.LightTheme()); got != tc.want {
 			t.Fatalf("%q = %q, want %q", tc.state, got, tc.want)

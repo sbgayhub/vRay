@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -48,7 +50,7 @@ func (r *Root) visibleProfilesForNodes(snap app.Snapshot) []app.ProfileView {
 	if r.nodeCountryFilter != "" {
 		matched := make([]app.ProfileView, 0, len(profiles))
 		for _, p := range profiles {
-			if app.MatchExitCountry(r.nodeCountryFilter, snap.NodeDetails[p.ID].Country) {
+			if policy.MatchExitCountry(r.nodeCountryFilter, snap.NodeDetails[p.ID].Country) {
 				matched = append(matched, p)
 			}
 		}
@@ -57,7 +59,7 @@ func (r *Root) visibleProfilesForNodes(snap app.Snapshot) []app.ProfileView {
 	return profiles
 }
 
-func (r *Root) sortNodeProfiles(profiles []app.ProfileView, snap app.Snapshot, latencies map[string]app.Latency) []app.ProfileView {
+func (r *Root) sortNodeProfiles(profiles []app.ProfileView, snap app.Snapshot, latencies map[string]probe.Latency) []app.ProfileView {
 	if r.nodeSort != "ping" && r.nodeSort != "speed" {
 		return profiles
 	}
@@ -65,7 +67,7 @@ func (r *Root) sortNodeProfiles(profiles []app.ProfileView, snap app.Snapshot, l
 	if r.nodeSort == "ping" {
 		slices.SortStableFunc(sorted, func(a, b app.ProfileView) int {
 			la, lb := latencies[a.ID], latencies[b.ID]
-			aok, bok := la.State == app.LatencyOK, lb.State == app.LatencyOK
+			aok, bok := la.State == probe.OK, lb.State == probe.OK
 			if aok != bok {
 				if aok {
 					return -1
@@ -358,12 +360,12 @@ func (r *Root) nodeFilterToolbar(c *ui.Context, snap app.Snapshot, filteredAll [
 				}
 				for _, cc := range countries {
 					opts := []buttonOption{}
-					if app.MatchExitCountry(r.nodeCountryFilter, cc.Code) {
+					if policy.MatchExitCountry(r.nodeCountryFilter, cc.Code) {
 						opts = append(opts, tinted())
 					}
 					label := fmt.Sprintf("%s (%d)", countryDisplayName(c, cc.Code), cc.Count)
 					if textButton(c, label, opts...).Label("筛选出口 "+cc.Code).Height(24).Padding(0, 8).FontSize(10.5).Clicked() {
-						if app.MatchExitCountry(r.nodeCountryFilter, cc.Code) {
+						if policy.MatchExitCountry(r.nodeCountryFilter, cc.Code) {
 							r.nodeCountryFilter = ""
 						} else {
 							r.nodeCountryFilter = cc.Code
@@ -502,7 +504,7 @@ func (r *Root) nodeRow(
 	c *ui.Context,
 	snap app.Snapshot,
 	p app.ProfileView,
-	latency app.Latency,
+	latency probe.Latency,
 	hist []int64,
 	usedBy []nodeUsageTag,
 ) {
@@ -518,7 +520,7 @@ func (r *Root) nodeRow(
 	}
 	info := snap.NodeDetails[p.ID]
 	exitText := tr(c, nodeExitLabel(info))
-	label := app.LatencyLabel(latency)
+	label := probe.Label(latency)
 	speedResult := snap.NodeSpeeds[p.ID]
 	speed := tr(c, nodeDownloadLabel(speedResult))
 	if label == "" {
@@ -671,8 +673,8 @@ func nodeExitLabel(info app.IPDetails) string {
 	return "未查询"
 }
 
-func latencyColor(t *ui.Theme, latency app.Latency) ui.Color {
-	if latency.State == app.LatencyOK {
+func latencyColor(t *ui.Theme, latency probe.Latency) ui.Color {
+	if latency.State == probe.OK {
 		if latency.MS >= 600 {
 			return t.Danger
 		}
@@ -681,7 +683,7 @@ func latencyColor(t *ui.Theme, latency app.Latency) ui.Color {
 		}
 		return t.Success
 	}
-	if latency.State == app.LatencyFailed {
+	if latency.State == probe.Failed {
 		return t.Danger
 	}
 	return t.TextMuted
@@ -779,7 +781,7 @@ func nodeUsedByCell(c *ui.Context, tags []nodeUsageTag) {
 func (r *Root) nodeDetailDrawer(
 	c *ui.Context,
 	snap app.Snapshot,
-	latencies map[string]app.Latency,
+	latencies map[string]probe.Latency,
 	usedBy []nodeUsageTag,
 	width float32,
 ) {
@@ -1034,7 +1036,7 @@ func nonEmptySlice(items ...string) []string {
 	return out
 }
 
-func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.ProfileView, lat app.Latency) {
+func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.ProfileView, lat probe.Latency) {
 	t := c.Theme()
 	id := p.ID
 	result := snap.NodeSpeeds[id]
@@ -1043,7 +1045,7 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 			ui.Text(c, tr(c, "节点延迟与下载测速")).Bold().FontSize(11.5).SingleLine().TextColor(t.TextMuted)
 			ui.Spacer(c)
 			pingOpts := []buttonOption{withIcon(lucide.Zap())}
-			if lat.State == app.LatencyPending {
+			if lat.State == probe.Pending {
 				pingOpts = append(pingOpts, disabled())
 			}
 			if textButton(c, "测延迟", pingOpts...).Height(23).Padding(0, 7).FontSize(10.5).Clicked() {
@@ -1063,7 +1065,7 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 				}
 			}
 		})
-		latencyText := app.LatencyLabel(lat)
+		latencyText := probe.Label(lat)
 		latInk := latencyColor(t, lat)
 		if latencyText == "" {
 			latencyText = tr(c, "未测速")

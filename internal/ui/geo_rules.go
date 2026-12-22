@@ -6,7 +6,9 @@ import (
 
 	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/devnet"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -151,7 +153,7 @@ func (r *Root) simulateRouteTarget(c *ui.Context, snap app.Snapshot) (hitRuleID 
 		}
 	}
 
-	if sceneSpec, sceneTarget, matchedScene := app.MatchSceneTarget(snap.Settings.SceneRoutes, lower, parsedIP, hasIP); matchedScene {
+	if sceneSpec, sceneTarget, matchedScene := policy.MatchSceneTarget(snap.Settings.SceneRoutes, lower, parsedIP, hasIP); matchedScene {
 		res := resolveOutboundSummary(c, snap, sceneTarget, false)
 		return "", tr(c, "命中第 3 层：场景出口分流「") + tr(c, sceneSpec.Name) + "」→ " + res.Text, res.Ink
 	}

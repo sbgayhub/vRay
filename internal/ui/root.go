@@ -11,11 +11,11 @@ import (
 
 	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/data"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/prefs"
 	"github.com/sbgayhub/vray/internal/core/logs"
 )
 
@@ -167,7 +167,7 @@ type Root struct {
 	// settingsF 是设置草稿；checks 是最近一次自检结果；configPreview 是实时配置预览弹窗状态。
 	settingsF     settingsForm
 	configPreview configPreviewState
-	checks        []app.Check
+	checks        []prefs.Check
 
 	// 数据目录选择器只在工作 goroutine 中等待原生对话框，结果通过
 	// dataRootResult 回到主线程，避免视图读取跨线程可变字段。

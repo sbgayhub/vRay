@@ -6,8 +6,10 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/sbgayhub/vray/internal/app"
 	"github.com/xiyaowong/flagicons"
+
+	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
 )
 
 type exitCountryOption struct {
@@ -43,12 +45,12 @@ var exitCountryOptions = []exitCountryOption{
 func availableExitCountries(snap app.Snapshot, currentSelected string) []exitCountryOption {
 	counts := make(map[string]int)
 	for _, p := range snap.Profiles {
-		code := strings.ToUpper(app.EffectiveNodeCountry(p.Name, snap.NodeDetails[p.ID].Country))
+		code := strings.ToUpper(policy.EffectiveNodeCountry(p.Name, snap.NodeDetails[p.ID].Country))
 		if len(code) == 2 && code != "XX" && code != "UN" {
 			counts[code]++
 		}
 	}
-	selectedCode := strings.ToUpper(app.CanonicalCountryCode(currentSelected))
+	selectedCode := strings.ToUpper(policy.CanonicalCountryCode(currentSelected))
 	if len(selectedCode) != 2 || selectedCode == "XX" || selectedCode == "UN" {
 		selectedCode = ""
 	}

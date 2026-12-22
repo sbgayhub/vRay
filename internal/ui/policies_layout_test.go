@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/prefs"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/store"
@@ -36,7 +38,7 @@ func TestPolicyTelemetryNeverBlocksFramesOrSurvivesDisconnect(t *testing.T) {
 	engine := &slowPolicyTelemetry{gate: gate}
 	state := app.NewState(app.Snapshot{
 		Phase: app.PhaseConnected, Since: time.Now(),
-		Settings: app.SettingsView{ActiveGroup: "g"},
+		Settings: prefs.View{ActiveGroup: "g"},
 		Groups:   []store.PolicyGroup{{ID: "g", Name: "Main", Type: "select", Selected: "p1", Members: []string{"p1"}}},
 		Profiles: []app.ProfileView{{ID: "p1", Name: "First", Protocol: "vless"}},
 	})

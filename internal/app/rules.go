@@ -3,6 +3,7 @@ package app
 import (
 	"sort"
 
+	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -27,42 +28,10 @@ func ruleViews(rules []store.Rule) []RuleView {
 			Networks: append([]string(nil), r.Networks...),
 			Outbound: r.Outbound,
 		}
-		if problems := configgen.ValidateRule(toConfigRule(r)); len(problems) > 0 {
+		if problems := configgen.ValidateRule(policy.ConfigRule(r)); len(problems) > 0 {
 			v.Problem = problems[0].Value + "：" + problems[0].Message
 		}
 		out = append(out, v)
-	}
-	return out
-}
-
-// toConfigRule 把已存储规则转换为生成器可编译的形式。
-func toConfigRule(r store.Rule) configgen.Rule {
-	return configgen.Rule{
-		ID: r.ID, Name: r.Name,
-		Domains:  append([]string(nil), r.Domains...),
-		IPs:      append([]string(nil), r.IPs...),
-		Sources:  append([]string(nil), r.Sources...),
-		Ports:    r.Ports,
-		Process:  append([]string(nil), r.Process...),
-		Networks: append([]string(nil), r.Networks...),
-		Outbound: r.Outbound,
-	}
-}
-
-// configRules 按顺序转换所有已启用的存储规则。
-//
-// 禁用的规则会被完全省略：把它放进配置并依赖路由器跳过，会让“已禁用”
-// 成为配置文本并不支持的谎言。
-func configRules(rules []store.Rule) []configgen.Rule {
-	sorted := append([]store.Rule(nil), rules...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Order < sorted[j].Order })
-
-	out := make([]configgen.Rule, 0, len(sorted))
-	for _, r := range sorted {
-		if !r.Enabled {
-			continue
-		}
-		out = append(out, toConfigRule(r))
 	}
 	return out
 }
@@ -91,11 +60,11 @@ func (s *Service) saveRulesLocked(rules []store.Rule) bool {
 	// 语法错误的规则在这里拒绝，而不是等到连接时：那时用户收到的
 	// 消息针对整份配置。
 	for _, r := range rules {
-		if problems := configgen.ValidateRule(toConfigRule(r)); len(problems) > 0 {
+		if problems := configgen.ValidateRule(policy.ConfigRule(r)); len(problems) > 0 {
 			s.setProblem("RULE_INVALID", problems[0].Value+"："+problems[0].Message, nil)
 			return false
 		}
-		if !validOutboundTargetInData(r.Outbound, d) {
+		if !policy.ValidOutboundTarget(r.Outbound, d) {
 			s.setProblem("RULE_INVALID", "规则的出口必须是 direct、proxy、block 或已存在的策略组/节点", nil)
 			return false
 		}

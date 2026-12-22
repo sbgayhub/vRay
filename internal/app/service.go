@@ -6,24 +6,24 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/prefs"
+	"github.com/sbgayhub/vray/internal/app/probe"
+	"github.com/sbgayhub/vray/internal/app/telemetry"
+	"github.com/sbgayhub/vray/internal/app/updates"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/core/apiclient"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/core/effects"
-	"github.com/sbgayhub/vray/internal/core/logs"
-	"github.com/sbgayhub/vray/internal/devnet"
+	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/geo"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/secrets"
-	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -33,19 +33,6 @@ type Engine interface {
 	Start(cfg []byte) error
 	Stop() error
 	Running() bool
-}
-
-// LogSource 是日志页读取的日志缓冲。
-type LogSource interface {
-	// Snapshot 返回持有的日志行，最旧的在前。
-	Snapshot() []logs.Entry
-	// Stamp 返回变更签名（条目数与最新一条），供视图检测内容变化，
-	// 避免每帧复制整个缓冲区。
-	Stamp() (int, logs.Entry)
-	// Clear 清空内存中的日志行；磁盘文件保留。
-	Clear()
-	// Dropped 返回因写入器落后而丢失的行数。
-	Dropped() int64
 }
 
 // Service 是视图调用的对象。所有方法立即返回；工作在 goroutine 中执行，
@@ -70,8 +57,8 @@ type Service struct {
 	downloadEndpoint   string
 	downloadLimits     downloadLimits
 	updateMu           sync.Mutex
-	updateBackend      UpdateBackend
-	updateRelease      *UpdateRelease
+	updateBackend      updates.Backend
+	updateRelease      *updates.Release
 	updateBusy         bool
 	updateRootContext  context.Context
 	updateScheduleOnce sync.Once
@@ -106,8 +93,8 @@ type Service struct {
 	// stats 与 sampler 驱动流量图。stats 在客户端挂载前保持 nil，因此
 	// 没有统计源的连接只显示零流量；sampler 每次连接重建，因为它的
 	// 基线必须在每次内核启动时从零开始。
-	stats   StatsSource
-	sampler *Sampler
+	stats   telemetry.StatsSource
+	sampler *telemetry.Sampler
 	// 只有本服务创建的客户端会随连接关闭。注入的计数源仍归调用方所有。
 	statsClient      *apiclient.Client
 	statsOwnedEngine bool
@@ -119,7 +106,7 @@ type Service struct {
 
 	// prober 测量节点延迟，供列表的测速按钮使用。首次使用时创建，
 	// 因此从不测速的服务不会持有 goroutine。
-	prober *Prober
+	prober *probe.Runner
 
 	// effectsJournal 记录我们对系统所做的变更；需要前为 nil。
 	effectsJournal *effects.Journal
@@ -294,7 +281,7 @@ func (s *Service) Load() error {
 		}
 		sn.Sources = sources
 		sn.Rules = ruleViews(d.Rules)
-		sn.Settings = settingsViewOf(d.Settings)
+		sn.Settings = prefs.FromStore(d.Settings)
 		sn.ConsentRequired = consentRequired
 		sn.Mode = d.Settings.Mode
 		if sn.Phase != PhaseConnected || sn.Active == "" {
@@ -327,165 +314,6 @@ func (s *Service) Toggle() {
 		return
 	}
 	s.Connect("")
-}
-
-// AttachGeo 给服务注入 geo 下载器并发布当前下载状态。启动时调用一次；
-// 测试可跳过。
-func (s *Service) AttachGeo(d *geo.Downloader) {
-	s.mu.Lock()
-	s.geo = d
-	s.mu.Unlock()
-	if d == nil {
-		return
-	}
-	d.PrepareRequest = func(req *http.Request) {
-		stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeGeo)
-	}
-	d.SetProgress(s.onGeoStatus)
-	s.onGeoStatus(d.Status())
-}
-
-// AttachStats 给服务注入计数源，连接后即可启动流量采样。启动时调用一次；
-// 测试可跳过。
-func (s *Service) AttachStats(src StatsSource) {
-	s.mu.Lock()
-	s.stopSamplingLocked()
-	s.closeStatsLocked()
-	s.stats = src
-	s.mu.Unlock()
-}
-
-// startSamplingLocked 为新连接启动流量采样。调用方持有 mu。
-func (s *Service) startSamplingLocked() {
-	if s.stats == nil {
-		return
-	}
-	s.stopSamplingLocked()
-
-	// 只读取代理出站的计数：那才是承载用户流量的隧道。累加所有出站会把
-	// API 自身的回环字节也算作用户流量。
-	names := []string{
-		configgen.Name(configgen.ScopeOutbound, configgen.TagProxy, configgen.DirUplink),
-		configgen.Name(configgen.ScopeOutbound, configgen.TagProxy, configgen.DirDownlink),
-	}
-	source := s.stats
-	id := s.state.Snapshot().Active
-	if len(s.policyCounterNodes) > 0 {
-		names = []string{}
-		for tag := range s.policyCounterNodes {
-			names = append(
-				names,
-				configgen.Name(configgen.ScopeOutbound, tag, configgen.DirUplink),
-				configgen.Name(configgen.ScopeOutbound, tag, configgen.DirDownlink),
-			)
-		}
-		source = &policyCounterSource{StatsSource: s.stats, service: s, nodes: s.policyCounterNodes, last: map[string]int64{}}
-		id = ""
-	}
-	previous := store.Transfer{}
-	s.sampler = NewSampler(source, names, func(t Traffic) {
-		s.recordTraffic(id, &previous, t)
-	})
-	s.sampler.Start(s.sampleInterval())
-}
-
-func (s *Service) sampleInterval() time.Duration {
-	if s.windowHidden.Load() {
-		return SampleHidden
-	}
-	return SampleVisible
-}
-
-// SetWindowVisible 降低后台轮询频率。原生回调立即发布最新可见性；工作
-// goroutine 不会因连接操作阻塞窗口，即使事件合并也会应用最新值。
-func (s *Service) SetWindowVisible(visible bool) {
-	if s.windowHidden.Swap(!visible) == !visible {
-		return
-	}
-	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.sampler != nil {
-			s.sampler.SetInterval(s.sampleInterval())
-		}
-	}()
-}
-
-// stopSamplingLocked 结束采样。调用方持有 mu。
-func (s *Service) stopSamplingLocked() {
-	if s.sampler != nil {
-		s.sampler.Stop()
-		s.sampler = nil
-		if err := s.flushTrafficLocked(); err != nil {
-			slog.Error("写入流量统计失败", "错误", err)
-		}
-	}
-}
-
-func (s *Service) closeStatsLocked() {
-	if s.statsOwnedEngine {
-		s.stats = nil
-		s.statsOwnedEngine = false
-	}
-	if s.statsClient != nil {
-		_ = s.statsClient.Close()
-		if s.stats == s.statsClient {
-			s.stats = nil
-		}
-		s.statsClient = nil
-	}
-}
-
-// EnsureGeo 在文件缺失时启动后台下载。它立即返回：文件到达前应用仍可用。
-func (s *Service) EnsureGeo() {
-	s.mu.Lock()
-	d := s.geo
-	s.mu.Unlock()
-	if d == nil {
-		return
-	}
-	if d.Present() {
-		s.state.Update(func(sn *Snapshot) {
-			sn.GeoReady = true
-			sn.GeoState = "ready"
-			sn.GeoDone, sn.GeoTotal, sn.GeoError = 0, 0, ""
-		})
-		return
-	}
-	d.Start()
-}
-
-// RetryGeo 取消卡住或失败的下载并重新开始。
-func (s *Service) RetryGeo() {
-	s.mu.Lock()
-	d := s.geo
-	s.mu.Unlock()
-	if d == nil {
-		return
-	}
-	d.Cancel()
-	s.state.Update(func(sn *Snapshot) { sn.GeoError = "" })
-	d.Start()
-}
-
-// onGeoStatus 把下载器状态同步到 UI 状态。
-func (s *Service) onGeoStatus(st geo.Status) {
-	s.state.Update(func(sn *Snapshot) {
-		sn.GeoState = st.State
-		sn.GeoDone, sn.GeoTotal = st.Done, st.Total
-		sn.GeoError = geoMessage(st.Err)
-		if st.State == "ready" {
-			sn.GeoReady = true
-		}
-	})
-}
-
-// geoMessage 把下载错误转换为用户可据以行动的文字。
-func geoMessage(err string) string {
-	if err == "" {
-		return ""
-	}
-	return "规则库下载失败，将先使用不带 geoip/geosite 的规则（" + TrimDetail(err) + "）"
 }
 
 // Connect 用指定节点（或当前节点）启动内核。
@@ -650,36 +478,6 @@ func (s *Service) connectLocked(profileID string) error {
 	return nil
 }
 
-// attachRealStatsLocked 优先使用同进程内核的内存计数器直读，仅在显式指定了 API 端口时回退到回环 gRPC 客户端。
-func (s *Service) attachRealStatsLocked() {
-	if s.apiPort == 0 {
-		if inProc, ok := s.engine.(StatsSource); ok {
-			s.stats = inProc
-			s.statsOwnedEngine = true
-			return
-		}
-	}
-	port := s.apiPortLocked()
-	if port <= 0 {
-		return
-	}
-	client := apiclient.New(port)
-	if err := client.Connect(context.Background()); err != nil {
-		slog.Error("连接统计 API 失败", "端口", port, "错误", err)
-		return
-	}
-	s.stats = client
-	s.statsClient = client
-}
-
-// setImport 记录最近一次导入的结果。
-func (s *Service) setImport(added int, problem string) {
-	s.state.Update(func(sn *Snapshot) {
-		sn.ImportAdded = added
-		sn.ImportProblem = problem
-	})
-}
-
 // Disconnect 停止内核并清空计数。
 func (s *Service) Disconnect() {
 	go func() {
@@ -815,212 +613,6 @@ func (s *Service) saveMode(mode string) bool {
 	return s.state.Snapshot().Phase == PhaseConnected
 }
 
-// prepareConfig 设置 Xray 读取数据文件所需的环境。
-//
-// Xray 通过 `xray.location.asset` 环境变量查找 geoip.dat 与 geosite.dat，
-// 因此必须在实例启动前指向数据目录。文件缺失时 geo 规则
-// 只是加载失败，所以配置生成器只在文件存在时才输出这些规则。
-func (s *Service) prepareConfig(cfg []byte) []byte {
-	_ = os.Setenv(assetLocationEnv, s.paths.Root)
-	return cfg
-}
-
-// assetLocationEnv 是 Xray 用于指定数据文件目录的环境变量。
-const assetLocationEnv = "xray.location.asset"
-
-// buildInputWithRules 组装当前节点、设置与路由规则。
-//
-// 规则只在这里进入生成器，因此屏幕上的规则就是配置里的规则，反之亦然。
-func (s *Service) buildInputWithRules(
-	active store.Profile,
-	secret string,
-	set store.Settings,
-	rules []store.Rule,
-) configgen.Input {
-	return s.buildInputWithRulesWithPortAlloc(active, secret, set, rules, true)
-}
-
-// buildInputWithRulesWithPortAlloc 组装生成输入；allocatePorts 为 false 时不调用
-// apiPortLocked 分配端口或产生套接字副作用（用于纯只读配置预览）。
-func (s *Service) buildInputWithRulesWithPortAlloc(
-	active store.Profile,
-	secret string,
-	set store.Settings,
-	rules []store.Rule,
-	allocatePorts bool,
-) configgen.Input {
-	compiledRules := configRules(rules)
-	if sceneRules := CompileSceneRules(set.SceneRoutes); len(sceneRules) > 0 {
-		compiledRules = append(compiledRules, sceneRules...)
-	}
-	in := configgen.Input{
-		Active: outboundOf(active, secret),
-		Mode:   configgen.Mode(set.Mode),
-		Rules:  compiledRules,
-		Settings: configgen.Settings{
-			Mode:                 configgen.Mode(set.Mode),
-			TunName:              defaultTunName(),
-			TunGateway:           []string{"172.19.0.1/30", "fc00::1/126"},
-			TunOutboundInterface: "auto",
-			RoutingMode:          set.RoutingMode,
-			MixedPort:            set.MixedPort,
-			AllowLAN:             set.AllowLAN,
-			LANAuth:              set.LANAuth,
-			LANUser:              set.LANUser,
-			LogLevel:             set.LogLevel,
-			ProbeURL:             set.ProbeURL,
-			// 只有 geo 数据文件存在时才生成 geo 规则；否则构建会报告
-			// 警告并使用字面范围。
-			GeoReady: s.paths.HasGeoData(),
-		},
-	}
-	if set.LANPassRef != "" && s.secrets != nil {
-		if raw, err := s.secrets.Get(set.LANPassRef); err == nil {
-			in.Settings.LANPass = string(raw)
-		}
-	}
-	in.Settings.DNSServers = defaultDNS()
-	if set.Tun != nil {
-		tun := set.EffectiveTun()
-		in.Settings.TunMTU = tun.MTU
-		in.Settings.TunOutboundInterface = tun.OutInterface
-		in.Settings.TunAutoDNSToGateway = tun.AutoDNS
-		switch tun.RouteTable {
-		case "ipv4-only":
-			in.Settings.TunRoutingTable = []string{"0.0.0.0/0"}
-		case "custom":
-			in.Settings.TunRoutingTable = []string{"off"}
-		default:
-			in.Settings.TunRoutingTable = nil
-		}
-		if tun.WFPBlockLeak {
-			in.Settings.TunWFPBlockLeak = []string{"allexceptlan"}
-		}
-	}
-	if set.Stealth != nil {
-		applyStealthToConfiggen(set.EffectiveStealth(), &in.Settings)
-	}
-	if set.DNS != nil {
-		dnsCfg := set.EffectiveDNS()
-		in.Settings.DomainStrategy = dnsCfg.DomainStrategy
-		in.Settings.DNSQueryStrategy = dnsCfg.QueryStrategy
-		in.Settings.DNSEnableParallelQuery = dnsCfg.EnableParallelQuery
-		in.Settings.DNSServeStale = dnsCfg.ServeStale
-		in.Settings.DNSExpectCNIPs = dnsCfg.ExpectIPs
-		in.Settings.FakeDNS = dnsCfg.Mode == "fakedns"
-		if dnsCfg.Mode != "remote" {
-			in.Settings.DomesticDNS = strings.TrimSpace(dnsCfg.DomesticDNS)
-		}
-		if remote := strings.TrimSpace(dnsCfg.RemoteDNS); remote != "" {
-			var servers []string
-			for _, part := range strings.Split(remote, ",") {
-				if p := strings.TrimSpace(part); p != "" {
-					servers = append(servers, p)
-				}
-			}
-			if len(servers) > 0 {
-				in.Settings.DNSServers = servers
-			}
-		}
-		if len(dnsCfg.Hosts) > 0 {
-			hosts := make(map[string]string, len(dnsCfg.Hosts))
-			for _, h := range dnsCfg.Hosts {
-				dom := strings.TrimSpace(h.Domain)
-				ip := strings.TrimSpace(h.IP)
-				if dom != "" && ip != "" {
-					hosts[dom] = ip
-				}
-			}
-			if len(hosts) > 0 {
-				in.Settings.DNSHosts = hosts
-			}
-		}
-		in.Settings.SniffRouteOnly = dnsCfg.RouteOnly
-		if len(dnsCfg.SniffExcluded) > 0 {
-			in.Settings.SniffExcluded = append([]string(nil), dnsCfg.SniffExcluded...)
-		}
-		in.Settings.BlockQUIC = dnsCfg.BlockQUIC
-		if dnsCfg.MuxEnabled || dnsCfg.XUDPEnabled {
-			mux := &configgen.Mux{Enabled: true}
-			if dnsCfg.MuxEnabled {
-				mux.Concurrency = dnsCfg.MuxConcurrency
-			}
-			if dnsCfg.XUDPEnabled {
-				mux.XUDP = dnsCfg.XUDPConcurrency
-				mux.UDP443 = dnsCfg.XUDPProxyUDP443
-			}
-			in.Settings.DefaultMux = mux
-		}
-		in.Settings.TCPFastOpen = dnsCfg.TCPFastOpen
-		in.Settings.TCPMPTCP = dnsCfg.TCPMPTCP
-		in.Settings.HappyEyeballs = dnsCfg.HappyEyeballs
-	}
-	// 同进程引擎支持直接从内存读取流量统计时，不再默认开启无鉴权的本地 API 监听与未使用的本地 DNS 端口。
-	if s.apiPort > 0 {
-		in.Settings.APIPort = s.apiPort
-	} else if allocatePorts {
-		if _, inProc := s.engine.(StatsSource); !inProc {
-			in.Settings.APIPort = s.apiPortLocked()
-		}
-	}
-	if s.dnsPort > 0 {
-		in.Settings.DNSPort = s.dnsPort
-	}
-	if set.DevNet != nil && set.DevNet.Enabled {
-		customNICs := devnet.CustomInterfacesFromExtras(set.DevNet.Extras)
-		plan := devnet.Compile(*set.DevNet, devnet.ProbeLocal(customNICs...))
-		if len(plan.XrayDomains) > 0 || len(plan.XrayIPs) > 0 {
-			splits := make([]configgen.DevNetSplitDNS, 0, len(plan.SplitDNS))
-			for _, sp := range plan.SplitDNS {
-				splits = append(splits, configgen.DevNetSplitDNS{Server: sp.Server, Domains: sp.Domains})
-			}
-			in.DevNet = &configgen.DevNetOverlay{
-				Domains:  plan.XrayDomains,
-				IPs:      plan.XrayIPs,
-				LocalDNS: plan.LocalDNSDomain,
-				SplitDNS: splits,
-			}
-		}
-	}
-	return in
-}
-
-// ProbeDevNet 返回本机实时探测到的异地组网、容器网桥与企业 VPN 接口。
-func (s *Service) ProbeDevNet() []devnet.DetectedNetwork {
-	snap := s.state.Snapshot()
-	customNICs := devnet.CustomInterfacesFromExtras(snap.Settings.DevNet.Extras)
-	return devnet.ProbeLocal(customNICs...)
-}
-
-// DevNetEnvSnippet 生成包含当前混合端口与开发者放行 NO_PROXY 的终端环境变量命令。
-func (s *Service) DevNetEnvSnippet(shell string) string {
-	snap := s.state.Snapshot()
-	customNICs := devnet.CustomInterfacesFromExtras(snap.Settings.DevNet.Extras)
-	plan := devnet.Compile(snap.Settings.DevNet, devnet.ProbeLocal(customNICs...))
-	port := snap.Settings.MixedPort
-	if port <= 0 {
-		port = 2080
-	}
-	return devnet.EnvSnippet(shell, "127.0.0.1", port, plan)
-}
-func defaultTunName() string { return "utun7" }
-
-// dnsPortLocked 为本地 DNS 入站返回一个空闲端口。
-func (s *Service) dnsPortLocked() int {
-	if s.dnsPort != 0 {
-		return s.dnsPort
-	}
-	if p, err := freePortNumber(); err == nil {
-		s.dnsPort = p
-	}
-	return s.dnsPort
-}
-
-// defaultDNS 是用户选择之前使用的上游列表。
-func defaultDNS() []string {
-	return []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
-}
-
 // fail 在状态中记录一个问题。
 func (s *Service) fail(code, message string, cause error) {
 	p := &Problem{Code: code, Message: message}
@@ -1050,253 +642,14 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// SetAPIPort 固定 API 入站端口。应用启动时设置空闲端口；测试可设置自己的端口。
-func (s *Service) SetAPIPort(port int) {
-	s.mu.Lock()
-	s.apiPort = port
-	s.mu.Unlock()
-}
-
-// apiPortLocked 返回 API 端口，首次调用时选一个空闲端口。
-func (s *Service) apiPortLocked() int {
-	if s.apiPort != 0 {
-		return s.apiPort
-	}
-	if p, err := freePortNumber(); err == nil {
-		s.apiPort = p
-	}
-	return s.apiPort
-}
-
-// freePortNumber 向操作系统申请一个未使用的 TCP 端口。
-func freePortNumber() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port, nil
-}
-
-// TrimDetail 把错误文本压缩成 UI 可用的一行短文本。
-func TrimDetail(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
-}
-
 var _ Engine = (*xcore.Engine)(nil)
-
-// Prober 返回延迟探测器，首次使用时创建。
-//
-// 视图通过它读取结果，自己从不拨号，因为一帧绝不能阻塞。
-// 重绘通过与状态相同的回调请求，因此结果落地后会在下一帧出现。
-func (s *Service) Prober() *Prober {
-	s.viewMu.Lock()
-	defer s.viewMu.Unlock()
-	if s.prober == nil {
-		s.prober = NewProber()
-		s.prober.SetOnChange(s.state.notifier())
-		s.prober.SetOnHistory(s.persistLatencyHistory)
-		s.prober.HTTPClientForNode = func(ctx context.Context, prof store.Profile) (*http.Client, func(), error) {
-			return s.clientForNode(ctx, viewOf(prof))
-		}
-	}
-	return s.prober
-}
-
-func (s *Service) persistLatencyHistory(history map[string][]int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.store.Load()
-	if err != nil {
-		return
-	}
-	if d.LatencyHistory == nil {
-		d.LatencyHistory = make(map[string][]int64, len(history))
-	}
-	for id, samples := range history {
-		if len(samples) > 0 {
-			d.LatencyHistory[id] = append([]int64(nil), samples...)
-		}
-	}
-	_ = s.store.Save(d)
-}
-
-// LatencyHistory 返回全部节点最近最多 12 次延迟测试样本。
-func (s *Service) LatencyHistory() map[string][]int64 {
-	s.viewMu.RLock()
-	p := s.prober
-	s.viewMu.RUnlock()
-	if p == nil {
-		return nil
-	}
-	return p.History()
-}
-
-// LatencyHistoryOf 返回单个节点最近最多 12 次延迟测试样本。
-func (s *Service) LatencyHistoryOf(id string) []int64 {
-	s.viewMu.RLock()
-	p := s.prober
-	s.viewMu.RUnlock()
-	if p == nil {
-		return nil
-	}
-	return p.HistoryOf(id)
-}
-
-// proberForSettings 把用户配置应用到探测器。设置在每次启动测试时读取，
-// 因此保存后无需重启应用，也不会影响正在进行的上一轮测试。
-func (s *Service) proberForSettings(set store.Settings) *Prober {
-	timeoutMS := set.LatencyTimeoutMS
-	if timeoutMS < LatencyTimeoutMSMin || timeoutMS > LatencyTimeoutMSMax {
-		timeoutMS = store.DefaultSettings().LatencyTimeoutMS
-	}
-	prober := s.Prober()
-	prober.SetLimits(set.LatencyConcurrency, time.Duration(timeoutMS)*time.Millisecond)
-	prober.SetStealth(set.EffectiveStealth())
-	prober.SetProbeURL(set.ProbeURL)
-	return prober
-}
-
-// TestAll 探测所有已存储节点。
-//
-// 列表在返回前读取，因此紧接着等待本次运行的调用方（或测试）不会与
-// 存储读取竞争而找不到运行记录。存储读取很廉价且已被上次 Load 缓存；
-// 真正必须离开调用线程的是探测本身。
-func (s *Service) TestAll() {
-	d, err := s.store.Load()
-	if err != nil {
-		s.setProblem("STORE_ERROR", "读取配置失败", err)
-		return
-	}
-	s.proberForSettings(d.Settings).Start(d.Profiles)
-}
-
-// CancelTest 停止测速运行。
-func (s *Service) CancelTest() {
-	s.viewMu.RLock()
-	p := s.prober
-	s.viewMu.RUnlock()
-	if p != nil {
-		p.Cancel()
-	}
-}
-
-// Latencies 返回每个节点的探测结果，供列表绘制。
-func (s *Service) Latencies() map[string]Latency {
-	s.viewMu.RLock()
-	p := s.prober
-	s.viewMu.RUnlock()
-	if p == nil {
-		return nil
-	}
-	return p.Results()
-}
-
-// Testing 返回是否有测速正在运行。
-func (s *Service) Testing() bool {
-	s.viewMu.RLock()
-	p := s.prober
-	s.viewMu.RUnlock()
-	return p != nil && p.Running()
-}
-
-// Profile 按 ID 返回已存储节点，供需要列表未包含字段的视图使用
-// （编辑对话框读取 RawOutbound 以校验节点）。
-//
-// 这是存储读取，只适合点击时调用，绝不能用于每帧绘制：列表本身从
-// Snapshot 取数。
-func (s *Service) Profile(id string) (store.Profile, bool) {
-	p, err := s.store.GetProfile(id)
-	if err != nil {
-		return store.Profile{}, false
-	}
-	return p, true
-}
 
 // setProblem 记录问题但不改变连接阶段：这些操作发生时内核可能正在运行，
 // 切到 Failed 会错误地暗示隧道已断开。
 func (s *Service) setProblem(code, message string, cause error) {
 	p := &Problem{Code: code, Message: message}
 	if cause != nil {
-		p.Detail = TrimDetail(cause.Error())
+		p.Detail = diag.TrimDetail(cause.Error())
 	}
 	s.state.Update(func(sn *Snapshot) { sn.Problem = p })
-}
-
-// AttachLogs 给服务注入日志页读取的日志缓冲。
-func (s *Service) AttachLogs(l LogSource) {
-	s.viewMu.Lock()
-	s.logs = l
-	s.viewMu.Unlock()
-	s.configureLogLevel(s.state.Snapshot().Settings.LogLevel)
-}
-
-// Xray 启动时会替换自己的日志器；因此收集器持有采集阈值，
-// 包括内核运行期间的修改。
-func (s *Service) configureLogLevel(value string) {
-	if value == "" {
-		value = "warning"
-	}
-	s.viewMu.RLock()
-	defer s.viewMu.RUnlock()
-	if configurable, ok := s.logs.(interface{ SetLevel(logs.Level) }); ok {
-		configurable.SetLevel(logs.ParseLevel(value))
-	}
-}
-
-func (s *Service) configureProcessTracking(enabled bool) {
-	if tracker, ok := s.engine.(interface{ SetTrackProcesses(bool) }); ok {
-		tracker.SetTrackProcesses(enabled)
-	}
-}
-
-// Logs 返回内存中的日志行，最旧的在前。它从不在内核上阻塞：
-// 缓冲由独立 goroutine 填充。
-func (s *Service) Logs() []logs.Entry {
-	s.viewMu.RLock()
-	l := s.logs
-	s.viewMu.RUnlock()
-	if l == nil {
-		return nil
-	}
-	return l.Snapshot()
-}
-
-// LogStamp 返回内存日志的变更签名，不复制缓冲区。
-func (s *Service) LogStamp() (int, logs.Entry) {
-	s.viewMu.RLock()
-	l := s.logs
-	s.viewMu.RUnlock()
-	if l == nil {
-		return 0, logs.Entry{}
-	}
-	return l.Stamp()
-}
-
-// ClearLogs 清空内存中的日志行。磁盘文件保留：它才是事件记录。
-func (s *Service) ClearLogs() {
-	s.viewMu.RLock()
-	l := s.logs
-	s.viewMu.RUnlock()
-	if l != nil {
-		l.Clear()
-	}
-}
-
-// DroppedLogs 返回因写入器落后而丢失的行数，让日志页能说明视图不完整，
-// 而不是假装完整。
-func (s *Service) DroppedLogs() int64 {
-	s.viewMu.RLock()
-	l := s.logs
-	s.viewMu.RUnlock()
-	if l == nil {
-		return 0
-	}
-	return l.Dropped()
 }

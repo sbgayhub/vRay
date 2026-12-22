@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/prefs"
+	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -202,13 +204,13 @@ func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, 
 	}
 	stealth.ApplyHTTPHeaders(request, s.effectiveStealthConfig(), stealth.ScopeSpeed)
 	if request.Header.Get("User-Agent") == "" {
-		request.Header.Set("User-Agent", subscriptionUserAgent)
+		request.Header.Set("User-Agent", prefs.UserAgent)
 	}
 	request.Header.Set("Accept-Encoding", "identity")
 	request.Header.Set("Cache-Control", "no-cache")
 	response, err := copyClient.Do(request)
 	if err != nil {
-		return result, withErrorDetail("无法通过此节点下载测速文件", err)
+		return result, diag.WithErrorDetail("无法通过此节点下载测速文件", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -227,7 +229,7 @@ func (s *Service) measureNodeDownload(ctx context.Context, profile ProfileView, 
 	timer.Stop()
 	result.Bytes, result.Duration = writer.bytes, time.Since(start)
 	if readError != nil && !durationReached.Load() {
-		return result, withErrorDetail("下载测速中断", readError)
+		return result, diag.WithErrorDetail("下载测速中断", readError)
 	}
 	if result.Bytes <= 0 || result.Duration <= 0 {
 		return result, fmt.Errorf("未收到可测量的下载数据")

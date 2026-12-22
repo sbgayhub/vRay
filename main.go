@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/updates"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/core/logs"
 	"github.com/sbgayhub/vray/internal/geo"
@@ -26,11 +27,8 @@ import (
 	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/sysproxy"
 	vui "github.com/sbgayhub/vray/internal/ui"
-	"github.com/sbgayhub/vray/resources"
-
-	// 应用自身消息的生成目录。导入它们即声明应用支持的语言，
-	// 这既是 `mygo build` 的要求，也是翻译串能在运行时被找到的前提。
 	_ "github.com/sbgayhub/vray/locales"
+	"github.com/sbgayhub/vray/resources"
 )
 
 func main() {
@@ -137,7 +135,7 @@ func main() {
 	root := vui.NewRoot(svc)
 	background, cancelBackground := context.WithCancel(context.Background())
 	defer cancelBackground()
-	svc.AttachUpdateBackend(app.NewMyGOUpdateBackend())
+	svc.AttachUpdateBackend(updates.NewMyGO())
 	svc.SetPostConsentStart(func() {
 		// 首次 Load 发生在同意之前，以便先展示设置与本地数据；现在
 		// 重新加载，才会启动 DNS 解析与各网络后台任务。

@@ -4,28 +4,9 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/sbgayhub/vray/internal/app/updates"
 )
-
-// ErrUpdateUnavailable 表示当前构建或安装位置无法安全地自我替换。
-var ErrUpdateUnavailable = errors.New("应用更新不可用")
-
-// UpdateRelease 是一个已签名版本在应用层的视图。handle 属于后端，
-// 永远不会进入 Snapshot。
-type UpdateRelease struct {
-	Version string
-	Notes   string
-	Date    time.Time
-	handle  any
-}
-
-// UpdateBackend 由 MyGO 的签名更新器实现。保持接口精简，测试无需联网
-// 即可验证调度、错误与进度。
-type UpdateBackend interface {
-	Enabled() bool
-	Check(context.Context) (*UpdateRelease, error)
-	Install(context.Context, *UpdateRelease, func(downloaded, total int64)) error
-	Relaunch()
-}
 
 // UpdateView 可以安全地复制进 UI 快照。
 type UpdateView struct {
@@ -44,7 +25,7 @@ type UpdateView struct {
 }
 
 // AttachUpdateBackend 在应用启动后接入签名更新器。
-func (s *Service) AttachUpdateBackend(backend UpdateBackend) {
+func (s *Service) AttachUpdateBackend(backend updates.Backend) {
 	enabled := backend != nil && backend.Enabled()
 	s.updateMu.Lock()
 	s.updateBackend = backend
@@ -115,7 +96,7 @@ func (s *Service) CheckForUpdates() {
 			switch {
 			case err != nil:
 				sn.Update.Error = updateErrorText(err)
-				if errors.Is(err, ErrUpdateUnavailable) {
+				if errors.Is(err, updates.ErrUnavailable) {
 					sn.Update.Enabled = false
 				}
 			case release == nil:
@@ -248,7 +229,7 @@ func (s *Service) runScheduledUpdate(now time.Time) {
 
 func updateErrorText(err error) string {
 	switch {
-	case errors.Is(err, ErrUpdateUnavailable):
+	case errors.Is(err, updates.ErrUnavailable):
 		return "当前构建或安装位置不支持自动更新"
 	case errors.Is(err, context.Canceled):
 		return "更新操作已取消"

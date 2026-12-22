@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -74,7 +75,7 @@ func TestDashboardNodeProbeTargetsOnlySelectedNode(t *testing.T) {
 		t.Fatal("probe did not start")
 	}
 	p.Wait()
-	if results := svc.Latencies(); len(results) != 1 || results["second"].State != LatencyOK {
+	if results := svc.Latencies(); len(results) != 1 || results["second"].State != probe.OK {
 		t.Fatalf("wrong results: %+v", results)
 	}
 }

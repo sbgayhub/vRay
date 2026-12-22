@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/updates"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -30,8 +31,8 @@ func newUnconsentedService(t *testing.T) (*Service, *FakeEngine) {
 }
 
 type fakeUpdateBackend struct {
-	check      func(context.Context) (*UpdateRelease, error)
-	install    func(context.Context, *UpdateRelease, func(int64, int64)) error
+	check      func(context.Context) (*updates.Release, error)
+	install    func(context.Context, *updates.Release, func(int64, int64)) error
 	checkCalls atomic.Int32
 	installLog atomic.Int32
 	relaunches atomic.Int32
@@ -40,7 +41,7 @@ type fakeUpdateBackend struct {
 
 func (f *fakeUpdateBackend) Enabled() bool { return f.enabled }
 
-func (f *fakeUpdateBackend) Check(ctx context.Context) (*UpdateRelease, error) {
+func (f *fakeUpdateBackend) Check(ctx context.Context) (*updates.Release, error) {
 	f.checkCalls.Add(1)
 	if f.check != nil {
 		return f.check(ctx)
@@ -48,7 +49,7 @@ func (f *fakeUpdateBackend) Check(ctx context.Context) (*UpdateRelease, error) {
 	return nil, nil
 }
 
-func (f *fakeUpdateBackend) Install(ctx context.Context, release *UpdateRelease, progress func(int64, int64)) error {
+func (f *fakeUpdateBackend) Install(ctx context.Context, release *updates.Release, progress func(int64, int64)) error {
 	f.installLog.Add(1)
 	if f.install != nil {
 		return f.install(ctx, release, progress)
@@ -129,10 +130,10 @@ func TestUpdateChecksWaitForAgreementAndCoalesce(t *testing.T) {
 	release := make(chan struct{})
 	backend := &fakeUpdateBackend{
 		enabled: true,
-		check: func(context.Context) (*UpdateRelease, error) {
+		check: func(context.Context) (*updates.Release, error) {
 			entered <- struct{}{}
 			<-release
-			return &UpdateRelease{Version: "0.3.0", Notes: "Release notes", Date: time.Now()}, nil
+			return &updates.Release{Version: "0.3.0", Notes: "Release notes", Date: time.Now()}, nil
 		},
 	}
 	svc.AttachUpdateBackend(backend)
@@ -201,10 +202,10 @@ func TestUpdateInstallPublishesProgressAndCanRelaunch(t *testing.T) {
 	svc, _ := newTestService(t)
 	backend := &fakeUpdateBackend{
 		enabled: true,
-		check: func(context.Context) (*UpdateRelease, error) {
-			return &UpdateRelease{Version: "0.3.0"}, nil
+		check: func(context.Context) (*updates.Release, error) {
+			return &updates.Release{Version: "0.3.0"}, nil
 		},
-		install: func(_ context.Context, release *UpdateRelease, progress func(int64, int64)) error {
+		install: func(_ context.Context, release *updates.Release, progress func(int64, int64)) error {
 			if release == nil || release.Version != "0.3.0" {
 				return errors.New("wrong release")
 			}

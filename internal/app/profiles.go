@@ -1,77 +1,28 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/profiles"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/qr"
 	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/suburl"
 )
 
-// ProfileEdit 是节点可编辑的部分，由编辑对话框收集。
-type ProfileEdit struct {
-	ID       string
-	Name     string
-	Address  string
-	Port     int
-	Favorite bool
-
-	// UpdateAdvanced 为 true 时将下方抗审查与链式跳板字段无损更新到 RawOutbound。
-	UpdateAdvanced       bool
-	DialerProxy          string
-	FinalMask            string
-	FinalMaskParam       string
-	FragmentMode         string
-	Mldsa65Verify        string
-	PinnedPeerCertSHA256 string
-	ECHConfigList        string
-}
-
-// EditProblem 是一个无法保存的字段，以用户需要修复的控件为键。对话框把
-// 消息渲染在该控件下方并禁用保存，从而在进入存储前拦截坏节点。
-type EditProblem struct {
-	Field   string // 字段：name | address | port | publicKey
-	Message string
-}
-
-// EditProblems 返回编辑内容相对已存储节点的全部问题。空结果表示可以保存。
-//
-// 公钥不可编辑：它来自分享链接并保存在出站配置中。缺少公钥的 REALITY
-// 节点根本无法连接，因此对话框没有有用的补救办法；诚实的做法是拒绝
-// 保存并说明原因，而不是存下一个稍后以 TLS 错误失败的节点。
-func EditProblems(e ProfileEdit, stored store.Profile) []EditProblem {
-	var out []EditProblem
-	if strings.TrimSpace(e.Name) == "" {
-		out = append(out, EditProblem{"name", "名称不能为空"})
-	}
-	if strings.TrimSpace(e.Address) == "" {
-		out = append(out, EditProblem{"address", "地址不能为空"})
-	}
-	if e.Port <= 0 || e.Port > 65535 {
-		out = append(out, EditProblem{"port", "端口需在 1–65535 之间"})
-	}
-	if strings.EqualFold(string(stored.Protocol), "vless") {
-		var o configgen.Outbound
-		if len(stored.RawOutbound) > 0 {
-			_ = json.Unmarshal(stored.RawOutbound, &o)
-		}
-		if o.Security == "reality" && strings.TrimSpace(o.PublicKey) == "" {
-			out = append(out, EditProblem{"publicKey", "REALITY 节点缺少公钥（pbk），无法连接"})
-		}
-	}
-	return out
-}
-
 // SaveProfile 把节点可编辑字段写回存储。
 //
 // 只改动这些字段：节点的协议、凭据和出站细节来自分享链接或订阅；
 // 用手工表单重写它们，正是把可用节点变成坏节点的方式。
-func (s *Service) SaveProfile(e ProfileEdit) {
+func (s *Service) SaveProfile(e profiles.Edit) {
 	go func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -170,7 +121,7 @@ func (s *Service) ShareLink(profileID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("无法读取节点凭据：%w", err)
 	}
-	link, err := suburl.EncodeOutbound(outboundOf(p, secret))
+	link, err := suburl.EncodeOutbound(profiles.Outbound(p, secret))
 	if err != nil {
 		return "", fmt.Errorf("生成分享链接失败：%w", err)
 	}
@@ -331,7 +282,7 @@ func (s *Service) ProfileShareLink(id string) <-chan string {
 			s.setProblem("SECRET_ERROR", "无法读取节点凭据", err)
 			return
 		}
-		link, err := suburl.EncodeOutbound(outboundOf(p, secret))
+		link, err := suburl.EncodeOutbound(profiles.Outbound(p, secret))
 		if err != nil {
 			s.setProblem("SHARE_ERROR", err.Error(), nil)
 			return
@@ -399,5 +350,105 @@ func (s *Service) DeleteProfiles(ids []string) {
 		if err := s.Load(); err != nil {
 			s.setProblem("STORE_ERROR", "读取配置失败", err)
 		}
+	}()
+}
+
+// Profile 按 ID 返回已存储节点，供需要列表未包含字段的视图使用
+// （编辑对话框读取 RawOutbound 以校验节点）。
+//
+// 这是存储读取，只适合点击时调用，绝不能用于每帧绘制：列表本身从
+// Snapshot 取数。
+func (s *Service) Profile(id string) (store.Profile, bool) {
+	p, err := s.store.GetProfile(id)
+	if err != nil {
+		return store.Profile{}, false
+	}
+	return p, true
+}
+
+// UseProfile 让详情面板的连接操作干净地切换节点。
+func (s *Service) UseProfile(id string) {
+	go func() {
+		<-s.SetActive(id)
+		if s.state.Snapshot().Phase == PhaseConnected {
+			s.Disconnect()
+			waitFor(s.state, PhaseIdle, 5*time.Second)
+			if s.state.Snapshot().Phase != PhaseIdle {
+				return
+			}
+		}
+		s.Connect(id)
+	}()
+}
+
+// 在有界池中解析服务器地址。外部 IP 元数据只在请求时单独查询；
+// DNS 名称永远不会发送给该服务商。
+func (s *Service) resolveProfiles(profiles []ProfileView) {
+	s.viewMu.Lock()
+	if s.dnsCancel != nil {
+		s.dnsCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.dnsCancel = cancel
+	if s.addresses == nil {
+		s.addresses = make(map[string]string)
+	}
+	s.viewMu.Unlock()
+	go func() {
+		defer cancel()
+		jobs := make(chan ProfileView)
+		var workers sync.WaitGroup
+		for range min(6, len(profiles)) {
+			workers.Go(func() {
+				for profile := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					ip := profile.IP
+					if ip == "" {
+						if parsed, err := netip.ParseAddr(profile.Address); err == nil {
+							ip = parsed.String()
+						} else {
+							lookup, stop := context.WithTimeout(ctx, 5*time.Second)
+							addresses, err := net.DefaultResolver.LookupNetIP(lookup, "ip", profile.Address)
+							stop()
+							if err != nil {
+								continue
+							}
+							for _, address := range addresses {
+								ip = address.Unmap().String()
+								if address.Is4() {
+									break
+								}
+							}
+						}
+					}
+					if ip == "" || ctx.Err() != nil {
+						continue
+					}
+					s.viewMu.Lock()
+					s.addresses[profile.Address] = ip
+					s.viewMu.Unlock()
+					s.state.Update(func(sn *Snapshot) {
+						for i := range sn.Profiles {
+							if sn.Profiles[i].ID == profile.ID && sn.Profiles[i].Address == profile.Address {
+								sn.Profiles[i].IP = ip
+								break
+							}
+						}
+					})
+				}
+			})
+		}
+	send:
+		for _, profile := range profiles {
+			select {
+			case <-ctx.Done():
+				break send
+			case jobs <- profile:
+			}
+		}
+		close(jobs)
+		workers.Wait()
 	}()
 }

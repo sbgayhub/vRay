@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/telemetry"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/core/apiclient"
 	"github.com/sbgayhub/vray/internal/core/configgen"
@@ -65,7 +66,7 @@ func TestDisconnectClosesOwnedStatsClient(t *testing.T) {
 func TestBackgroundSamplingKeepsTotals(t *testing.T) {
 	stats := newFakeStats()
 	observed := &collector{}
-	sampler := NewSampler(stats, []string{downName}, observed.report)
+	sampler := telemetry.NewSampler(stats, []string{downName}, observed.report)
 	sampler.Start(time.Hour)
 	defer sampler.Stop()
 	deadline := time.Now().Add(time.Second)

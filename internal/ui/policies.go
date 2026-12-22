@@ -7,7 +7,10 @@ import (
 
 	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -289,7 +292,7 @@ func (r *Root) policyDetail(
 	snap app.Snapshot,
 	index policyIndex,
 	g store.PolicyGroup,
-	latencies map[string]app.Latency,
+	latencies map[string]probe.Latency,
 ) {
 	t := c.Theme()
 	_, windowHeight := c.Size()
@@ -412,7 +415,7 @@ func (r *Root) policyDetail(
 					}
 					countryOpts := availableExitCountries(snap, g.ExitCountry)
 					for _, opt := range countryOpts {
-						chosen := app.MatchExitCountry(g.ExitCountry, opt.Code)
+						chosen := policy.MatchExitCountry(g.ExitCountry, opt.Code)
 						bg, border, ink := t.Surface, t.Border, t.TextMuted
 						if chosen {
 							bg, border, ink = t.Accent.Alpha(0.14), t.Accent, accentForeground(t)
@@ -605,7 +608,7 @@ func (r *Root) policyMemberRow(
 	g store.PolicyGroup,
 	pool []string,
 	id string,
-	latencies map[string]app.Latency,
+	latencies map[string]probe.Latency,
 ) {
 	t := c.Theme()
 	p, isNode := index.nodes[id]
@@ -737,7 +740,7 @@ func (r *Root) openPolicyNode(id string) {
 	r.svc.InspectSelectedNode(id)
 }
 
-func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[string]app.Latency) {
+func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[string]probe.Latency) {
 	t := c.Theme()
 	value, ink := tr(c, "未检测"), t.TextMuted
 	if health, ok := r.groups.health[id]; ok {
@@ -748,13 +751,13 @@ func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[strin
 	} else {
 		result := latencies[id]
 		switch result.State {
-		case app.LatencyOK:
+		case probe.OK:
 			value, ink = fmt.Sprintf("%d ms", result.MS), t.Success
-		case app.LatencyPending:
+		case probe.Pending:
 			value = tr(c, "检测中…")
-		case app.LatencyFailed:
+		case probe.Failed:
 			value = tr(c, "连接失败")
-		case app.LatencySkipped:
+		case probe.Skipped:
 			value = tr(c, "已取消")
 		}
 	}

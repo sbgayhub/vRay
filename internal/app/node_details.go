@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/prefs"
+	"github.com/sbgayhub/vray/internal/app/profiles"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
@@ -291,46 +293,6 @@ func ipDetailsFromStore(info store.NodeIPInfo) IPDetails {
 	}
 }
 
-var (
-	credentialPairRe = regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])["']?(?:proxy-authorization|authorization|x-api-key|x-auth-token|api[_-]?key|access[_-]?token|token|password|secret|key)["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|digest)\s+)?([^\s"'&;,)}\]]+)`)
-	bearerRe         = regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])\bbearer\s+)([^\s&,;)}\]]+)`)
-)
-
-func redactKnownSecrets(text string, knownSecrets ...string) string {
-	for _, secret := range knownSecrets {
-		if secret == "" {
-			continue
-		}
-		if len(secret) < 3 {
-			text = regexp.MustCompile(`\b`+regexp.QuoteMeta(secret)+`\b`).ReplaceAllString(text, diag.RedactedPassword)
-		} else {
-			text = strings.ReplaceAll(text, secret, diag.RedactedPassword)
-		}
-		if escaped, err := json.Marshal(secret); err == nil && len(escaped) > 2 {
-			if value := string(escaped[1 : len(escaped)-1]); value != secret {
-				text = strings.ReplaceAll(text, value, diag.RedactedPassword)
-			}
-		}
-	}
-	return text
-}
-
-// scrubErrorDetail 清洗、截断错误文本，并擦除显式传入的已知凭据。
-func scrubErrorDetail(text string, knownSecrets ...string) string {
-	text = redactKnownSecrets(text, knownSecrets...)
-	text = credentialPairRe.ReplaceAllString(text, "${1}"+diag.RedactedPassword)
-	text = bearerRe.ReplaceAllString(text, "${1}"+diag.RedactedPassword)
-	return TrimDetail(diag.Scrub(text))
-}
-
-// withErrorDetail 把经过脱敏与截断的具体原因接到中文业务前缀后，供 UI 展示。
-func withErrorDetail(prefix string, err error, knownSecrets ...string) error {
-	if detail := scrubErrorDetail(err.Error(), knownSecrets...); detail != "" {
-		return fmt.Errorf("%s：%s", prefix, detail)
-	}
-	return fmt.Errorf("%s", prefix)
-}
-
 func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails, error) {
 	info := IPDetails{Address: selected.Address, revision: selected.revision}
 	key := os.Getenv("VRAY_IPAPI_KEY")
@@ -360,7 +322,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	}
 	stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeExitIP)
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", subscriptionUserAgent)
+		req.Header.Set("User-Agent", prefs.UserAgent)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client, cleanup, err := s.clientForNode(ctx, selected)
@@ -395,7 +357,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 	}
 	stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeExitIP)
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", subscriptionUserAgent)
+		req.Header.Set("User-Agent", prefs.UserAgent)
 	}
 	return s.fetchIPDetails(client, req, info, true)
 }
@@ -403,7 +365,7 @@ func (s *Service) lookupIP(ctx context.Context, selected ProfileView) (IPDetails
 func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IPDetails, isFallback bool, knownSecrets ...string) (IPDetails, error) {
 	response, err := client.Do(req)
 	if err != nil {
-		return info, withErrorDetail("无法通过此节点查询出口 IP", err, knownSecrets...)
+		return info, diag.WithErrorDetail("无法通过此节点查询出口 IP", err, knownSecrets...)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden {
@@ -424,7 +386,7 @@ func (s *Service) fetchIPDetails(client *http.Client, req *http.Request, info IP
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 128<<10))
 	if err != nil {
-		return info, withErrorDetail("读取 IP 信息失败", err, knownSecrets...)
+		return info, diag.WithErrorDetail("读取 IP 信息失败", err, knownSecrets...)
 	}
 	return decodeIPDetails(raw, info)
 }
@@ -493,4 +455,89 @@ func decodeIPDetails(raw []byte, info IPDetails) (IPDetails, error) {
 	}
 	info.Provider, info.ASN = strings.TrimSpace(info.Provider), strings.TrimSpace(info.ASN)
 	return info, nil
+}
+
+func applyStealthToConfiggen(st store.StealthConfig, dst *configgen.Settings) {
+	dst.DefaultFingerprint = stealth.ResolveUTLS(st)
+	dst.TransportHeaders = stealth.TransportHeadersFor(st, "ws")
+	dst.XHTTPHeaders = stealth.TransportHeadersFor(st, "xhttp")
+	dst.TLSFragment = st.TLSFragment
+	dst.FragMode = st.FragMode
+	dst.FragLen = st.FragLen
+	dst.FragInterval = st.FragInterval
+	if st.ECHEnabled {
+		dst.DefaultECHConfigList = strings.TrimSpace(st.ECHDoH)
+	}
+	dst.UDPNoise = st.UDPNoise
+	dst.NoiseType = st.NoiseType
+	dst.NoisePacket = st.NoisePacket
+}
+
+// clientForNode 总是把请求固定到选中节点，包括其私有凭据与完整传输配置。
+func (s *Service) clientForNode(ctx context.Context, selected ProfileView) (*http.Client, func(), error) {
+	profile, err := s.store.GetProfile(selected.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("无法读取节点配置")
+	}
+	if !profile.UpdatedAt.Equal(selected.revision) {
+		return nil, nil, fmt.Errorf("节点配置已变化，请重试")
+	}
+	secret, err := s.secretOfForOutbound(profile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("无法读取节点凭据，请重新配置节点")
+	}
+	node := profiles.Outbound(profile, secret)
+	knownSecrets := nodeErrorSecrets(node)
+	if s.nodeClient != nil {
+		client, cleanup, err := s.nodeClient(ctx, node)
+		if err != nil {
+			return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", diag.ScrubErrorDetail(err.Error(), knownSecrets...))
+		}
+		return client, cleanup, nil
+	}
+
+	var dialSet configgen.Settings
+	allowStdTLSProbe := true
+	if d, loadErr := s.store.Load(); loadErr == nil {
+		if d.Settings.Stealth != nil {
+			st := d.Settings.EffectiveStealth()
+			applyStealthToConfiggen(st, &dialSet)
+			allowStdTLSProbe = !st.NoStdTLSProbe
+		}
+		dnsCfg := d.Settings.EffectiveDNS()
+		dialSet.TCPFastOpen = dnsCfg.TCPFastOpen
+		dialSet.TCPMPTCP = dnsCfg.TCPMPTCP
+		dialSet.HappyEyeballs = dnsCfg.HappyEyeballs
+	}
+
+	var client *http.Client
+	var cleanup func()
+	if provider, ok := s.engine.(interface {
+		NodeHTTPClientWithSettings(context.Context, configgen.Outbound, configgen.Settings, bool) (*http.Client, func(), error)
+	}); ok {
+		client, cleanup, err = provider.NodeHTTPClientWithSettings(ctx, node, dialSet, allowStdTLSProbe)
+	} else if provider, ok := s.engine.(interface {
+		NodeHTTPClient(context.Context, configgen.Outbound) (*http.Client, func(), error)
+	}); ok {
+		client, cleanup, err = provider.NodeHTTPClient(ctx, node)
+	} else {
+		return nil, nil, fmt.Errorf("当前内核不支持节点网络测试")
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("无法建立节点测试通道：%s", diag.ScrubErrorDetail(err.Error(), knownSecrets...))
+	}
+	return client, cleanup, nil
+}
+
+func nodeErrorSecrets(node configgen.Outbound) []string {
+	values := []string{node.Secret, node.FinalMaskParam, node.PreSharedKey}
+	for key, value := range node.Headers {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "authorization", "proxy-authorization", "cookie", "set-cookie",
+			"x-api-key", "x-auth-token", "api-key", "access-token", "token":
+			values = append(values, value)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	return values
 }

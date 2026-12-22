@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -24,7 +25,7 @@ func (fn probeUITransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return fn(req)
 }
 
-func waitForLatencyState(t *testing.T, svc *app.Service, id string, want app.LatencyState) {
+func waitForLatencyState(t *testing.T, svc *app.Service, id string, want probe.State) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -133,7 +134,7 @@ func TestHysteria2DrawerAllowsProxyLatencyProbeAndShowsStates(t *testing.T) {
 			if err := tr.Click("测延迟"); err != nil {
 				t.Fatal(err)
 			}
-			waitForLatencyState(t, svc, "hy", app.LatencyOK)
+			waitForLatencyState(t, svc, "hy", probe.OK)
 			tr.Frame()
 			if !tr.HasText("ms") {
 				t.Fatal("successful Hysteria2 proxy latency is not shown")
@@ -155,7 +156,7 @@ func TestHysteria2DrawerAllowsProxyLatencyProbeAndShowsStates(t *testing.T) {
 			if err := tr.Click("测延迟"); err != nil {
 				t.Fatal(err)
 			}
-			waitForLatencyState(t, svc, "hy", app.LatencyFailed)
+			waitForLatencyState(t, svc, "hy", probe.Failed)
 			tr.Frame()
 			if !tr.HasText("失败") {
 				t.Fatal("failed Hysteria2 proxy latency is not shown as failed")
@@ -221,7 +222,7 @@ func TestNodesShowsLatency(t *testing.T) {
 	svc.TestAll()
 	svc.Prober().Wait()
 
-	if got := svc.Latencies()["ok"]; got.State != app.LatencyOK {
+	if got := svc.Latencies()["ok"]; got.State != probe.OK {
 		t.Fatalf("probe = %+v, want ok against a live listener", got)
 	}
 
@@ -253,7 +254,7 @@ func TestNodesShowsFailedLatency(t *testing.T) {
 	svc.TestAll()
 	svc.Prober().Wait()
 
-	if got := svc.Latencies()["dead"]; got.State != app.LatencyFailed {
+	if got := svc.Latencies()["dead"]; got.State != probe.Failed {
 		t.Fatalf("probe = %+v, want failed", got)
 	}
 

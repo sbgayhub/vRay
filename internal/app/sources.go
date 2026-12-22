@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/app/prefs"
 	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/suburl"
@@ -79,7 +81,7 @@ func (s *Service) SaveSource(edit SourceEdit) <-chan struct{} {
 		edit.IncludeRegex = strings.TrimSpace(edit.IncludeRegex)
 		edit.ExcludeRegex = strings.TrimSpace(edit.ExcludeRegex)
 		validInterval := edit.IntervalMinutes == 0 || (edit.IntervalMinutes >= 15 && edit.IntervalMinutes <= 10080)
-		if edit.Name == "" || !looksLikeURL(edit.URL) || !validInterval {
+		if edit.Name == "" || !prefs.IsHTTPURL(edit.URL) || !validInterval {
 			s.sourceProblem("请填写名称和有效的 HTTP(S) 地址；更新间隔为 0 或 15–10080 分钟")
 			return
 		}
@@ -266,7 +268,7 @@ func (s *Service) refreshSourceIntent(parent context.Context, id string) <-chan 
 			}
 		})
 		if err := s.refreshSource(parent, id); err != nil {
-			message := TrimDetail(diag.Scrub(err.Error()))
+			message := diag.TrimDetail(diag.Scrub(err.Error()))
 			s.mu.Lock()
 			d, loadErr := s.store.Load()
 			i := sourceIndex(d, id)
@@ -394,7 +396,7 @@ func (s *Service) refreshSource(parent context.Context, id string) error {
 	previousProfiles := d.Profiles
 	d.Profiles = profiles
 	if len(parsed.Groups) > 0 {
-		d.Groups = mergePolicyGroups(d.Groups, parsed.Groups, id, policyNodes)
+		d.Groups = policy.MergeGroups(d.Groups, parsed.Groups, id, policyNodes)
 	}
 	current := &d.Sources[i]
 	current.LastFetchedAt, current.LastError = time.Now(), ""
@@ -490,4 +492,41 @@ func withoutOutboundSecret(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return cleaned
+}
+
+// RunSourceScheduler 只有一个所有者、一个可取消的工作 goroutine 和有界
+// tick。刷新串行执行，长列表不会造成网络扇出。
+func (s *Service) RunSourceScheduler(ctx context.Context) <-chan struct{} {
+	return s.runAsync(func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		attempted := make(map[string]time.Time)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				s.mu.Lock()
+				if s.sampler != nil {
+					_ = s.flushTrafficLocked()
+				}
+				s.mu.Unlock()
+				for _, src := range s.state.Snapshot().Sources {
+					interval := time.Duration(src.IntervalMinutes) * time.Minute
+					if !src.Enabled || src.Updating || interval < 15*time.Minute {
+						continue
+					}
+					if now.Sub(src.LastFetchedAt) < interval || now.Sub(attempted[src.ID]) < interval {
+						continue
+					}
+					attempted[src.ID] = now
+					select {
+					case <-ctx.Done():
+						return
+					case <-s.refreshSourceIntent(ctx, src.ID):
+					}
+				}
+			}
+		}
+	})
 }

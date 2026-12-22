@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/core/logs"
 	"github.com/sbgayhub/vray/internal/diag"
 )
 
@@ -169,4 +170,89 @@ func (s *Service) ExportDiagnosticsAsync() <-chan struct{} {
 		})
 	}()
 	return done
+}
+
+// LogSource 是日志页读取的日志缓冲。
+type LogSource interface {
+	// Snapshot 返回持有的日志行，最旧的在前。
+	Snapshot() []logs.Entry
+	// Stamp 返回变更签名（条目数与最新一条），供视图检测内容变化，
+	// 避免每帧复制整个缓冲区。
+	Stamp() (int, logs.Entry)
+	// Clear 清空内存中的日志行；磁盘文件保留。
+	Clear()
+	// Dropped 返回因写入器落后而丢失的行数。
+	Dropped() int64
+}
+
+// AttachLogs 给服务注入日志页读取的日志缓冲。
+func (s *Service) AttachLogs(l LogSource) {
+	s.viewMu.Lock()
+	s.logs = l
+	s.viewMu.Unlock()
+	s.configureLogLevel(s.state.Snapshot().Settings.LogLevel)
+}
+
+// Xray 启动时会替换自己的日志器；因此收集器持有采集阈值，
+// 包括内核运行期间的修改。
+func (s *Service) configureLogLevel(value string) {
+	if value == "" {
+		value = "warning"
+	}
+	s.viewMu.RLock()
+	defer s.viewMu.RUnlock()
+	if configurable, ok := s.logs.(interface{ SetLevel(logs.Level) }); ok {
+		configurable.SetLevel(logs.ParseLevel(value))
+	}
+}
+
+func (s *Service) configureProcessTracking(enabled bool) {
+	if tracker, ok := s.engine.(interface{ SetTrackProcesses(bool) }); ok {
+		tracker.SetTrackProcesses(enabled)
+	}
+}
+
+// Logs 返回内存中的日志行，最旧的在前。它从不在内核上阻塞：
+// 缓冲由独立 goroutine 填充。
+func (s *Service) Logs() []logs.Entry {
+	s.viewMu.RLock()
+	l := s.logs
+	s.viewMu.RUnlock()
+	if l == nil {
+		return nil
+	}
+	return l.Snapshot()
+}
+
+// LogStamp 返回内存日志的变更签名，不复制缓冲区。
+func (s *Service) LogStamp() (int, logs.Entry) {
+	s.viewMu.RLock()
+	l := s.logs
+	s.viewMu.RUnlock()
+	if l == nil {
+		return 0, logs.Entry{}
+	}
+	return l.Stamp()
+}
+
+// ClearLogs 清空内存中的日志行。磁盘文件保留：它才是事件记录。
+func (s *Service) ClearLogs() {
+	s.viewMu.RLock()
+	l := s.logs
+	s.viewMu.RUnlock()
+	if l != nil {
+		l.Clear()
+	}
+}
+
+// DroppedLogs 返回因写入器落后而丢失的行数，让日志页能说明视图不完整，
+// 而不是假装完整。
+func (s *Service) DroppedLogs() int64 {
+	s.viewMu.RLock()
+	l := s.logs
+	s.viewMu.RUnlock()
+	if l == nil {
+		return 0
+	}
+	return l.Dropped()
 }

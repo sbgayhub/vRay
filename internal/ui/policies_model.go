@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -137,16 +140,16 @@ func effectivePolicyMembers(snap app.Snapshot, g store.PolicyGroup) []string {
 	var out []string
 	if len(g.Members) == 0 {
 		for _, p := range snap.Profiles {
-			effCountry := app.EffectiveNodeCountry(p.Name, snap.NodeDetails[p.ID].Country)
-			if app.MatchExitCountry(effCountry, target) {
+			effCountry := policy.EffectiveNodeCountry(p.Name, snap.NodeDetails[p.ID].Country)
+			if policy.MatchExitCountry(effCountry, target) {
 				out = append(out, p.ID)
 			}
 		}
 		return out
 	}
 	for _, id := range g.Members {
-		effCountry := app.EffectiveNodeCountry(nameByID[id], snap.NodeDetails[id].Country)
-		if app.MatchExitCountry(effCountry, target) {
+		effCountry := policy.EffectiveNodeCountry(nameByID[id], snap.NodeDetails[id].Country)
+		if policy.MatchExitCountry(effCountry, target) {
 			out = append(out, id)
 		}
 	}
@@ -174,7 +177,7 @@ func excludedDriftNodes(snap app.Snapshot, g store.PolicyGroup) []app.ProfileVie
 	var drifted []app.ProfileView
 	check := func(p app.ProfileView) {
 		info := snap.NodeDetails[p.ID]
-		if info.IP == "" || info.Country == "" || app.MatchExitCountry(info.Country, g.ExitCountry) {
+		if info.IP == "" || info.Country == "" || policy.MatchExitCountry(info.Country, g.ExitCountry) {
 			return
 		}
 		lower := strings.ToLower(p.Name)
@@ -295,7 +298,7 @@ func (index policyIndex) filterGroups(groups []store.PolicyGroup, query string) 
 	return result
 }
 
-func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g store.PolicyGroup, latencies map[string]app.Latency) []string {
+func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g store.PolicyGroup, latencies map[string]probe.Latency) []string {
 	q := strings.ToLower(strings.TrimSpace(b.memberQuery))
 	pool := effectivePolicyMembers(snap, g)
 	result := make([]string, 0, len(pool))
@@ -340,10 +343,10 @@ func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g st
 	return result
 }
 
-func (b *policyBrowser) delay(id string, latencies map[string]app.Latency) (int64, bool) {
+func (b *policyBrowser) delay(id string, latencies map[string]probe.Latency) (int64, bool) {
 	if health, ok := b.health[id]; ok {
 		return health.Delay, health.Alive
 	}
 	latency := latencies[id]
-	return latency.MS, latency.State == app.LatencyOK
+	return latency.MS, latency.State == probe.OK
 }

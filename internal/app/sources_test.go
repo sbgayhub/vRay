@@ -80,6 +80,67 @@ func awaitOperation(t *testing.T, done <-chan struct{}) {
 	}
 }
 
+func TestSubscriptionRegexFilter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := strings.Join([]string{
+			"vless://11111111-2222-3333-4444-555555555555@jp1.example.com:443?security=none#JP-Tokyo-01",
+			"vless://22222222-2222-3333-4444-555555555555@jp2.example.com:443?security=none#JP-Expire-Notice",
+			"vless://33333333-2222-3333-4444-555555555555@us1.example.com:443?security=none#US-LA-01",
+		}, "\n")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+
+	svc, _ := newTestService(t)
+	svc.httpClient = srv.Client()
+	src := managedSource(t, svc, srv.URL)
+	srcID := src.ID
+
+	svc.SaveSource(SourceEdit{
+		ID:           srcID,
+		Name:         "filter-sub",
+		URL:          srv.URL,
+		IncludeRegex: "^JP-",
+		ExcludeRegex: "Expire",
+		Enabled:      true,
+	})
+	waitSourceSaved(t, svc)
+
+	svc.RefreshSource(srcID)
+	waitSourceRefreshed(t, svc, srcID)
+
+	snap := svc.State().Snapshot()
+	if len(snap.Profiles) != 1 || snap.Profiles[0].Name != "JP-Tokyo-01" {
+		t.Fatalf("filtered profiles = %+v, want only JP-Tokyo-01", snap.Profiles)
+	}
+	if snap.Sources[0].FilteredCount != 2 {
+		t.Fatalf("FilteredCount = %d, want 2", snap.Sources[0].FilteredCount)
+	}
+}
+
+func waitSourceSaved(t *testing.T, svc *Service) {
+	t.Helper()
+	waitForCondition(t, "source saved", func() bool {
+		return svc.State().Snapshot().SourceResult == "订阅已保存"
+	})
+}
+
+func waitSourceRefreshed(t *testing.T, svc *Service, srcID string) {
+	t.Helper()
+	waitForCondition(t, "source refreshed", func() bool {
+		snap := svc.State().Snapshot()
+		if snap.SourceResult == "" || snap.SourceResult == "订阅已保存" {
+			return false
+		}
+		for _, s := range snap.Sources {
+			if s.ID == srcID && !s.Updating {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestManagedSourceEditRefreshAndDelete(t *testing.T) {
 	for _, removeNodes := range []bool{false, true} {
 		name := "keep nodes"

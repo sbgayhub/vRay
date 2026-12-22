@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/prefs"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/devnet"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -164,7 +166,7 @@ func (f *settingsForm) fromSnapshot(snap app.Snapshot) {
 }
 
 // view 按服务所需的形式返回草稿。
-func (f *settingsForm) view() app.SettingsView {
+func (f *settingsForm) view() prefs.View {
 	port, _ := strconv.Atoi(strings.TrimSpace(f.port))
 	latencyIntervalMin, _ := strconv.Atoi(strings.TrimSpace(f.latencyIntervalMin))
 	latencyConcurrency, _ := strconv.Atoi(strings.TrimSpace(f.latencyConcurrency))
@@ -185,7 +187,7 @@ func (f *settingsForm) view() app.SettingsView {
 	}
 	dnsCfg.SniffExcluded = append([]string(nil), f.dns.SniffExcluded...)
 	dnsCfg.Hosts = append([]store.StaticHost(nil), f.dns.Hosts...)
-	return app.SettingsView{
+	return prefs.View{
 		Mode:                   f.mode,
 		MixedPort:              port,
 		AllowLAN:               f.allowLAN,
@@ -302,8 +304,8 @@ func (f *settingsForm) latencyIntervalProblem() string {
 	if err != nil {
 		return "自动测速间隔必须是数字"
 	}
-	if value < app.LatencyIntervalMinutesMin || value > app.LatencyIntervalMinutesMax {
-		return fmt.Sprintf("自动测速间隔需在 %d–%d 分钟之间", app.LatencyIntervalMinutesMin, app.LatencyIntervalMinutesMax)
+	if value < probe.IntervalMinutesMin || value > probe.IntervalMinutesMax {
+		return fmt.Sprintf("自动测速间隔需在 %d–%d 分钟之间", probe.IntervalMinutesMin, probe.IntervalMinutesMax)
 	}
 	return ""
 }
@@ -318,8 +320,8 @@ func (f *settingsForm) latencyConcurrencyProblem() string {
 	if err != nil {
 		return "并行数量必须是数字"
 	}
-	if value < app.LatencyConcurrencyMin || value > app.LatencyConcurrencyMax {
-		return fmt.Sprintf("并行数量需在 %d–%d 之间", app.LatencyConcurrencyMin, app.LatencyConcurrencyMax)
+	if value < probe.ConcurrencyMin || value > probe.ConcurrencyMax {
+		return fmt.Sprintf("并行数量需在 %d–%d 之间", probe.ConcurrencyMin, probe.ConcurrencyMax)
 	}
 	return ""
 }
@@ -334,8 +336,8 @@ func (f *settingsForm) latencyTimeoutProblem() string {
 	if err != nil {
 		return "单节点超时必须是数字"
 	}
-	if value < app.LatencyTimeoutMSMin || value > app.LatencyTimeoutMSMax {
-		return fmt.Sprintf("单节点超时需在 %d–%d 毫秒之间", app.LatencyTimeoutMSMin, app.LatencyTimeoutMSMax)
+	if value < probe.TimeoutMSMin || value > probe.TimeoutMSMax {
+		return fmt.Sprintf("单节点超时需在 %d–%d 毫秒之间", probe.TimeoutMSMin, probe.TimeoutMSMax)
 	}
 	return ""
 }
@@ -1162,13 +1164,13 @@ func (r *Root) selfCheckCard(c *ui.Context, snap app.Snapshot) {
 
 // checkLabel 将检查状态转换为文字和颜色。文字承载含义；
 // 颜色只起强化作用。
-func checkLabel(state app.CheckState, t *ui.Theme) (string, ui.Color) {
+func checkLabel(state prefs.CheckState, t *ui.Theme) (string, ui.Color) {
 	switch state {
-	case app.CheckOK:
+	case prefs.CheckOK:
 		return "正常", t.Success
-	case app.CheckWarn:
+	case prefs.CheckWarn:
 		return "注意", t.Warning
-	case app.CheckFail:
+	case prefs.CheckFail:
 		return "失败", t.Danger
 	default:
 		return string(state), t.TextMuted

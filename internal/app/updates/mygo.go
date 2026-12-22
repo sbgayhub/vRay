@@ -1,4 +1,4 @@
-package app
+package updates
 
 import (
 	"context"
@@ -10,15 +10,15 @@ import (
 
 type mygoUpdateBackend struct{}
 
-// NewMyGOUpdateBackend 返回 MyGO 的签名就地更新器适配器。
-func NewMyGOUpdateBackend() UpdateBackend { return mygoUpdateBackend{} }
+// NewMyGO 返回 MyGO 的签名就地更新器适配器。
+func NewMyGO() Backend { return mygoUpdateBackend{} }
 
 func (mygoUpdateBackend) Enabled() bool { return mygo.Updater.Enabled() }
 
-func (mygoUpdateBackend) Check(ctx context.Context) (*UpdateRelease, error) {
+func (mygoUpdateBackend) Check(ctx context.Context) (*Release, error) {
 	update, err := mygo.Updater.Check(ctx)
 	if errors.Is(err, mygo.ErrUpdatesDisabled) {
-		return nil, ErrUpdateUnavailable
+		return nil, ErrUnavailable
 	}
 	if err != nil {
 		return nil, err
@@ -26,7 +26,7 @@ func (mygoUpdateBackend) Check(ctx context.Context) (*UpdateRelease, error) {
 	if update == nil {
 		return nil, nil
 	}
-	return &UpdateRelease{
+	return &Release{
 		Version: update.Version,
 		Notes:   update.Notes,
 		Date:    update.Date,
@@ -34,13 +34,13 @@ func (mygoUpdateBackend) Check(ctx context.Context) (*UpdateRelease, error) {
 	}, nil
 }
 
-func (mygoUpdateBackend) Install(ctx context.Context, release *UpdateRelease, progress func(downloaded, total int64)) error {
+func (mygoUpdateBackend) Install(ctx context.Context, release *Release, progress func(downloaded, total int64)) error {
 	if release == nil {
-		return ErrUpdateUnavailable
+		return ErrUnavailable
 	}
 	update, ok := release.handle.(*mygo.Update)
 	if !ok || update == nil {
-		return fmt.Errorf("%w：缺少更新句柄", ErrUpdateUnavailable)
+		return fmt.Errorf("%w：缺少更新句柄", ErrUnavailable)
 	}
 	return update.Install(ctx, progress)
 }

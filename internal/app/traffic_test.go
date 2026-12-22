@@ -6,6 +6,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sbgayhub/vray/internal/app/telemetry"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 // fakeStats 提供可由测试推动的计数器。
@@ -103,7 +106,7 @@ func TestSamplerFirstReadIsBaseline(t *testing.T) {
 	stats.add(downName, 1_000_000)
 
 	c := &collector{}
-	s := NewSampler(stats, []string{downName}, c.report)
+	s := telemetry.NewSampler(stats, []string{downName}, c.report)
 	s.Start(20 * time.Millisecond)
 	defer s.Stop()
 
@@ -127,7 +130,7 @@ func TestSamplerFirstReadIsBaseline(t *testing.T) {
 func TestSamplerReportsRate(t *testing.T) {
 	stats := newFakeStats()
 	c := &collector{}
-	s := NewSampler(stats, []string{downName}, c.report)
+	s := telemetry.NewSampler(stats, []string{downName}, c.report)
 	s.Start(20 * time.Millisecond)
 	defer s.Stop()
 
@@ -151,7 +154,7 @@ func TestSamplerReportsRate(t *testing.T) {
 func TestSamplerSplitsDirections(t *testing.T) {
 	stats := newFakeStats()
 	c := &collector{}
-	s := NewSampler(stats, []string{upName, downName}, c.report)
+	s := telemetry.NewSampler(stats, []string{upName, downName}, c.report)
 	s.Start(20 * time.Millisecond)
 	defer s.Stop()
 
@@ -179,7 +182,7 @@ func TestSamplerSplitsDirections(t *testing.T) {
 func TestSamplerTotalsAccumulate(t *testing.T) {
 	stats := newFakeStats()
 	c := &collector{}
-	s := NewSampler(stats, []string{downName}, c.report)
+	s := telemetry.NewSampler(stats, []string{downName}, c.report)
 	s.Start(20 * time.Millisecond)
 	defer s.Stop()
 
@@ -201,7 +204,7 @@ func TestSamplerHandlesCounterReset(t *testing.T) {
 	stats.add(downName, 100_000)
 
 	c := &collector{}
-	s := NewSampler(stats, []string{downName}, c.report)
+	s := telemetry.NewSampler(stats, []string{downName}, c.report)
 	s.Start(20 * time.Millisecond)
 	defer s.Stop()
 
@@ -221,7 +224,7 @@ func TestSamplerHandlesCounterReset(t *testing.T) {
 func TestSamplerSurvivesReadErrors(t *testing.T) {
 	stats := newFakeStats()
 	c := &collector{}
-	s := NewSampler(stats, []string{downName}, c.report)
+	s := telemetry.NewSampler(stats, []string{downName}, c.report)
 	s.Start(20 * time.Millisecond)
 	defer s.Stop()
 
@@ -251,7 +254,7 @@ func TestSamplerSurvivesReadErrors(t *testing.T) {
 func TestSamplerStartStopAreIdempotent(t *testing.T) {
 	stats := newFakeStats()
 	c := &collector{}
-	s := NewSampler(stats, []string{upName}, c.report)
+	s := telemetry.NewSampler(stats, []string{upName}, c.report)
 
 	s.Start(20 * time.Millisecond)
 	s.Start(20 * time.Millisecond)
@@ -276,7 +279,7 @@ func TestSamplerStartStopAreIdempotent(t *testing.T) {
 func TestSamplerStopWaits(t *testing.T) {
 	stats := newFakeStats()
 	c := &collector{}
-	s := NewSampler(stats, []string{upName}, c.report)
+	s := telemetry.NewSampler(stats, []string{upName}, c.report)
 	s.Start(10 * time.Millisecond)
 	time.Sleep(40 * time.Millisecond)
 
@@ -305,7 +308,7 @@ func TestDirectionOf(t *testing.T) {
 		"something-else":                        "",
 	}
 	for name, want := range cases {
-		if got := directionOf(name); got != want {
+		if got := telemetry.CounterDirection(name); got != want {
 			t.Fatalf("directionOf(%q) = %q, want %q", name, got, want)
 		}
 	}
@@ -318,5 +321,123 @@ func TestSampleIntervals(t *testing.T) {
 	}
 	if SampleHidden != 3*time.Second {
 		t.Fatalf("SampleHidden = %v, want 3s", SampleHidden)
+	}
+}
+
+// 连接会启动流量采样器，断开连接会停止它：若采样器继续运行，会持续读取已不存在的 API 端口。
+func TestServiceStartsAndStopsSampling(t *testing.T) {
+	svc, _ := NewFake(t.TempDir())
+	stats := newFakeStats()
+	svc.AttachStats(stats)
+
+	if err := svc.AddTestProfile(testProfile(), "password"); err != nil {
+		t.Fatalf("add profile: %v", err)
+	}
+	if err := svc.connectForTest(""); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	svc.mu.Lock()
+	running := svc.sampler != nil && svc.sampler.Running()
+	svc.mu.Unlock()
+	if !running {
+		t.Fatal("sampling did not start on connect")
+	}
+
+	// 先让它取得基线，再移动计数器并等待报告。
+	time.Sleep(700 * time.Millisecond)
+	stats.add("outbound>>>proxy>>>traffic>>>downlink", 4096)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if svc.State().Snapshot().Traffic.TotalDown > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := svc.State().Snapshot().Traffic.TotalDown; got == 0 {
+		t.Fatal("traffic did not reach the state")
+	}
+
+	if err := svc.disconnectForTest(); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	svc.mu.Lock()
+	sampler := svc.sampler
+	svc.mu.Unlock()
+	if sampler != nil {
+		t.Fatal("the sampler is still attached after disconnect")
+	}
+	if got := svc.State().Snapshot().Traffic; got != (Traffic{}) {
+		t.Fatalf("traffic not cleared on disconnect: %+v", got)
+	}
+}
+
+// 没有统计源时服务仍可连接，只是不显示流量。
+func TestServiceWithoutStats(t *testing.T) {
+	svc, _ := NewFake(t.TempDir())
+	if err := svc.AddTestProfile(testProfile(), "password"); err != nil {
+		t.Fatalf("add profile: %v", err)
+	}
+	if err := svc.connectForTest(""); err != nil {
+		t.Fatalf("connect without stats: %v", err)
+	}
+	svc.mu.Lock()
+	has := svc.sampler != nil
+	svc.mu.Unlock()
+	if has {
+		t.Fatal("a sampler was created without a stats source")
+	}
+}
+
+// disconnectForTest 同步执行断开路径。
+func (s *Service) disconnectForTest() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopSamplingLocked()
+	if err := s.engine.Stop(); err != nil {
+		return err
+	}
+	s.state.Update(func(sn *Snapshot) {
+		sn.Phase = PhaseIdle
+		sn.Problem = nil
+		sn.Traffic = Traffic{}
+	})
+	return nil
+}
+
+func TestNodeTrafficAccumulatesAcrossSessionsAndReloads(t *testing.T) {
+	svc, _ := newTestService(t)
+	previous := store.Transfer{}
+	svc.recordTraffic("tokyo", &previous, Traffic{TotalUp: 100, TotalDown: 200, UpBps: 10, DownBps: 20})
+	svc.recordTraffic("tokyo", &previous, Traffic{TotalUp: 200, TotalDown: 500, UpBps: 30, DownBps: 40})
+	previous = store.Transfer{}
+	svc.recordTraffic("tokyo", &previous, Traffic{TotalUp: 50, TotalDown: 70})
+	if err := svc.FlushTraffic(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, _ := NewFake(svc.paths.Root)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	usage := reloaded.State().Snapshot().Usage["tokyo"]
+	if usage.Upload != 250 || usage.Download != 570 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	snap := svc.State().Snapshot()
+	snap.Usage["tokyo"] = store.Transfer{}
+	snap.History[0].UpBps = 99999
+	if svc.State().Snapshot().Usage["tokyo"].Upload != 250 || svc.State().Snapshot().History[0].UpBps != 10 {
+		t.Fatal("traffic snapshot shares mutable storage")
+	}
+}
+
+func TestTrafficHistoryIsBounded(t *testing.T) {
+	svc, _ := newTestService(t)
+	previous := store.Transfer{}
+	for i := range 180 {
+		svc.recordTraffic("node", &previous, Traffic{TotalUp: int64(i)})
+	}
+	if count := len(svc.State().Snapshot().History); count != TrafficHistoryPoints {
+		t.Fatalf("history length=%d", count)
 	}
 }

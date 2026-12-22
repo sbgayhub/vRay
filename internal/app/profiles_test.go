@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sbgayhub/vray/internal/app/profiles"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 // 编辑后的节点会将其传输配置完整保留到生成的配置中。
@@ -22,7 +25,7 @@ func TestEditedNodeKeepsTransportInGeneratedConfig(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 
-	svc.SaveProfile(ProfileEdit{ID: p.ID, Name: "新名", Address: "new.example.com", Port: 8443})
+	svc.SaveProfile(profiles.Edit{ID: p.ID, Name: "新名", Address: "new.example.com", Port: 8443})
 	waitProfileName(t, svc, "新名")
 
 	svc.Connect(p.ID)
@@ -87,7 +90,7 @@ func TestSaveProfileEditsOnlyEditableFields(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 
-	svc.SaveProfile(ProfileEdit{
+	svc.SaveProfile(profiles.Edit{
 		ID:       p.ID,
 		Name:     "renamed",
 		Address:  "new.example.com",
@@ -123,7 +126,7 @@ func TestSaveProfileEditsOnlyEditableFields(t *testing.T) {
 // 保存未知节点会报告错误，而不是创建幽灵行。
 func TestSaveUnknownProfile(t *testing.T) {
 	svc, _ := newTestService(t)
-	svc.SaveProfile(ProfileEdit{ID: "nope", Name: "x"})
+	svc.SaveProfile(profiles.Edit{ID: "nope", Name: "x"})
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -194,7 +197,7 @@ func TestSaveProblemKeepsPhase(t *testing.T) {
 	}
 	svc.State().SetPhase(PhaseConnected, nil)
 
-	svc.SaveProfile(ProfileEdit{ID: "missing", Name: "x"})
+	svc.SaveProfile(profiles.Edit{ID: "missing", Name: "x"})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		sn := svc.State().Snapshot()
@@ -207,4 +210,61 @@ func TestSaveProblemKeepsPhase(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("the problem was not recorded")
+}
+
+func TestShareLinkQRAndCleanDedupe(t *testing.T) {
+	svc, _ := newTestService(t)
+	p1 := testProfile()
+	p2 := testProfile()
+	p2.ID = "p2"
+	p2.Name = "tokyo-active"
+	p3 := store.Profile{
+		ID: "p3", Name: "us", Protocol: store.ProtoTrojan, Address: "us.example.com", Port: 443,
+	}
+	if err := svc.AddTestProfile(p1, "11111111-2222-3333-4444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddTestProfile(p2, "22222222-2222-3333-4444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddTestProfile(p3, "trojan-pass"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	link, err := svc.ShareLink("p1")
+	if err != nil || !strings.HasPrefix(link, "vless://") {
+		t.Fatalf("ShareLink = %q, err=%v", link, err)
+	}
+	matrix, err := svc.ShareQRMatrix("p1")
+	if err != nil || len(matrix) < 21 || len(matrix) != len(matrix[0]) {
+		t.Fatalf("ShareQRMatrix invalid: len=%d err=%v", len(matrix), err)
+	}
+
+	// 连接 p2 后执行去重：应移除同地址端口的 p1，保护当前活跃节点 p2。
+	if err := svc.connectForTest("p2"); err != nil {
+		t.Fatalf("connectForTest(p2): %v", err)
+	}
+	removed, err := svc.CleanAndDedupeProfiles()
+	if err != nil {
+		t.Fatalf("CleanAndDedupeProfiles: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	snap := svc.State().Snapshot()
+	if len(snap.Profiles) != 2 {
+		t.Fatalf("remaining profiles = %+v", snap.Profiles)
+	}
+	hasP2 := false
+	for _, p := range snap.Profiles {
+		if p.ID == "p2" {
+			hasP2 = true
+		}
+	}
+	if !hasP2 {
+		t.Fatalf("active profile p2 was dropped during dedupe: %+v", snap.Profiles)
+	}
 }

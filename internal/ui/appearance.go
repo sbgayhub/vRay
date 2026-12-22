@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/prefs"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -49,7 +50,7 @@ func materialPlatformLabel(goos string) string {
 	}
 }
 
-func (r *Root) initAppearanceDraft(settings app.SettingsView) {
+func (r *Root) initAppearanceDraft(settings prefs.View) {
 	r.lookTheme = settings.Theme
 	if r.lookTheme == "" {
 		r.lookTheme = "system"

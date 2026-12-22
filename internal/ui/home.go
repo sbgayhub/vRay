@@ -10,7 +10,9 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
+
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	xcore "github.com/sbgayhub/vray/internal/core"
 )
 
@@ -450,7 +452,7 @@ func (r *Root) quickSwitchPopover(c *ui.Context, snap app.Snapshot) {
 							ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 								countryFlag(c, info.Country, 16, 11)
 								ui.Text(c, p.Name).FontSize(12).SingleLine().Grow(1).Basis(0)
-								if lat := app.LatencyLabel(latencies[p.ID]); lat != "" {
+								if lat := probe.Label(latencies[p.ID]); lat != "" {
 									ui.Text(c, lat).FontSize(10.5).FontFeatures("tnum").TextColor(latencyColor(t, latencies[p.ID]))
 								}
 							})
@@ -738,16 +740,16 @@ func (r *Root) qualityCard(c *ui.Context, snap app.Snapshot, height float32) {
 		r.homeLinkAction(c, "节点质量", "gauge", PageNodes, func() {
 			if homeIconButton(c, homeActionOptions{
 				label: "检测节点", glyph: "activity", hint: probeHint,
-				disabled: !hasNode || r.svc.Testing(), active: latency.State == app.LatencyPending,
+				disabled: !hasNode || r.svc.Testing(), active: latency.State == probe.Pending,
 			}) {
 				r.svc.TestNode(node.ID)
 			}
 		})
-		value := app.LatencyLabel(latency)
+		value := probe.Label(latency)
 		if value == "" {
 			value = "未测速"
 		}
-		if latency.State == app.LatencyPending {
+		if latency.State == probe.Pending {
 			value = "检测中…"
 		}
 		ui.Text(c, tr(c, value)).Bold().FontSize(22).Height(30).FontFeatures("tnum").SingleLine().Tooltip(tr(c, probeTooltip))

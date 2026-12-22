@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/app/prefs"
+	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/stealth"
 	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/suburl"
@@ -22,10 +25,6 @@ const subscriptionTimeout = 30 * time.Second
 // subscriptionMaxBytes 限制读取的响应大小。订阅最多几百 KB；超过这个量
 // 要么不是订阅，要么是在试图耗尽内存。
 const subscriptionMaxBytes = 8 << 20
-
-// subscriptionUserAgent 是我们声明的客户端标识。部分面板对匿名客户端
-// 返回不同内容或 403。
-const subscriptionUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 vRay/0.3.0"
 
 // ImportInput 是导入框收到的内容：粘贴的分享链接、base64 内容，
 // 或需要抓取的订阅 URL。
@@ -95,7 +94,7 @@ func (s *Service) fetchSubscriptionWithAgent(ctx context.Context, rawURL, agent 
 		return nil, info, false, fmt.Errorf("订阅地址无效：%w", err)
 	}
 	agent = strings.TrimSpace(agent)
-	customAgent := agent != "" && agent != subscriptionUserAgent && agent != "vRay/1.0 (Xray client)"
+	customAgent := agent != "" && agent != prefs.UserAgent && agent != "vRay/1.0 (Xray client)"
 	if customAgent {
 		req.Header.Set("User-Agent", agent)
 		// 部分面板缺少它时会返回不同内容；这是约定俗成的提示。
@@ -103,7 +102,7 @@ func (s *Service) fetchSubscriptionWithAgent(ctx context.Context, rawURL, agent 
 	} else {
 		stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeSub)
 		if req.Header.Get("User-Agent") == "" {
-			req.Header.Set("User-Agent", subscriptionUserAgent)
+			req.Header.Set("User-Agent", prefs.UserAgent)
 		}
 		if req.Header.Get("Accept") == "" {
 			req.Header.Set("Accept", "*/*")
@@ -145,7 +144,7 @@ func (s *Service) importSubscription(rawURL, name string) {
 
 	body, info, infoOK, err := s.fetchSubscription(ctx, rawURL)
 	if err != nil {
-		s.setImport(0, TrimDetail(err.Error()))
+		s.setImport(0, diag.TrimDetail(err.Error()))
 		return
 	}
 
@@ -169,14 +168,14 @@ func (s *Service) importSubscription(rawURL, name string) {
 	// 导入阻塞连接与断开数秒。
 	urlKey := "source/" + sourceID + "/url"
 	if err := s.secrets.Set(urlKey, []byte(rawURL)); err != nil {
-		s.setImport(0, "保存订阅地址失败："+TrimDetail(err.Error()))
+		s.setImport(0, "保存订阅地址失败："+diag.TrimDetail(err.Error()))
 		return
 	}
 	stored, policyNodes, err := s.prepareProfiles(res.Profiles, sourceID)
 	if err != nil {
 		// 订阅还没入库，回收已写入的地址，避免留下无主的机密。
 		_ = s.secrets.Delete(urlKey)
-		s.setImport(0, "保存节点失败："+TrimDetail(err.Error()))
+		s.setImport(0, "保存节点失败："+diag.TrimDetail(err.Error()))
 		return
 	}
 
@@ -204,16 +203,16 @@ func (s *Service) importSubscription(rawURL, name string) {
 		d.Sources = append(d.Sources, src)
 		d.Profiles = append(d.Profiles, stored...)
 		if len(res.Groups) > 0 {
-			d.Groups = mergePolicyGroups(d.Groups, res.Groups, sourceID, policyNodes)
+			d.Groups = policy.MergeGroups(d.Groups, res.Groups, sourceID, policyNodes)
 		}
 		err = s.store.Save(d)
 	}
 	if err != nil {
-		s.setImport(0, "保存订阅失败："+TrimDetail(err.Error()))
+		s.setImport(0, "保存订阅失败："+diag.TrimDetail(err.Error()))
 		return
 	}
 	if err := s.Load(); err != nil {
-		s.setImport(0, "读取配置失败："+TrimDetail(err.Error()))
+		s.setImport(0, "读取配置失败："+diag.TrimDetail(err.Error()))
 		return
 	}
 	s.setImport(len(res.Profiles), "")
@@ -244,4 +243,106 @@ func subscriptionName(rawURL string) string {
 		host = host[:i]
 	}
 	return host
+}
+
+// setImport 记录最近一次导入的结果。
+func (s *Service) setImport(added int, problem string) {
+	s.state.Update(func(sn *Snapshot) {
+		sn.ImportAdded = added
+		sn.ImportProblem = problem
+	})
+}
+
+// ImportText parses share links or subscription content and saves the nodes.
+// It returns immediately; the result appears in Snapshot.ImportAdded and ImportProblem.
+func (s *Service) ImportText(text string) {
+	s.Import(ImportInput{Text: text})
+}
+
+// importText executes the import; tests can call the surrounding service flow asynchronously.
+func (s *Service) importText(text string) {
+	if text == "" {
+		s.setImport(0, "粘贴分享链接或订阅内容后再导入")
+		return
+	}
+
+	res := suburl.ParseText(text)
+	if len(res.Profiles) == 0 {
+		msg := "没有可导入的节点"
+		if len(res.Diagnostics) > 0 {
+			msg = res.Diagnostics[0].Message
+		}
+		s.setImport(0, msg)
+		return
+	}
+
+	// Credential-store I/O stays outside the service lock. Persist all profiles
+	// in one read-modify-write under the lock rather than rewriting once per node.
+	stored, policyNodes, err := s.prepareProfiles(res.Profiles, "")
+	if err != nil {
+		s.setImport(0, "保存节点失败："+diag.TrimDetail(err.Error()))
+		return
+	}
+	s.mu.Lock()
+	d, err := s.store.Load()
+	if err == nil {
+		d.Profiles = append(d.Profiles, stored...)
+		err = s.store.Save(d)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.setImport(0, "保存节点失败："+diag.TrimDetail(err.Error()))
+		return
+	}
+	if len(res.Groups) > 0 {
+		if err := s.appendGroups(res.Groups, "local:"+newID(), policyNodes); err != nil {
+			s.setImport(len(res.Profiles), "保存策略组失败")
+			return
+		}
+	}
+	if err := s.Load(); err != nil {
+		s.setImport(0, "读取配置失败："+diag.TrimDetail(err.Error()))
+		return
+	}
+	s.setImport(len(res.Profiles), "")
+}
+
+// prepareProfiles assigns IDs, stores credentials, and returns profiles ready
+// for persistence plus the name-to-ID map used by subscription policy groups.
+func (s *Service) prepareProfiles(profiles []store.Profile, sourceID string) ([]store.Profile, map[string]string, error) {
+	stored := make([]store.Profile, 0, len(profiles))
+	policyNodes := make(map[string]string, len(profiles))
+	for i := range profiles {
+		p := profiles[i]
+		p.ID = newID()
+		if sourceID != "" {
+			p.SourceID = sourceID
+		}
+		policyNodes[p.Name] = p.ID
+		p.RawOutbound = withoutOutboundSecret(p.RawOutbound)
+		if p.SecretRef != "" {
+			key := "profile/" + p.ID + "/secret"
+			if err := s.secrets.Set(key, []byte(p.SecretRef)); err != nil {
+				return nil, policyNodes, err
+			}
+			p.SecretRef = key
+		}
+		stored = append(stored, p)
+	}
+	return stored, policyNodes, nil
+}
+
+// appendGroups persists merged policy groups and refreshes the state snapshot.
+func (s *Service) appendGroups(groups []store.PolicyGroup, sourceKey string, policyNodes map[string]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.store.Load()
+	if err == nil {
+		d.Groups = policy.MergeGroups(d.Groups, groups, sourceKey, policyNodes)
+		err = s.store.Save(d)
+	}
+	if err != nil {
+		return err
+	}
+	return s.Load()
 }

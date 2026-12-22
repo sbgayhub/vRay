@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -171,7 +173,7 @@ func TestDisabledRuleIsNotCompiled(t *testing.T) {
 	off.Enabled = false
 	on := rule("b", "on", "direct")
 
-	got := configRules([]store.Rule{off, on})
+	got := policy.ConfigRules([]store.Rule{off, on})
 	if len(got) != 1 {
 		t.Fatalf("compiled rules = %d, want 1", len(got))
 	}
@@ -208,5 +210,33 @@ func TestRuleViewCarriesProblem(t *testing.T) {
 	}
 	if views[1].Problem != "" {
 		t.Fatalf("the good rule was annotated: %q", views[1].Problem)
+	}
+}
+
+func TestRuleSourcesRoundTrip(t *testing.T) {
+	svc, _ := newTestService(t)
+	rule := store.Rule{
+		ID:       "r-src",
+		Name:     "平板设备直连",
+		Enabled:  true,
+		Sources:  []string{"192.168.1.50", "10.0.0.0/24"},
+		Outbound: configgen.TagDirect,
+	}
+	svc.SaveRule(rule)
+	waitForCondition(t, "rule saved", func() bool {
+		return len(svc.State().Snapshot().Rules) == 1
+	})
+
+	snap := svc.State().Snapshot()
+	if len(snap.Rules) != 1 || len(snap.Rules[0].Sources) != 2 || snap.Rules[0].Sources[0] != "192.168.1.50" {
+		t.Fatalf("Rules snapshot = %+v", snap.Rules)
+	}
+	d, err := svc.store.Load()
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+	compiled := policy.ConfigRules(d.Rules)
+	if len(compiled) != 1 || len(compiled[0].Sources) != 2 || compiled[0].Sources[1] != "10.0.0.0/24" {
+		t.Fatalf("compiled configRules = %+v", compiled)
 	}
 }

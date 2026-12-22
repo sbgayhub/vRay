@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -40,7 +42,7 @@ func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsa
 		out[nodeID] = append(out[nodeID], nodeUsageTag{Name: name, Color: color})
 	}
 
-	for _, spec := range app.SceneCatalog() {
+	for _, spec := range policy.SceneCatalog() {
 		target := strings.TrimSpace(snap.Settings.SceneRoutes[spec.ID])
 		if target == "" || target == "follow" {
 			continue
@@ -175,7 +177,7 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	w, _ := c.Size()
 	accentInk := accentForeground(t)
-	scenes := app.SceneCatalog()
+	scenes := policy.SceneCatalog()
 	customCount := 0
 	for _, spec := range scenes {
 		if v := strings.TrimSpace(snap.Settings.SceneRoutes[spec.ID]); v != "" && v != "follow" {
@@ -240,7 +242,7 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 	}).Padding(15, 18).Gap(10).Border(1, t.Border)
 }
 
-func (r *Root) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec app.SceneSpec) {
+func (r *Root) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec policy.SceneSpec) {
 	t := c.Theme()
 	brand := ui.Hex(spec.ColorHex)
 	rawTarget := strings.TrimSpace(snap.Settings.SceneRoutes[spec.ID])
@@ -375,7 +377,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 		} else if snap.Active != "" {
 			currentTarget = configgen.NodeTargetPrefix + snap.Active
 		}
-	} else if spec, ok := app.SceneByID(sceneID); ok {
+	} else if spec, ok := policy.SceneByID(sceneID); ok {
 		sceneTitle = tr(c, spec.Name)
 		currentTarget = strings.TrimSpace(snap.Settings.SceneRoutes[sceneID])
 	} else {
@@ -491,7 +493,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 							active := currentTarget == val
 							info := snap.NodeDetails[p.ID]
 							meta := strings.ToUpper(p.Protocol)
-							if lat := app.LatencyLabel(latencies[p.ID]); lat != "" {
+							if lat := probe.Label(latencies[p.ID]); lat != "" {
 								meta = lat
 							}
 							if scenePickerItem(c, info.Country, "server", p.Name, meta, accentInk, active) {

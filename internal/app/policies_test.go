@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -137,16 +138,16 @@ func TestPolicyProbeDeduplicatesMembersAndProbesHysteria2ViaHTTP(t *testing.T) {
 	}
 	addresses := make(chan string, 4)
 	httpProbes := make(chan string, 4)
-	probe := svc.Prober()
-	probe.Dial = func(_ context.Context, address string) (net.Conn, error) {
+	runner := svc.Prober()
+	runner.Dial = func(_ context.Context, address string) (net.Conn, error) {
 		addresses <- address
 		a, b := net.Pipe()
 		_ = b.Close()
 		return a, nil
 	}
-	probe.HTTPClientForNode = func(_ context.Context, prof store.Profile) (*http.Client, func(), error) {
+	runner.HTTPClientForNode = func(_ context.Context, prof store.Profile) (*http.Client, func(), error) {
 		httpProbes <- prof.ID + ":" + string(prof.Protocol)
-		return &http.Client{Transport: probeRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return &http.Client{Transport: sourceRoundTrip(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusNoContent,
 				Header:     make(http.Header),
@@ -156,7 +157,7 @@ func TestPolicyProbeDeduplicatesMembersAndProbesHysteria2ViaHTTP(t *testing.T) {
 		})}, func() {}, nil
 	}
 	awaitOperation(t, svc.TestPolicy("root"))
-	probe.Wait()
+	runner.Wait()
 	close(addresses)
 	close(httpProbes)
 	got := make(map[string]bool, 2)
@@ -176,7 +177,7 @@ func TestPolicyProbeDeduplicatesMembersAndProbesHysteria2ViaHTTP(t *testing.T) {
 		t.Fatalf("HTTP probes = %v, want deduplicated Hysteria2 only", probes)
 	}
 	for _, id := range []string{"p1", "p2", "hy"} {
-		if result := probe.Result(id); result.State != LatencyOK {
+		if result := runner.Result(id); result.State != probe.OK {
 			t.Fatalf("probe result for %s = %+v, want ok", id, result)
 		}
 	}
@@ -211,12 +212,12 @@ func TestPolicyProbeLimitCountsAllProtocols(t *testing.T) {
 	if err := svc.Load(); err != nil {
 		t.Fatal(err)
 	}
-	probe := svc.Prober()
-	probe.Dial = func(context.Context, string) (net.Conn, error) {
+	runner := svc.Prober()
+	runner.Dial = func(context.Context, string) (net.Conn, error) {
 		t.Error("oversized group must not dial")
 		return nil, fmt.Errorf("unexpected dial")
 	}
-	probe.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
+	runner.HTTPClientForNode = func(context.Context, store.Profile) (*http.Client, func(), error) {
 		t.Error("oversized group must not probe HTTP")
 		return nil, nil, fmt.Errorf("unexpected HTTP probe")
 	}
@@ -224,7 +225,7 @@ func TestPolicyProbeLimitCountsAllProtocols(t *testing.T) {
 	if got := svc.State().Snapshot().GroupResult; !strings.Contains(got, "256") || strings.Contains(got, "TCP") {
 		t.Fatalf("GroupResult = %q, want protocol-neutral 256 limit message", got)
 	}
-	if probe.Running() {
+	if runner.Running() {
 		t.Fatal("oversized group started a probe run")
 	}
 }

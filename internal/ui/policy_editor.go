@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/store"
 )
 
@@ -234,7 +235,7 @@ func (f *policyGroupEditor) options(snap app.Snapshot, index policyIndex) []stri
 	for _, id := range ids {
 		_, isNode := index.nodes[id]
 		if strings.TrimSpace(f.exitCountry) != "" {
-			if !isNode || !app.MatchExitCountry(snap.NodeDetails[id].Country, f.exitCountry) {
+			if !isNode || !policy.MatchExitCountry(snap.NodeDetails[id].Country, f.exitCountry) {
 				continue
 			}
 		}
@@ -407,7 +408,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 						}
 						countryOpts := availableExitCountries(snap, f.exitCountry)
 						for _, opt := range countryOpts {
-							chosen := app.MatchExitCountry(f.exitCountry, opt.Code)
+							chosen := policy.MatchExitCountry(f.exitCountry, opt.Code)
 							bg, border, ink := t.Surface, t.Border, t.Text
 							if chosen {
 								bg, border, ink = t.Accent.Alpha(0.14), t.Accent, accentForeground(t)

@@ -1,6 +1,6 @@
 //go:build windows
 
-package app
+package prefs
 
 import (
 	"os"
@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tunCheck 检查 Windows 上的 TUN 模式。
-func tunCheck() Check {
+// TUNCheck 检查 Windows 上的 TUN 模式。
+func TUNCheck() Check {
 	exe, err := os.Executable()
 	hasWintun := err == nil
 	if hasWintun {
