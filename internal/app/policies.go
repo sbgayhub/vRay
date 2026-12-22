@@ -595,14 +595,21 @@ func policyGroupCycle(groups []store.PolicyGroup) bool {
 // 只准备被选中的图。手动选择会显式失败；自动策略可以跳过不可达的候选，
 // 而不会回退到直连。
 func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d store.Data) error {
+	noStdTLSProbe := d.Settings.Stealth != nil && d.Settings.EffectiveStealth().NoStdTLSProbe
 	if d.Settings.ActiveGroup == "" {
 		if provider, ok := s.engine.(interface {
 			PrepareNode(context.Context, configgen.Outbound) (configgen.Outbound, error)
 		}); ok {
-			var err error
-			in.Active, err = provider.PrepareNode(ctx, in.Active)
-			if err != nil {
-				return err
+			if noStdTLSProbe {
+				if in.Active.AllowInsecure && in.Active.Security != "reality" && in.Active.PinnedPeerCertSHA256 == "" {
+					return fmt.Errorf("已禁止使用 Go 标准 TLS 探针获取节点证书指纹")
+				}
+			} else {
+				var err error
+				in.Active, err = provider.PrepareNode(ctx, in.Active)
+				if err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -741,7 +748,13 @@ func (s *Service) preparePolicyInput(ctx context.Context, in *configgen.Input, d
 			if provider, ok := s.engine.(interface {
 				PrepareNode(context.Context, configgen.Outbound) (configgen.Outbound, error)
 			}); ok {
-				node, err = provider.PrepareNode(ctx, node)
+				if noStdTLSProbe {
+					if node.AllowInsecure && node.Security != "reality" && node.PinnedPeerCertSHA256 == "" {
+						err = fmt.Errorf("已禁止使用 Go 标准 TLS 探针获取节点证书指纹")
+					}
+				} else {
+					node, err = provider.PrepareNode(ctx, node)
+				}
 			}
 			if err != nil {
 				record(profile.Name, err.Error())

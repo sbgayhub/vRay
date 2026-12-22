@@ -257,7 +257,7 @@ func (r *Root) settingsStealthSection(c *ui.Context, _ app.Snapshot) {
 	}, func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, tr(c, "全局 uTLS 指纹")).FontSize(12).TextColor(t.TextMuted)
-			for _, fp := range []string{"chrome", "edge", "firefox", "safari", "ios", "randomized"} {
+			for _, fp := range stealth.SupportedFingerprints() {
 				opts := []buttonOption{}
 				if f.stealth.UTLS == fp {
 					opts = append(opts, tinted())

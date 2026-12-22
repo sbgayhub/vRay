@@ -488,11 +488,11 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 					shown++
 					r.settingsLANSection(c, snap)
 				}
-				if f.showCard("stealth", "抗审查 伪装 UA User-Agent Sec-CH-UA WAF uTLS Fragment 分片 ECH finalmask UDP Noise 钉扎") {
+				if f.showCard("stealth", "抗审查 伪装 UA User-Agent Sec-CH-UA WAF uTLS random android Fragment 分片 ECH finalmask UDP Noise 钉扎") {
 					shown++
 					r.settingsStealthSection(c, snap)
 				}
-				if f.showCard("dns", "DNS 内核调优 FakeDNS DoH domainStrategy queryStrategy expectIPs serveStale Hosts 嗅探 routeOnly QUIC Mux XUDP TFO MPTCP HappyEyeballs") {
+				if f.showCard("dns", "DNS 内核调优 FakeDNS DoH domainStrategy queryStrategy expectIPs expectedIPs serveStale Hosts 嗅探 routeOnly QUIC Mux XUDP TFO MPTCP HappyEyeballs") {
 					shown++
 					r.settingsDNSSection(c)
 				}

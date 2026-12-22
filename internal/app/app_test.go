@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -168,6 +169,104 @@ func TestConnectWithoutSecretFails(t *testing.T) {
 	}
 
 	svc.Connect("p1")
+	waitPhase(t, svc, PhaseFailed)
+
+	if starts, _ := engine.Counts(); starts != 0 {
+		t.Fatalf("engine started %d times, want 0", starts)
+	}
+	if p := svc.State().Snapshot().Problem; p == nil || p.Code != "SECRET_MISSING" {
+		t.Fatalf("problem = %+v, want SECRET_MISSING", p)
+	}
+}
+
+// 手动导入的无认证 SOCKS/HTTP 代理不需要凭据也能连接。
+func TestConnectWithoutCredentialsForManualProxy(t *testing.T) {
+	tests := []struct {
+		name     string
+		shareURL string
+		protocol string
+		port     int
+	}{
+		{
+			name:     "SOCKS5",
+			shareURL: "socks5://127.0.0.1:1080#local-socks",
+			protocol: "socks",
+			port:     1080,
+		},
+		{
+			name: "HTTP",
+			// 单行 HTTP URL 会被视为订阅；用文本格式明确导入节点。
+			shareURL: "# local proxy\nhttp://127.0.0.1:8080#local-http",
+			protocol: "http",
+			port:     8080,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, engine := newTestService(t)
+			before := svc.State().Snapshot().Version
+			svc.ImportText(tt.shareURL)
+			imported := waitImport(t, svc, before)
+			if imported.ImportProblem != "" || len(imported.Profiles) != 1 {
+				t.Fatalf("imported %d profiles, want 1; problem = %q", len(imported.Profiles), imported.ImportProblem)
+			}
+
+			svc.Connect(imported.Profiles[0].ID)
+			waitPhase(t, svc, PhaseConnected)
+			if !engine.Running() {
+				t.Fatal("engine not running after Connect")
+			}
+			var cfg struct {
+				Outbounds []struct {
+					Tag      string
+					Protocol string
+					Settings struct {
+						Address string
+						Port    int
+						User    *string
+						Pass    *string
+					}
+				}
+			}
+			if err := json.Unmarshal(engine.Config(), &cfg); err != nil {
+				t.Fatalf("decode engine config: %v", err)
+			}
+			for _, outbound := range cfg.Outbounds {
+				if outbound.Tag != configgen.TagProxy {
+					continue
+				}
+				settings := outbound.Settings
+				if outbound.Protocol != tt.protocol || settings.Address != "127.0.0.1" || settings.Port != tt.port {
+					t.Fatalf("proxy = %s://%s:%d, want %s://127.0.0.1:%d",
+						outbound.Protocol, settings.Address, settings.Port, tt.protocol, tt.port)
+				}
+				if settings.User != nil || settings.Pass != nil {
+					t.Fatal("unauthenticated proxy config contains credentials")
+				}
+				return
+			}
+			t.Fatal("engine config has no proxy outbound")
+		})
+	}
+}
+
+// 即使协议支持匿名连接，也不能忽略已配置但无法读取的凭据。
+func TestConnectWithUnreadableProxyCredentialsFails(t *testing.T) {
+	svc, engine := newTestService(t)
+	profile := store.Profile{
+		ID:        "p1",
+		Name:      "local-http",
+		Protocol:  store.ProtoHTTP,
+		Address:   "127.0.0.1",
+		Port:      8080,
+		SecretRef: "profile/p1/secret",
+	}
+	if err := svc.AddTestProfile(profile, ""); err != nil {
+		t.Fatalf("AddTestProfile: %v", err)
+	}
+
+	svc.Connect(profile.ID)
 	waitPhase(t, svc, PhaseFailed)
 
 	if starts, _ := engine.Counts(); starts != 0 {

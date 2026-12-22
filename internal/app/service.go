@@ -338,6 +338,9 @@ func (s *Service) AttachGeo(d *geo.Downloader) {
 	if d == nil {
 		return
 	}
+	d.PrepareRequest = func(req *http.Request) {
+		stealth.ApplyHTTPHeaders(req, s.effectiveStealthConfig(), stealth.ScopeGeo)
+	}
 	d.SetProgress(s.onGeoStatus)
 	s.onGeoStatus(d.Status())
 }
@@ -546,7 +549,7 @@ func (s *Service) connectLocked(profileID string) error {
 		return fmt.Errorf("找不到节点 %s", profileID)
 	}
 
-	secret, err := s.secretOf(*prof)
+	secret, err := s.secretOfForOutbound(*prof)
 	if err != nil {
 		s.fail("SECRET_MISSING", "节点缺少凭据", err)
 		return err
@@ -573,12 +576,20 @@ func (s *Service) connectLocked(profileID string) error {
 	} else if provider, ok := s.engine.(interface {
 		PrepareNode(context.Context, configgen.Outbound) (configgen.Outbound, error)
 	}); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		in.Active, err = provider.PrepareNode(ctx, in.Active)
-		cancel()
-		if err != nil {
-			s.fail("NODE_TLS_FAILED", "无法读取节点服务器证书", err)
-			return err
+		if d.Settings.EffectiveStealth().NoStdTLSProbe {
+			if in.Active.AllowInsecure && in.Active.Security != "reality" && in.Active.PinnedPeerCertSHA256 == "" {
+				err = fmt.Errorf("已禁止使用 Go 标准 TLS 探针获取自签证书指纹，请先手动配置证书指纹或关闭限制")
+				s.fail("NODE_TLS_FAILED", "已禁止标准 TLS 预握手取证", err)
+				return err
+			}
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			in.Active, err = provider.PrepareNode(ctx, in.Active)
+			cancel()
+			if err != nil {
+				s.fail("NODE_TLS_FAILED", "无法读取节点服务器证书", err)
+				return err
+			}
 		}
 	}
 	cfg, diags, err := configgen.Build(in)
@@ -887,16 +898,7 @@ func (s *Service) buildInputWithRulesWithPortAlloc(
 		}
 	}
 	if set.Stealth != nil {
-		st := set.EffectiveStealth()
-		in.Settings.DefaultFingerprint = stealth.ResolveUTLS(st)
-		in.Settings.TransportHeaders = stealth.TransportHeaders(st)
-		in.Settings.TLSFragment = st.TLSFragment
-		in.Settings.FragMode = st.FragMode
-		in.Settings.FragLen = st.FragLen
-		in.Settings.FragInterval = st.FragInterval
-		in.Settings.UDPNoise = st.UDPNoise
-		in.Settings.NoiseType = st.NoiseType
-		in.Settings.NoisePacket = st.NoisePacket
+		applyStealthToConfiggen(set.EffectiveStealth(), &in.Settings)
 	}
 	if set.DNS != nil {
 		dnsCfg := set.EffectiveDNS()
