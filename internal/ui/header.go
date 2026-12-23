@@ -61,7 +61,7 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 				if widget.Button(c, "新建策略", widget.Primary(), widget.WithIcon(lucide.Plus())).
 					Label("新建策略组").Disabled(snap.GroupBusy).
 					Tooltip(widget.Tr(c, "支持锁定固定出口国家，并配置固定节点、最低延迟、负载均衡或故障转移")).Clicked() {
-					r.openNewPolicyGroup(snap)
+					r.policies.OpenNewGroup(snap)
 				}
 			case PageSettings:
 				f := &r.settingsF

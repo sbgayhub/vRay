@@ -542,7 +542,7 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 
 	// 3. 策略页：顶栏按钮 32 DIP 对齐，组内成员工具栏 4 类控件全部 28 DIP 对齐
 	r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
-	r.selectedGroup = ""
+	r.policies.SelectedGroup = ""
 	tr.Frame()
 	assertSameRowAndHeight("Policies/header", 32, "使用单节点", "新建策略组")
 	assertSameRowAndHeight("Policies/memberToolbar", 28, "筛选成员 ", "筛选成员 nodes", "搜索策略组成员", "按延迟排序", "检测组内节点")
@@ -609,7 +609,7 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 
 	// 9. 策略组编辑弹窗
 	r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
-	r.openNewPolicyGroup(svc.State().Snapshot())
+	r.policies.OpenNewGroup(svc.State().Snapshot())
 	tr.Frame()
 	tr.Advance(350 * time.Millisecond)
 	assertSameRowAndHeight("PolicyEditor/memberSearch", 30, "搜索可选成员", "成员类型 ", "成员类型 nodes", "成员类型 groups")

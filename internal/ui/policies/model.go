@@ -1,4 +1,4 @@
-package ui
+package policies
 
 import (
 	"slices"
@@ -15,18 +15,19 @@ import (
 	"github.com/sbgayhub/vray/internal/ui/regions"
 )
 
-type policyBrowser struct {
-	groupQuery, memberQuery, memberKind             string
-	lastGroupQuery, lastMemberQuery, lastMemberKind string
-	navigationGroup                                 string
-	sortLatency                                     bool
-	trail                                           []string
-	navigation, members                             ui.ListState
-	health                                          map[string]xcore.PolicyHealth
-	nextHealth                                      time.Time
-	healthSince                                     time.Time
-	healthGroup                                     string
-	pending                                         <-chan policyHealthResult
+// Browser 保存策略组浏览器的筛选、导航与健康探测状态。
+type Browser struct {
+	GroupQuery, MemberQuery, MemberKind             string
+	LastGroupQuery, LastMemberQuery, LastMemberKind string
+	NavigationGroup                                 string
+	SortLatency                                     bool
+	Trail                                           []string
+	Navigation, Members                             ui.ListState
+	Health                                          map[string]xcore.PolicyHealth
+	NextHealth                                      time.Time
+	HealthSince                                     time.Time
+	HealthGroup                                     string
+	Pending                                         <-chan policyHealthResult
 }
 
 type policyHealthResult struct {
@@ -36,37 +37,37 @@ type policyHealthResult struct {
 }
 
 // 对现有核心观察器进行一次合并的按需读取。UI 从不等待引擎操作，离开此页面后也不会再安排工作。
-func (r *Root) refreshPolicyHealth(c *ui.Context, snap app.Snapshot) {
-	b := &r.groups
-	if b.pending != nil {
+func (p *Page) refreshPolicyHealth(c *ui.Context, snap app.Snapshot, svc *app.Service) {
+	b := &p.Browser
+	if b.Pending != nil {
 		select {
-		case result := <-b.pending:
-			b.pending = nil
+		case result := <-b.Pending:
+			b.Pending = nil
 			if result.since.Equal(snap.Since) && result.group == snap.Settings.ActiveGroup {
-				b.health = result.health
+				b.Health = result.health
 			}
 		default:
 		}
 	}
-	if !b.healthSince.Equal(snap.Since) || b.healthGroup != snap.Settings.ActiveGroup {
-		b.health, b.nextHealth = nil, time.Time{}
-		b.healthSince, b.healthGroup = snap.Since, snap.Settings.ActiveGroup
+	if !b.HealthSince.Equal(snap.Since) || b.HealthGroup != snap.Settings.ActiveGroup {
+		b.Health, b.NextHealth = nil, time.Time{}
+		b.HealthSince, b.HealthGroup = snap.Since, snap.Settings.ActiveGroup
 	}
 	if snap.Phase != app.PhaseConnected || snap.Settings.ActiveGroup == "" {
-		b.health = nil
+		b.Health = nil
 		return
 	}
 	c.After(2 * time.Second)
-	if b.pending != nil {
+	if b.Pending != nil {
 		c.After(100 * time.Millisecond)
 	}
-	if b.pending != nil || c.Now().Before(b.nextHealth) {
+	if b.Pending != nil || c.Now().Before(b.NextHealth) {
 		return
 	}
-	b.nextHealth = c.Now().Add(2 * time.Second)
+	b.NextHealth = c.Now().Add(2 * time.Second)
 	done := make(chan policyHealthResult, 1)
-	b.pending = done
-	svc, since, group := r.svc, snap.Since, snap.Settings.ActiveGroup
+	b.Pending = done
+	since, group := snap.Since, snap.Settings.ActiveGroup
 	go func() {
 		done <- policyHealthResult{since: since, group: group, health: svc.PolicyHealth()}
 	}()
@@ -118,18 +119,18 @@ func indexPolicies(snap app.Snapshot) policyIndex {
 		}
 		index.used[id] = true
 		if g.Type == "select" || g.Type == "fixed" {
-			queue = append(queue, policySelection(g))
+			queue = append(queue, Selection(g))
 		} else if g.Pinned != "" {
 			queue = append(queue, g.Pinned)
 		} else {
-			queue = append(queue, effectivePolicyMembers(snap, g)...)
+			queue = append(queue, EffectiveMembers(snap, g)...)
 		}
 	}
 	return index
 }
 
-// effectivePolicyMembers 返回策略组在考虑 ExitCountry 出口国家锁定后的实际候选成员列表。
-func effectivePolicyMembers(snap app.Snapshot, g store.PolicyGroup) []string {
+// EffectiveMembers 返回策略组在考虑 ExitCountry 出口国家锁定后的实际候选成员列表。
+func EffectiveMembers(snap app.Snapshot, g store.PolicyGroup) []string {
 	target := strings.TrimSpace(g.ExitCountry)
 	if target == "" {
 		return g.Members
@@ -207,18 +208,18 @@ func excludedDriftNodes(snap app.Snapshot, g store.PolicyGroup) []app.ProfileVie
 	return drifted
 }
 
-// policiesIndex 返回当前状态的策略索引，并按状态版本号缓存。
+// index 返回当前状态的策略索引，并按状态版本号缓存。
 //
 // 组页与编辑弹窗每帧各调一次 indexPolicies（建 4 个 map 加一次 BFS）；
 // 索引只取决于已提交的快照，而版本号在任何状态变更时递增，因此空闲帧
 // 可以直接复用上一次的结果。
-func (r *Root) policiesIndex(snap app.Snapshot) policyIndex {
-	ver := r.svc.State().Version()
-	if ver == r.policyIndexVer && r.policyIndexCache.groups != nil {
-		return r.policyIndexCache
+func (p *Page) index(svc *app.Service, snap app.Snapshot) policyIndex {
+	ver := svc.State().Version()
+	if ver == p.indexVer && p.indexCache.groups != nil {
+		return p.indexCache
 	}
 	index := indexPolicies(snap)
-	r.policyIndexVer, r.policyIndexCache = ver, index
+	p.indexVer, p.indexCache = ver, index
 	return index
 }
 
@@ -238,7 +239,8 @@ func (index policyIndex) name(id string) string {
 	return "成员已移除"
 }
 
-func policySelection(g store.PolicyGroup) string {
+// Selection 返回策略组当前选中的成员；未设置时回退到首个成员。
+func Selection(g store.PolicyGroup) string {
 	if g.Selected != "" {
 		return g.Selected
 	}
@@ -261,28 +263,28 @@ func (index policyIndex) path(id string) []string {
 			break
 		}
 		seen[id] = true
-		id = policySelection(g)
+		id = Selection(g)
 		path = append(path, index.name(id))
 	}
 	return path
 }
 
-func (r *Root) openPolicy(id string, nested bool) {
-	if id == r.selectedGroup {
+func (p *Page) openPolicy(id string, nested bool) {
+	if id == p.SelectedGroup {
 		return
 	}
 	if nested {
-		if at := slices.Index(r.groups.trail, id); at >= 0 {
-			r.groups.trail = r.groups.trail[:at]
-		} else if len(r.groups.trail) < 32 {
-			r.groups.trail = append(r.groups.trail, r.selectedGroup)
+		if at := slices.Index(p.Browser.Trail, id); at >= 0 {
+			p.Browser.Trail = p.Browser.Trail[:at]
+		} else if len(p.Browser.Trail) < 32 {
+			p.Browser.Trail = append(p.Browser.Trail, p.SelectedGroup)
 		}
 	} else {
-		r.groups.trail = nil
+		p.Browser.Trail = nil
 	}
-	r.selectedGroup = id
-	r.groups.memberQuery, r.groups.memberKind = "", ""
-	r.groups.members.ScrollTo(0, ui.Start)
+	p.SelectedGroup = id
+	p.Browser.MemberQuery, p.Browser.MemberKind = "", ""
+	p.Browser.Members.ScrollTo(0, ui.Start)
 }
 
 func (index policyIndex) filterGroups(groups []store.PolicyGroup, query string) []store.PolicyGroup {
@@ -299,17 +301,17 @@ func (index policyIndex) filterGroups(groups []store.PolicyGroup, query string) 
 	return result
 }
 
-func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g store.PolicyGroup, latencies map[string]probe.Latency) []string {
-	q := strings.ToLower(strings.TrimSpace(b.memberQuery))
-	pool := effectivePolicyMembers(snap, g)
+func (b *Browser) filterMembers(snap app.Snapshot, index policyIndex, g store.PolicyGroup, latencies map[string]probe.Latency) []string {
+	q := strings.ToLower(strings.TrimSpace(b.MemberQuery))
+	pool := EffectiveMembers(snap, g)
 	result := make([]string, 0, len(pool))
 	for _, id := range pool {
 		_, isGroup := index.groups[id]
 		_, isNode := index.nodes[id]
-		if b.memberKind == "groups" && !isGroup {
+		if b.MemberKind == "groups" && !isGroup {
 			continue
 		}
-		if b.memberKind == "nodes" && !isNode {
+		if b.MemberKind == "nodes" && !isNode {
 			continue
 		}
 		p := index.nodes[id]
@@ -319,7 +321,7 @@ func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g st
 			result = append(result, id)
 		}
 	}
-	if b.sortLatency {
+	if b.SortLatency {
 		slices.SortStableFunc(result, func(a, bid string) int {
 			am, aok := b.delay(a, latencies)
 			bm, bok := b.delay(bid, latencies)
@@ -344,10 +346,19 @@ func (b *policyBrowser) filterMembers(snap app.Snapshot, index policyIndex, g st
 	return result
 }
 
-func (b *policyBrowser) delay(id string, latencies map[string]probe.Latency) (int64, bool) {
-	if health, ok := b.health[id]; ok {
+func (b *Browser) delay(id string, latencies map[string]probe.Latency) (int64, bool) {
+	if health, ok := b.Health[id]; ok {
 		return health.Delay, health.Alive
 	}
 	latency := latencies[id]
 	return latency.MS, latency.State == probe.OK
+}
+
+// DashboardExits 返回与当前状态匹配、可供仪表盘展示的策略出口信息。
+func DashboardExits(snap app.Snapshot) xcore.PolicyExits {
+	if snap.Phase == app.PhaseConnected && snap.Dashboard.PolicySince.Equal(snap.Since) &&
+		snap.Dashboard.PolicyExits.GroupID == snap.Settings.ActiveGroup {
+		return snap.Dashboard.PolicyExits
+	}
+	return xcore.PolicyExits{}
 }

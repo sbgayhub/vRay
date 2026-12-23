@@ -57,7 +57,7 @@ func TestPolicyEditorCreatesAnAutomaticGroupFromPersistedExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if !r.policyEditor.open || !tester.HasText("策略组编辑") {
+	if !r.policies.Editor.Open || !tester.HasText("策略组编辑") {
 		t.Fatal("new group editor did not open")
 	}
 	if err := tester.Click("选择策略组类型 url-test"); err != nil {
@@ -66,7 +66,7 @@ func TestPolicyEditorCreatesAnAutomaticGroupFromPersistedExits(t *testing.T) {
 	if !tester.HasText("策略组名称") {
 		t.Fatal("the group name field is missing")
 	}
-	r.policyEditor.name = "日本固定出口"
+	r.policies.Editor.Name = "日本固定出口"
 	tester.Frame()
 	if err := tester.Click("已查询出口"); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestPolicyEditorCreatesAnAutomaticGroupFromPersistedExits(t *testing.T) {
 	}
 	waitPolicyEditor(t, func() bool {
 		sn := svc.State().Snapshot()
-		return !sn.GroupBusy && !r.policyEditor.open && len(sn.Groups) == 1
+		return !sn.GroupBusy && !r.policies.Editor.Open && len(sn.Groups) == 1
 	})
 	group := svc.State().Snapshot().Groups[0]
 	if group.Type != "url-test" || group.Name != "日本固定出口" ||
@@ -108,14 +108,14 @@ func TestCustomPolicyGroupCanBeEditedAndDeletedFromTheDetailPane(t *testing.T) {
 		return !svc.State().Snapshot().GroupBusy && len(svc.State().Snapshot().Groups) == 1
 	})
 	group := svc.State().Snapshot().Groups[0]
-	r.selectedGroup = group.ID
+	r.policies.SelectedGroup = group.ID
 	tester := ui.NewTester(r.View, 1120, 900)
 	tester.Frame()
 	if err := tester.Click("编辑策略组"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if !r.policyEditor.open || r.policyEditor.id != group.ID {
+	if !r.policies.Editor.Open || r.policies.Editor.ID != group.ID {
 		t.Fatal("edit action did not load the custom group")
 	}
 	if err := tester.Click("删除策略组"); err != nil {
@@ -130,14 +130,14 @@ func TestCustomPolicyGroupCanBeEditedAndDeletedFromTheDetailPane(t *testing.T) {
 	}
 	waitPolicyEditor(t, func() bool {
 		sn := svc.State().Snapshot()
-		return !sn.GroupBusy && len(sn.Groups) == 0 && !r.policyEditor.open
+		return !sn.GroupBusy && len(sn.Groups) == 0 && !r.policies.Editor.Open
 	})
 }
 
 func TestPolicyEditorUsesTheSelectedInterfaceLanguage(t *testing.T) {
 	r, svc := policyEditorFixture(t)
 	svc.State().Update(func(sn *app.Snapshot) { sn.Settings.Language = "en" })
-	r.openNewPolicyGroup(svc.State().Snapshot())
+	r.policies.OpenNewGroup(svc.State().Snapshot())
 	tester := ui.NewTester(r.View, 1120, 900)
 	tester.Frame()
 	for _, text := range []string{
@@ -152,7 +152,7 @@ func TestPolicyEditorUsesTheSelectedInterfaceLanguage(t *testing.T) {
 
 func TestPolicyEditorKeepsPrimaryActionsVisibleAtMinimumSize(t *testing.T) {
 	r, _ := policyEditorFixture(t)
-	r.openNewPolicyGroup(r.svc.State().Snapshot())
+	r.policies.OpenNewGroup(r.svc.State().Snapshot())
 	tester := ui.NewTester(r.View, 760, 520)
 	tester.Frame()
 	for _, label := range []string{"策略组编辑", "策略组名称", "搜索可选成员", "取消", "保存策略组"} {
@@ -198,7 +198,7 @@ func TestPolicyDetailOwnershipControlsEditActions(t *testing.T) {
 				}
 				sn.Groups = []store.PolicyGroup{tt.group}
 			})
-			r.selectedGroup = tt.group.ID
+			r.policies.SelectedGroup = tt.group.ID
 			r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
 			tester := ui.NewTester(r.View, 1120, 760)
 			tester.Frame()

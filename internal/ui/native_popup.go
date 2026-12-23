@@ -48,7 +48,7 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "节点二维码":
 		return r.nodeQR.open
 	case "策略组编辑":
-		return r.policyEditor.open
+		return r.policies.HasActivePopup()
 	case "新建规则", "编辑规则":
 		return r.ruleF.open
 	case "添加订阅":
@@ -87,7 +87,7 @@ func (r *Root) dismissPopup(kind string) {
 	case "节点二维码":
 		r.nodeQR.open = false
 	case "策略组编辑":
-		r.policyEditor = policyGroupEditor{}
+		r.policies.ClosePopups()
 	case "新建规则", "编辑规则":
 		r.ruleF.open = false
 	case "添加订阅":
@@ -306,7 +306,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "节点二维码":
 			r.nodeQRDialog(c)
 		case "策略组编辑":
-			r.policyGroupEditorDialog(c, snap)
+			r.policies.EditorDialog(c, snap, r.svc, r.policiesHost())
 		case "新建规则", "编辑规则":
 			r.ruleDialog(c)
 		case "添加订阅":

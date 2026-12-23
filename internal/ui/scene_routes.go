@@ -12,6 +12,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/policies"
 	"github.com/sbgayhub/vray/internal/ui/regions"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
@@ -27,8 +28,8 @@ func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsa
 	out := map[string][]nodeUsageTag{}
 	groupExit := make(map[string]string, len(snap.Groups))
 	for _, g := range snap.Groups {
-		pool := effectivePolicyMembers(snap, g)
-		if eff := effectivePolicyExitNode(snap, g, pool); eff != "" {
+		pool := policies.EffectiveMembers(snap, g)
+		if eff := policies.EffectiveExitNode(snap, g, pool); eff != "" {
 			groupExit[g.ID] = eff
 		}
 	}
@@ -110,15 +111,15 @@ func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isS
 				if g.ID == snap.Settings.ActiveGroup {
 					country := g.ExitCountry
 					if country == "" {
-						pool := effectivePolicyMembers(snap, g)
-						if eff := effectivePolicyExitNode(snap, g, pool); eff != "" {
+						pool := policies.EffectiveMembers(snap, g)
+						if eff := policies.EffectiveExitNode(snap, g, pool); eff != "" {
 							country = snap.NodeDetails[eff].Country
 						}
 					}
 					return resolvedOutboundSummary{
-						Text:    g.Name + " · " + policyType(c, g.Type),
+						Text:    g.Name + " · " + policies.TypeLabel(c, g.Type),
 						Country: country,
-						Icon:    policyGlyph(g.Type),
+						Icon:    policies.TypeGlyph(g.Type),
 						Ink:     accentInk,
 					}
 				}
@@ -142,15 +143,15 @@ func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isS
 			if g.ID == gid {
 				country := g.ExitCountry
 				if country == "" {
-					pool := effectivePolicyMembers(snap, g)
-					if eff := effectivePolicyExitNode(snap, g, pool); eff != "" {
+					pool := policies.EffectiveMembers(snap, g)
+					if eff := policies.EffectiveExitNode(snap, g, pool); eff != "" {
 						country = snap.NodeDetails[eff].Country
 					}
 				}
 				return resolvedOutboundSummary{
-					Text:    g.Name + " · " + policyType(c, g.Type),
+					Text:    g.Name + " · " + policies.TypeLabel(c, g.Type),
 					Country: country,
-					Icon:    policyGlyph(g.Type),
+					Icon:    policies.TypeGlyph(g.Type),
 					Ink:     accentInk,
 				}
 			}
@@ -421,12 +422,12 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 						active := currentTarget == val
 						country := g.ExitCountry
 						if country == "" {
-							pool := effectivePolicyMembers(snap, g)
-							if eff := effectivePolicyExitNode(snap, g, pool); eff != "" {
+							pool := policies.EffectiveMembers(snap, g)
+							if eff := policies.EffectiveExitNode(snap, g, pool); eff != "" {
 								country = snap.NodeDetails[eff].Country
 							}
 						}
-						if scenePickerItem(c, country, policyGlyph(g.Type), g.Name, policyType(c, g.Type), accentInk, active) {
+						if scenePickerItem(c, country, policies.TypeGlyph(g.Type), g.Name, policies.TypeLabel(c, g.Type), accentInk, active) {
 							r.svc.SetSceneOutbound(sceneID, val)
 							r.scenePickerOpen = false
 						}

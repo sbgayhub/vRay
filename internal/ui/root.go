@@ -14,6 +14,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/ui/connview"
 	"github.com/sbgayhub/vray/internal/ui/logview"
+	"github.com/sbgayhub/vray/internal/ui/policies"
 	"github.com/sbgayhub/vray/internal/ui/settings"
 	"github.com/sbgayhub/vray/internal/ui/sources"
 	"github.com/sbgayhub/vray/internal/ui/widget"
@@ -107,14 +108,8 @@ type Root struct {
 	homeInspectionID                    string
 	tunProblemReported                  bool
 	navCollapsed                        bool
-	selectedGroup                       string
-	groups                              policyBrowser
-	policyEditor                        policyGroupEditor
-	// 组页与编辑弹窗每帧各构建一次策略索引；索引只取决于已提交的状态，
-	// 以状态版本号为键缓存后，空闲帧直接复用。
-	policyIndexVer   uint64
-	policyIndexCache policyIndex
-	sources          sources.Page
+	policies                            policies.Page
+	sources                             sources.Page
 
 	// search、nodeSel 和日志筛选条件均为视图本地 UI 状态：
 	// 输入时不会访问服务。
@@ -174,6 +169,25 @@ func (r *Root) sourcesHost() sources.Host {
 	}
 }
 
+// policiesHost 汇集策略页需要的滚动容器、弹窗与导航回调。
+func (r *Root) policiesHost() policies.Host {
+	return policies.Host{
+		Scroll:       &r.scroll,
+		SidebarWidth: r.sidebarWidth(),
+		Modal:        r.modal,
+		OpenSources: func() {
+			r.cur, r.route = PageSources, pageRoutes[PageSources].ID
+		},
+		OpenNode: func(id string) {
+			r.selectedNode = id
+			r.nodeDrawerOpen = true
+			r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+			r.svc.InspectSelectedNode(id)
+		},
+		ButtonLabel: buttonLabel,
+	}
+}
+
 // togglePopup 在切换原生 Flyout 开关时忽略刚刚因失焦自动关闭后的同按钮穿透点击，避免“点一下关掉立刻又弹开”。
 func (r *Root) togglePopup(kind string, open *bool) bool {
 	if !*open && r.popupClosedKind == kind && time.Since(r.popupClosedAt) < 180*time.Millisecond {
@@ -214,7 +228,7 @@ func (r *Root) View(c *ui.Context) {
 	if r.cur == PageSettings {
 		r.settingsF.Sync(snap)
 	}
-	r.syncPolicyEditor(snap)
+	r.policies.SyncEditor(snap)
 	r.consentOpen = snap.ConsentRequired
 	if snap.Phase == app.PhaseFailed && snap.Problem != nil && snap.Problem.Code == "TUN_UNAVAILABLE" {
 		if !r.tunProblemReported || !r.tunProblemSeen.Equal(snap.Since) {
@@ -282,7 +296,7 @@ func (r *Root) View(c *ui.Context) {
 	r.editDialog(c)
 	r.nodeQRDialog(c)
 	r.ruleDialog(c)
-	r.policyGroupEditorDialog(c, snap)
+	r.policies.EditorDialog(c, snap, r.svc, r.policiesHost())
 	r.sources.SourceDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 	r.sources.ImportDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 	r.appearancePopover(c, snap)
@@ -493,7 +507,7 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot, fitHome bool) {
 	case PageLogs:
 		r.logPage.View(c, snap, r.svc, &r.scroll)
 	case PageGroups:
-		r.groupsPage(c, snap)
+		r.policies.View(c, snap, r.svc, r.policiesHost())
 	}
 }
 

@@ -115,14 +115,14 @@ func TestPolicyTelemetryNeverBlocksFramesOrSurvivesDisconnect(t *testing.T) {
 	state.Update(func(sn *app.Snapshot) { sn.Phase = app.PhaseIdle })
 	release()
 	deadline := time.Now().Add(time.Second)
-	for r.groups.pending != nil && time.Now().Before(deadline) {
+	for r.policies.Browser.Pending != nil && time.Now().Before(deadline) {
 		tester.Frame()
 		time.Sleep(time.Millisecond)
 	}
-	if r.groups.pending != nil || engine.calls.Load() != 1 {
+	if r.policies.Browser.Pending != nil || engine.calls.Load() != 1 {
 		t.Fatal("pending telemetry did not finish cleanly")
 	}
-	if len(r.groups.health) != 0 {
+	if len(r.policies.Browser.Health) != 0 {
 		t.Fatal("disconnected UI kept old health information")
 	}
 }
@@ -170,9 +170,9 @@ func TestPolicyManualProbeTooltipAndHysteria2LatencyDisplay(t *testing.T) {
 		sn.Since = since
 		sn.Settings.ActiveGroup = "g"
 	})
-	r.groups.healthSince, r.groups.healthGroup = since, "g"
-	r.groups.nextHealth = time.Now().Add(time.Hour)
-	r.groups.health = map[string]xcore.PolicyHealth{"hy": {Alive: true, Delay: 88, CheckedAt: time.Now()}}
+	r.policies.Browser.HealthSince, r.policies.Browser.HealthGroup = since, "g"
+	r.policies.Browser.NextHealth = time.Now().Add(time.Hour)
+	r.policies.Browser.Health = map[string]xcore.PolicyHealth{"hy": {Alive: true, Delay: 88, CheckedAt: time.Now()}}
 	tester.Frame()
 	if !tester.HasText("88 ms") {
 		t.Fatalf("kernel health observation did not take priority: %q", tester.Texts())
@@ -219,11 +219,11 @@ func policyFixture(t *testing.T, count int) (*Root, *app.Service) {
 		}
 	})
 	snap := svc.State().Snapshot()
-	r.groups.healthSince, r.groups.healthGroup = snap.Since, snap.Settings.ActiveGroup
-	r.groups.nextHealth = time.Now().Add(time.Hour)
-	r.groups.health = map[string]xcore.PolicyHealth{}
+	r.policies.Browser.HealthSince, r.policies.Browser.HealthGroup = snap.Since, snap.Settings.ActiveGroup
+	r.policies.Browser.NextHealth = time.Now().Add(time.Hour)
+	r.policies.Browser.Health = map[string]xcore.PolicyHealth{}
 	for i := range count {
-		r.groups.health[fmt.Sprintf("node-%d", i)] = xcore.PolicyHealth{
+		r.policies.Browser.Health[fmt.Sprintf("node-%d", i)] = xcore.PolicyHealth{
 			Alive: i%7 != 6, Delay: int64(23 + i*3), CheckedAt: time.Now(),
 		}
 	}
@@ -257,7 +257,7 @@ func TestPolicyBrowserFillsAvailableHeightAndPreview(t *testing.T) {
 					if float32(size[1])-right.Y-right.H > 70 {
 						t.Fatalf("members leave unused window height: %+v", right)
 					}
-					if r.selectedGroup != "main" {
+					if r.policies.SelectedGroup != "main" {
 						t.Fatal("initial group should follow the active default")
 					}
 					if dir := os.Getenv("VRAY_POLICY_PREVIEW"); dir != "" {
@@ -294,28 +294,28 @@ func TestPolicyBrowserNestedNavigationSearchAndDisplaySort(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if r.selectedGroup != "auto" || len(r.groups.trail) != 1 {
+	if r.policies.SelectedGroup != "auto" || len(r.policies.Browser.Trail) != 1 {
 		t.Fatal("nested group was not opened")
 	}
 	if err := tester.Click("打开分组 故障转移"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if r.selectedGroup != "failover" || len(r.groups.trail) != 2 {
+	if r.policies.SelectedGroup != "failover" || len(r.policies.Browser.Trail) != 2 {
 		t.Fatal("second nested group was not opened")
 	}
 	if err := tester.Click("返回上级分组"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if r.selectedGroup != "auto" || len(r.groups.trail) != 1 {
+	if r.policies.SelectedGroup != "auto" || len(r.policies.Browser.Trail) != 1 {
 		t.Fatal("back lost the remaining ancestor")
 	}
 	if err := tester.Click("返回上级分组"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if r.selectedGroup != "main" || len(r.groups.trail) != 0 {
+	if r.policies.SelectedGroup != "main" || len(r.policies.Browser.Trail) != 0 {
 		t.Fatal("back did not restore the parent")
 	}
 	if err := tester.Click("搜索策略组成员"); err != nil {
@@ -365,7 +365,7 @@ func TestPolicyBrowserVirtualizesLargeMembership(t *testing.T) {
 	if _, ok := tester.Find("选择成员 日本 · 东京 3000"); ok {
 		t.Fatal("off-screen members were eagerly built")
 	}
-	r.groups.members.ScrollTo(3002, ui.End)
+	r.policies.Browser.Members.ScrollTo(3002, ui.End)
 	tester.Frame()
 	tester.Advance(time.Second)
 	if _, ok := tester.Find("选择成员 日本 · 东京 3000"); !ok {

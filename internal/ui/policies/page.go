@@ -1,4 +1,4 @@
-package ui
+package policies
 
 import (
 	"fmt"
@@ -16,7 +16,39 @@ import (
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
-func policyType(c *ui.Context, kind string) string {
+// Page 收拢策略页与策略组编辑弹窗的本地状态。
+type Page struct {
+	SelectedGroup string
+	Browser       Browser
+	Editor        Editor
+	// 组页与编辑弹窗每帧各构建一次策略索引；索引只取决于已提交的状态，
+	// 以状态版本号为键缓存后，空闲帧直接复用。
+	indexVer   uint64
+	indexCache policyIndex
+}
+
+// Host 汇集策略页需要宿主提供的滚动容器、弹窗与导航能力。
+type Host struct {
+	Scroll       *widget.Scroller
+	SidebarWidth float32
+	Modal        func(*ui.Context, string, *bool, func())
+	OpenSources  func()
+	OpenNode     func(id string)
+	ButtonLabel  func(app.Phase) string
+}
+
+// HasActivePopup 报告策略组编辑弹窗是否打开。
+func (p *Page) HasActivePopup() bool {
+	return p.Editor.Open
+}
+
+// ClosePopups 关闭并清空策略组编辑弹窗的本地状态。
+func (p *Page) ClosePopups() {
+	p.Editor = Editor{}
+}
+
+// TypeLabel 返回策略组类型的显示名称。
+func TypeLabel(c *ui.Context, kind string) string {
 	switch kind {
 	case "fixed":
 		return widget.Tr(c, "固定节点")
@@ -34,7 +66,8 @@ func policyType(c *ui.Context, kind string) string {
 	return kind
 }
 
-func policyGlyph(kind string) string {
+// TypeGlyph 返回策略组类型对应的图标名称。
+func TypeGlyph(kind string) string {
 	switch kind {
 	case "fixed":
 		return "lock"
@@ -91,26 +124,26 @@ func policyIconButton(c *ui.Context, options widget.Action) bool {
 	return b.Clicked()
 }
 
-// effectivePolicySelection 返回手动选择 / 固定节点模式下的当前选中成员（兼容按国家动态筛选的成员池）。
-func effectivePolicySelection(g store.PolicyGroup, pool []string) string {
+// EffectiveSelection 返回手动选择 / 固定节点模式下的当前选中成员（兼容按国家动态筛选的成员池）。
+func EffectiveSelection(g store.PolicyGroup, pool []string) string {
 	if g.Selected != "" && (len(pool) == 0 || slices.Contains(pool, g.Selected)) {
 		return g.Selected
 	}
 	if len(pool) > 0 {
 		return pool[0]
 	}
-	return policySelection(g)
+	return Selection(g)
 }
 
-// effectivePolicyExitNode 推导策略组当前生效或首选展示的代表出口节点 ID。
-func effectivePolicyExitNode(snap app.Snapshot, g store.PolicyGroup, pool []string) string {
-	if exits := dashboardPolicyExits(snap); exits.GroupID == g.ID && len(exits.Nodes) > 0 && slices.Contains(pool, exits.Nodes[0].ID) {
+// EffectiveExitNode 推导策略组当前生效或首选展示的代表出口节点 ID。
+func EffectiveExitNode(snap app.Snapshot, g store.PolicyGroup, pool []string) string {
+	if exits := DashboardExits(snap); exits.GroupID == g.ID && len(exits.Nodes) > 0 && slices.Contains(pool, exits.Nodes[0].ID) {
 		return exits.Nodes[0].ID
 	}
 	if g.Pinned != "" && slices.Contains(pool, g.Pinned) {
 		return g.Pinned
 	}
-	if sel := effectivePolicySelection(g, pool); sel != "" && slices.Contains(pool, sel) {
+	if sel := EffectiveSelection(g, pool); sel != "" && slices.Contains(pool, sel) {
 		return sel
 	}
 	if len(pool) > 0 {
@@ -119,11 +152,11 @@ func effectivePolicyExitNode(snap app.Snapshot, g store.PolicyGroup, pool []stri
 	return ""
 }
 
-func (r *Root) quickSaveOwnedPolicy(snap app.Snapshot, g store.PolicyGroup, exitCountry, strategy string) {
+func (p *Page) quickSaveOwnedPolicy(svc *app.Service, snap app.Snapshot, g store.PolicyGroup, exitCountry, strategy string) {
 	pool := append([]string(nil), g.Members...)
 	if strings.TrimSpace(exitCountry) == "" && len(pool) == 0 {
-		for _, p := range snap.Profiles {
-			pool = append(pool, p.ID)
+		for _, profile := range snap.Profiles {
+			pool = append(pool, profile.ID)
 		}
 	}
 	selected := g.Selected
@@ -134,7 +167,7 @@ func (r *Root) quickSaveOwnedPolicy(snap app.Snapshot, g store.PolicyGroup, exit
 	if strategy != "select" && strategy != "fixed" && interval < 30 {
 		interval = 180
 	}
-	r.svc.SavePolicyGroup(app.PolicyGroupEdit{
+	svc.SavePolicyGroup(app.PolicyGroupEdit{
 		ID:          g.ID,
 		Name:        g.Name,
 		Type:        strategy,
@@ -146,74 +179,77 @@ func (r *Root) quickSaveOwnedPolicy(snap app.Snapshot, g store.PolicyGroup, exit
 	})
 }
 
-func (r *Root) groupsPage(c *ui.Context, snap app.Snapshot) {
+// View 绘制策略页。
+func (p *Page) View(c *ui.Context, snap app.Snapshot, svc *app.Service, host Host) {
 	if len(snap.Groups) == 0 {
 		widget.EmptyState(c, "暂无策略", "可新建自定义固定出口国家策略，或导入包含 proxy-groups 的 Clash 订阅。")
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if widget.Button(c, "前往订阅", widget.WithIcon(lucide.Download())).Clicked() {
-				r.cur, r.route = PageSources, pageRoutes[PageSources].ID
+				if host.OpenSources != nil {
+					host.OpenSources()
+				}
 			}
 			ui.Spacer(c)
 		})
 		return
 	}
-	r.refreshPolicyHealth(c, snap)
-	index := r.policiesIndex(snap)
-	g, ok := index.groups[r.selectedGroup]
+	p.refreshPolicyHealth(c, snap, svc)
+	index := p.index(svc, snap)
+	g, ok := index.groups[p.SelectedGroup]
 	if !ok {
-		r.selectedGroup = snap.Settings.ActiveGroup
-		g, ok = index.groups[r.selectedGroup]
+		p.SelectedGroup = snap.Settings.ActiveGroup
+		g, ok = index.groups[p.SelectedGroup]
 		if !ok {
 			g = snap.Groups[0]
-			r.selectedGroup = g.ID
+			p.SelectedGroup = g.ID
 		}
-		r.groups.trail = nil
+		p.Browser.Trail = nil
 	}
 	width, _ := c.Size()
 	listWidth := float32(264)
-	if width-r.sidebarWidth() < 820 {
+	if width-host.SidebarWidth < 820 {
 		listWidth = 188
 	}
-	latencies := r.svc.Latencies()
+	latencies := svc.Latencies()
 	ui.Row(c).Label("策略组工作区").FillWidth().Grow(1).Basis(0).MinHeight(0).Gap(14).
 		AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(listWidth).Shrink(0).MinHeight(0).Children(func() {
-			r.policyNavigation(c, snap, index)
+			p.policyNavigation(c, snap, index, host)
 		})
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
-			r.policyDetail(c, snap, index, g, latencies)
+			p.policyDetail(c, snap, svc, index, g, latencies, host)
 		})
 	})
 }
 
-func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIndex) {
+func (p *Page) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIndex, host Host) {
 	t := c.Theme()
 	widget.Panel(c, func() {
-		widget.SearchInput(c, "搜索策略组", &r.groups.groupQuery, "分组 / 订阅")
-		groups := index.filterGroups(snap.Groups, r.groups.groupQuery)
-		queryChanged := r.groups.lastGroupQuery != r.groups.groupQuery
+		widget.SearchInput(c, "搜索策略组", &p.Browser.GroupQuery, "分组 / 订阅")
+		groups := index.filterGroups(snap.Groups, p.Browser.GroupQuery)
+		queryChanged := p.Browser.LastGroupQuery != p.Browser.GroupQuery
 		if queryChanged {
-			r.groups.navigation.ScrollTo(0, ui.Start)
-			r.groups.lastGroupQuery = r.groups.groupQuery
+			p.Browser.Navigation.ScrollTo(0, ui.Start)
+			p.Browser.LastGroupQuery = p.Browser.GroupQuery
 		}
-		if queryChanged || r.groups.navigationGroup != r.selectedGroup {
+		if queryChanged || p.Browser.NavigationGroup != p.SelectedGroup {
 			for i, g := range groups {
-				if g.ID == r.selectedGroup {
-					r.groups.navigation.ScrollIntoView(i)
+				if g.ID == p.SelectedGroup {
+					p.Browser.Navigation.ScrollIntoView(i)
 					break
 				}
 			}
-			r.groups.navigationGroup = r.selectedGroup
+			p.Browser.NavigationGroup = p.SelectedGroup
 		}
-		r.groups.navigation.Key = func(i int) any { return groups[i].ID }
-		r.groups.navigation.Label = func(i int) string { return groups[i].Name }
-		r.scroll.List(c, &r.groups.navigation, len(groups), func(i int) {
+		p.Browser.Navigation.Key = func(i int) any { return groups[i].ID }
+		p.Browser.Navigation.Label = func(i int) string { return groups[i].Name }
+		host.Scroll.List(c, &p.Browser.Navigation, len(groups), func(i int) {
 			g := groups[i]
-			pool := effectivePolicyMembers(snap, g)
-			effID := effectivePolicyExitNode(snap, g, pool)
+			pool := EffectiveMembers(snap, g)
+			effID := EffectiveExitNode(snap, g, pool)
 			effNode, hasEffNode := index.nodes[effID]
 			effInfo := snap.NodeDetails[effID]
-			selected := r.selectedGroup == g.ID
+			selected := p.SelectedGroup == g.ID
 			isDefault := snap.Settings.ActiveGroup == g.ID
 			bg, border := ui.Transparent, ui.Transparent
 			if selected {
@@ -233,7 +269,7 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 						}
 					})
 					ui.Row(c).FillWidth().Children(func() {
-						subText := policyType(c, g.Type)
+						subText := TypeLabel(c, g.Type)
 						if g.ExitCountry != "" {
 							subText = fmt.Sprintf(widget.Tr(c, "锁定%s出口 · %s"), regions.DisplayName(c, g.ExitCountry), subText)
 						}
@@ -258,7 +294,7 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 							}
 							ui.Text(c, targetLabel).FontSize(10.5).SingleLine().Grow(1).Basis(0).TextColor(t.TextMuted).Tooltip(targetLabel)
 						default:
-							ui.Icon(c, widget.Icon(policyGlyph(g.Type))).Size(12, 12).TextColor(t.TextMuted)
+							ui.Icon(c, widget.Icon(TypeGlyph(g.Type))).Size(12, 12).TextColor(t.TextMuted)
 							targetLabel := index.name(effID)
 							ui.Text(c, targetLabel).FontSize(10.5).SingleLine().Grow(1).Basis(0).TextColor(t.TextMuted).Tooltip(targetLabel)
 						}
@@ -269,7 +305,7 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 				b.Background(t.SurfaceHover)
 			}
 			if b.Clicked() {
-				r.openPolicy(g.ID, false)
+				p.openPolicy(g.ID, false)
 			}
 		}).Label("策略组列表").Grow(1).Basis(0)
 		if len(groups) == 0 {
@@ -289,30 +325,32 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 	}).FillHeight().MinHeight(0).Padding(12).Gap(10).Radius(18).Border(1, t.Border)
 }
 
-func (r *Root) policyDetail(
+func (p *Page) policyDetail(
 	c *ui.Context,
 	snap app.Snapshot,
+	svc *app.Service,
 	index policyIndex,
 	g store.PolicyGroup,
 	latencies map[string]probe.Latency,
+	host Host,
 ) {
 	t := c.Theme()
 	_, windowHeight := c.Size()
 	compact := windowHeight < 640
-	pool := effectivePolicyMembers(snap, g)
+	pool := EffectiveMembers(snap, g)
 	isAuto := g.Type == "url-test" || g.Type == "least-load" || g.Type == "fallback" || g.Type == "load-balance"
 	drifted := excludedDriftNodes(snap, g)
-	effID := effectivePolicyExitNode(snap, g, pool)
+	effID := EffectiveExitNode(snap, g, pool)
 	effNode, hasEffNode := index.nodes[effID]
 	effInfo := snap.NodeDetails[effID]
 	owned := policy.Editable(g)
 
 	widget.Panel(c, func() {
-		if n := len(r.groups.trail); n > 0 {
-			parent := r.groups.trail[n-1]
+		if n := len(p.Browser.Trail); n > 0 {
+			parent := p.Browser.Trail[n-1]
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				if policyIconButton(c, widget.Action{Label: "返回上级分组", Glyph: "arrow-left", Hint: "返回上级分组"}) {
-					r.openPolicy(parent, true)
+					p.openPolicy(parent, true)
 				}
 				ui.Text(c, index.name(parent)).FontSize(11).SingleLine().TextColor(t.TextMuted)
 			})
@@ -324,13 +362,13 @@ func (r *Root) policyDetail(
 					if g.ExitCountry != "" {
 						regions.Flag(c, g.ExitCountry, 20, 14)
 					} else {
-						ui.Icon(c, widget.Icon(policyGlyph(g.Type))).Size(16, 16).TextColor(widget.AccentForeground(t))
+						ui.Icon(c, widget.Icon(TypeGlyph(g.Type))).Size(16, 16).TextColor(widget.AccentForeground(t))
 					}
 					ui.Text(c, g.Name).FontSize(17).Bold().SingleLine().Tooltip(g.Name)
 					if g.ExitCountry != "" {
 						policyBadge(c, fmt.Sprintf(widget.Tr(c, "固定出口：%s"), regions.DisplayName(c, g.ExitCountry)), t.Warning)
 					}
-					policyBadge(c, policyType(c, g.Type), widget.AccentForeground(t))
+					policyBadge(c, TypeLabel(c, g.Type), widget.AccentForeground(t))
 					policyBadge(c, policySourceName(c, index, g), t.TextMuted)
 					if snap.Settings.ActiveGroup == g.ID {
 						label := "默认"
@@ -359,12 +397,12 @@ func (r *Root) policyDetail(
 					if g.Pinned != "" {
 						if widget.Button(c, "解除固定", widget.Warning(), widget.WithIcon(lucide.PinOff())).Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
 							Tooltip(widget.Tr(c, "解除当前临时锁定，恢复自动选路")).Clicked() {
-							r.svc.PinPolicyGroup(g.ID, "")
+							svc.PinPolicyGroup(g.ID, "")
 						}
 					} else if hasEffNode {
 						if widget.Button(c, "锁定当前节点", widget.Tinted(), widget.WithIcon(lucide.Pin())).Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
 							Tooltip(widget.Tr(c, "零重启热锁定当前组出口节点")).Clicked() {
-							r.svc.PinPolicyGroup(g.ID, effID)
+							svc.PinPolicyGroup(g.ID, effID)
 						}
 					}
 				}
@@ -386,14 +424,14 @@ func (r *Root) policyDetail(
 				opts = append(opts, widget.WithIcon(lucide.Check()))
 				if widget.Button(c, buttonLabel, opts...).Height(28).FontSize(11).
 					Tooltip(widget.Tr(c, "修改当前出站会重新连接；未连接时只保存选择")).Clicked() {
-					r.svc.SetPolicy(g.ID, "", true)
+					svc.SetPolicy(g.ID, "", true)
 				}
 
 				if owned {
 					if widget.Button(c, "编辑", widget.WithIcon(lucide.SquarePen())).Label("编辑策略组").
 						Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
 						Tooltip(widget.Tr(c, "修改名称、类型、成员顺序或按出口信息重新组合节点")).Clicked() {
-						r.openEditPolicyGroup(g)
+						p.openEdit(g)
 					}
 				}
 			})
@@ -413,7 +451,7 @@ func (r *Root) policyDetail(
 						anyOpts = append(anyOpts, widget.Disabled())
 					}
 					if widget.Button(c, "不限国家", anyOpts...).Height(26).Padding(0, 8).FontSize(10.5).Clicked() && g.ExitCountry != "" {
-						r.quickSaveOwnedPolicy(snap, g, "", g.Type)
+						p.quickSaveOwnedPolicy(svc, snap, g, "", g.Type)
 					}
 					countryOpts := regions.Available(snap, g.ExitCountry)
 					for _, opt := range countryOpts {
@@ -438,7 +476,7 @@ func (r *Root) policyDetail(
 							})
 						})
 						if pill.Clicked() && !chosen {
-							r.quickSaveOwnedPolicy(snap, g, opt.Code, g.Type)
+							p.quickSaveOwnedPolicy(svc, snap, g, opt.Code, g.Type)
 						}
 					}
 				})
@@ -468,13 +506,13 @@ func (r *Root) policyDetail(
 								seg.Background(t.SurfaceHover)
 							}
 							seg.Children(func() {
-								txt := ui.Text(c, policyType(c, tp)).FontSize(10.5).SingleLine().TextColor(ink)
+								txt := ui.Text(c, TypeLabel(c, tp)).FontSize(10.5).SingleLine().TextColor(ink)
 								if active {
 									txt.Bold()
 								}
 							})
 							if seg.Clicked() && !active {
-								r.quickSaveOwnedPolicy(snap, g, g.ExitCountry, tp)
+								p.quickSaveOwnedPolicy(svc, snap, g, g.ExitCountry, tp)
 							}
 						}
 					})
@@ -510,7 +548,7 @@ func (r *Root) policyDetail(
 				}
 				ui.Text(c, pathStr).Bold().FontSize(12).SingleLine().Grow(1).Basis(0).Tooltip(pathStr)
 			}
-			rightHint := policyType(c, g.Type)
+			rightHint := TypeLabel(c, g.Type)
 			if g.ExitCountry != "" {
 				rightHint = fmt.Sprintf(widget.Tr(c, "仅限%s实测出口 · %s"), regions.DisplayName(c, g.ExitCountry), rightHint)
 			}
@@ -528,16 +566,16 @@ func (r *Root) policyDetail(
 			})
 		}
 
-		r.policyMemberToolbar(c, snap, g, pool)
-		ids := r.groups.filterMembers(snap, index, g, latencies)
-		if r.groups.lastMemberQuery != r.groups.memberQuery || r.groups.lastMemberKind != r.groups.memberKind {
-			r.groups.members.ScrollTo(0, ui.Start)
-			r.groups.lastMemberQuery, r.groups.lastMemberKind = r.groups.memberQuery, r.groups.memberKind
+		p.policyMemberToolbar(c, snap, svc, g, pool)
+		ids := p.Browser.filterMembers(snap, index, g, latencies)
+		if p.Browser.LastMemberQuery != p.Browser.MemberQuery || p.Browser.LastMemberKind != p.Browser.MemberKind {
+			p.Browser.Members.ScrollTo(0, ui.Start)
+			p.Browser.LastMemberQuery, p.Browser.LastMemberKind = p.Browser.MemberQuery, p.Browser.MemberKind
 		}
-		r.groups.members.Key = func(i int) any { return ids[i] }
-		r.groups.members.Label = func(i int) string { return index.name(ids[i]) }
-		r.scroll.List(c, &r.groups.members, len(ids), func(i int) {
-			r.policyMemberRow(c, snap, index, g, pool, ids[i], latencies)
+		p.Browser.Members.Key = func(i int) any { return ids[i] }
+		p.Browser.Members.Label = func(i int) string { return index.name(ids[i]) }
+		host.Scroll.List(c, &p.Browser.Members, len(ids), func(i int) {
+			p.policyMemberRow(c, snap, svc, index, g, pool, ids[i], latencies, host)
 		}).Label("策略组成员").Grow(1).Basis(0)
 		if len(ids) == 0 {
 			emptyMsg := "没有匹配的成员，请调整搜索或筛选。"
@@ -559,7 +597,7 @@ func policySourceName(c *ui.Context, index policyIndex, g store.PolicyGroup) str
 	return widget.Tr(c, "本地分组")
 }
 
-func (r *Root) policyMemberToolbar(c *ui.Context, snap app.Snapshot, g store.PolicyGroup, pool []string) {
+func (p *Page) policyMemberToolbar(c *ui.Context, snap app.Snapshot, svc *app.Service, g store.PolicyGroup, pool []string) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 		poolTitle := fmt.Sprintf(widget.Tr(c, "组内候选节点（%d）"), len(pool))
@@ -572,55 +610,57 @@ func (r *Root) policyMemberToolbar(c *ui.Context, snap app.Snapshot, g store.Pol
 			{name: "全部", kind: ""}, {name: "节点", kind: "nodes"}, {name: "分组", kind: "groups"},
 		} {
 			opts := []widget.ButtonOption{}
-			if r.groups.memberKind == filter.kind {
+			if p.Browser.MemberKind == filter.kind {
 				opts = append(opts, widget.Tinted())
 			}
 			if widget.Button(c, filter.name, opts...).Label("筛选成员 "+filter.kind).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
-				r.groups.memberKind = filter.kind
+				p.Browser.MemberKind = filter.kind
 			}
 		}
 
 		ui.Spacer(c)
 		ui.Box(c).Width(200).Children(func() {
-			widget.SearchInput(c, "搜索策略组成员", &r.groups.memberQuery, "搜索成员或协议").Height(28)
+			widget.SearchInput(c, "搜索策略组成员", &p.Browser.MemberQuery, "搜索成员或协议").Height(28)
 		})
 		if policyIconButton(c, widget.Action{
 			Label: "按延迟排序", Glyph: "arrow-down-up", Hint: "按延迟排序；再次点击恢复订阅顺序",
-			Active: r.groups.sortLatency,
+			Active: p.Browser.SortLatency,
 		}) {
-			r.groups.sortLatency = !r.groups.sortLatency
+			p.Browser.SortLatency = !p.Browser.SortLatency
 		}
-		if r.svc.Testing() {
+		if svc.Testing() {
 			if widget.Button(c, "停止检测", widget.Warning(), widget.WithIcon(lucide.Square())).
 				Label("停止组内检测").Height(28).FontSize(10.5).Clicked() {
-				r.svc.CancelTest()
+				svc.CancelTest()
 			}
 		} else if widget.Button(c, "检测组内节点", widget.WithIcon(lucide.Zap())).
 			Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
 			Tooltip(widget.Tr(c, "检测本组及下级分组的节点，不切换出站")).Clicked() {
-			r.svc.TestPolicy(g.ID)
+			svc.TestPolicy(g.ID)
 		}
 	})
 }
 
-func (r *Root) policyMemberRow(
+func (p *Page) policyMemberRow(
 	c *ui.Context,
 	snap app.Snapshot,
+	svc *app.Service,
 	index policyIndex,
 	g store.PolicyGroup,
 	pool []string,
 	id string,
 	latencies map[string]probe.Latency,
+	host Host,
 ) {
 	t := c.Theme()
-	p, isNode := index.nodes[id]
+	profile, isNode := index.nodes[id]
 	child, isGroup := index.groups[id]
 	name := index.name(id)
 	info := snap.NodeDetails[id]
 	selectable := isNode || isGroup || id == "DIRECT" || id == "REJECT" || id == "REJECT-DROP"
 	canChoose := g.Type == "select" || g.Type == "fixed"
 	isAuto := g.Type == "url-test" || g.Type == "least-load" || g.Type == "fallback" || g.Type == "load-balance"
-	selected := canChoose && effectivePolicySelection(g, pool) == id
+	selected := canChoose && EffectiveSelection(g, pool) == id
 	pinned := (g.Type == "fixed" && selected) || (isAuto && g.Pinned == id)
 	bg, border := t.Background.Alpha(0.45), t.Border.Alpha(0.75)
 	if pinned {
@@ -652,7 +692,7 @@ func (r *Root) policyMemberRow(
 				}
 				ui.Text(c, name).Bold().FontSize(12.5).SingleLine().Tooltip(name)
 				if isNode {
-					ui.Text(c, strings.ToUpper(p.Protocol)).FontSize(10.5).Bold().FontFeatures("tnum").
+					ui.Text(c, strings.ToUpper(profile.Protocol)).FontSize(10.5).Bold().FontFeatures("tnum").
 						SingleLine().Shrink(0).TextColor(widget.AccentForeground(t))
 					exitStr := info.IP
 					if exitStr == "" {
@@ -660,7 +700,7 @@ func (r *Root) policyMemberRow(
 					}
 					ui.Text(c, exitStr).FontSize(11).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
 				} else if isGroup {
-					meta := policyType(c, child.Type) + " · " + fmt.Sprintf(widget.Tr(c, "%d 个成员"), len(child.Members))
+					meta := TypeLabel(c, child.Type) + " · " + fmt.Sprintf(widget.Tr(c, "%d 个成员"), len(child.Members))
 					ui.Text(c, meta).FontSize(11).SingleLine().TextColor(t.TextMuted)
 				} else if id == "DIRECT" {
 					ui.Text(c, widget.Tr(c, "直连")).FontSize(11).SingleLine().TextColor(t.Success)
@@ -669,7 +709,7 @@ func (r *Root) policyMemberRow(
 				}
 				ui.Spacer(c)
 				if isNode {
-					r.policyLatencyInline(c, id, latencies)
+					p.policyLatencyInline(c, id, latencies)
 				}
 			})
 		})
@@ -686,11 +726,13 @@ func (r *Root) policyMemberRow(
 		if b.Clicked() {
 			switch {
 			case canChoose && !selected:
-				r.svc.SetPolicy(g.ID, id, false)
+				svc.SetPolicy(g.ID, id, false)
 			case !canChoose && isGroup:
-				r.openPolicy(id, true)
+				p.openPolicy(id, true)
 			case !canChoose && isNode:
-				r.openPolicyNode(id)
+				if host.OpenNode != nil {
+					host.OpenNode(id)
+				}
 			}
 		}
 		switch {
@@ -699,7 +741,7 @@ func (r *Root) policyMemberRow(
 				policyBadge(c, "已固定此节点", t.Warning)
 			} else if selectable {
 				if widget.Button(c, "固定此节点", widget.WithIcon(lucide.Lock())).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
-					r.svc.SetPolicy(g.ID, id, false)
+					svc.SetPolicy(g.ID, id, false)
 				}
 			}
 		case g.Type == "select":
@@ -707,45 +749,40 @@ func (r *Root) policyMemberRow(
 				policyBadge(c, "✓ 当前选中", widget.AccentForeground(t))
 			} else if selectable {
 				if widget.Button(c, "选择").Disabled(snap.GroupBusy).Height(28).Padding(0, 10).FontSize(10.5).Clicked() {
-					r.svc.SetPolicy(g.ID, id, false)
+					svc.SetPolicy(g.ID, id, false)
 				}
 			}
 		case isAuto && isNode:
 			if g.Pinned == id {
 				if widget.Button(c, "已锁定 · 解除", widget.Warning(), widget.WithIcon(lucide.PinOff())).
 					Label("锁定成员 "+name).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
-					r.svc.PinPolicyGroup(g.ID, "")
+					svc.PinPolicyGroup(g.ID, "")
 				}
 			} else {
 				if widget.Button(c, "锁定此节点", widget.WithIcon(lucide.Pin())).
 					Label("锁定成员 "+name).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
-					r.svc.PinPolicyGroup(g.ID, id)
+					svc.PinPolicyGroup(g.ID, id)
 				}
 			}
 		}
 		if isGroup {
 			if policyIconButton(c, widget.Action{Label: "打开分组 " + name, Glyph: "chevron-right", Hint: "进入分组查看成员"}) {
-				r.openPolicy(id, true)
+				p.openPolicy(id, true)
 			}
 		} else if isNode {
 			if policyIconButton(c, widget.Action{Label: "查看节点 " + name, Glyph: "arrow-up-right", Hint: "查看节点详情"}) {
-				r.openPolicyNode(id)
+				if host.OpenNode != nil {
+					host.OpenNode(id)
+				}
 			}
 		}
 	})
 }
 
-func (r *Root) openPolicyNode(id string) {
-	r.selectedNode = id
-	r.nodeDrawerOpen = true
-	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
-	r.svc.InspectSelectedNode(id)
-}
-
-func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[string]probe.Latency) {
+func (p *Page) policyLatencyInline(c *ui.Context, id string, latencies map[string]probe.Latency) {
 	t := c.Theme()
 	value, ink := widget.Tr(c, "未检测"), t.TextMuted
-	if health, ok := r.groups.health[id]; ok {
+	if health, ok := p.Browser.Health[id]; ok {
 		value, ink = widget.Tr(c, "不可用"), t.Warning
 		if health.Alive {
 			value, ink = fmt.Sprintf("%d ms", health.Delay), t.Success

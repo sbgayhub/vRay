@@ -12,7 +12,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/app/probe"
-	xcore "github.com/sbgayhub/vray/internal/core"
+	"github.com/sbgayhub/vray/internal/ui/policies"
 	"github.com/sbgayhub/vray/internal/ui/regions"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
@@ -56,7 +56,7 @@ func (r *Root) homeLinkAction(c *ui.Context, title, glyph string, page Page, act
 }
 func dashboardNode(snap app.Snapshot) (app.ProfileView, bool) {
 	if snap.Settings.ActiveGroup != "" {
-		if exits := dashboardPolicyExits(snap); len(exits.Nodes) > 0 {
+		if exits := policies.DashboardExits(snap); len(exits.Nodes) > 0 {
 			for _, p := range snap.Profiles {
 				if p.ID == exits.Nodes[0].ID {
 					return p, true
@@ -65,7 +65,7 @@ func dashboardNode(snap app.Snapshot) (app.ProfileView, bool) {
 		}
 		groups := map[string]appGroupRef{}
 		for _, g := range snap.Groups {
-			groups[g.ID] = appGroupRef{source: g.SourceID, kind: g.Type, selected: policySelection(g)}
+			groups[g.ID] = appGroupRef{source: g.SourceID, kind: g.Type, selected: policies.Selection(g)}
 		}
 		root := groups[snap.Settings.ActiveGroup]
 		id := snap.Settings.ActiveGroup
@@ -97,18 +97,10 @@ func dashboardNode(snap app.Snapshot) (app.ProfileView, bool) {
 	return app.ProfileView{}, false
 }
 
-func dashboardPolicyExits(snap app.Snapshot) xcore.PolicyExits {
-	if snap.Phase == app.PhaseConnected && snap.Dashboard.PolicySince.Equal(snap.Since) &&
-		snap.Dashboard.PolicyExits.GroupID == snap.Settings.ActiveGroup {
-		return snap.Dashboard.PolicyExits
-	}
-	return xcore.PolicyExits{}
-}
-
 type appGroupRef struct{ source, kind, selected string }
 
 func (r *Root) home(c *ui.Context, snap app.Snapshot, stretch bool) {
-	if exits := dashboardPolicyExits(snap); len(exits.Nodes) > 0 && r.homeInspectionID != exits.Nodes[0].ID {
+	if exits := policies.DashboardExits(snap); len(exits.Nodes) > 0 && r.homeInspectionID != exits.Nodes[0].ID {
 		loading := false
 		for _, info := range snap.NodeDetails {
 			if info.Loading {
@@ -204,7 +196,7 @@ func (r *Root) home(c *ui.Context, snap app.Snapshot, stretch bool) {
 func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot, height float32) {
 	t := c.Theme()
 	p, hasNode := dashboardNode(snap)
-	exits := dashboardPolicyExits(snap)
+	exits := policies.DashboardExits(snap)
 	info := snap.NodeDetails[p.ID]
 	groupName, groupType := "", ""
 	for _, g := range snap.Groups {
@@ -267,7 +259,7 @@ func (r *Root) connectionCard(c *ui.Context, snap app.Snapshot, height float32) 
 							subtitle = info.Country + " · " + subtitle
 						}
 					} else {
-						subtitle = groupName + " · " + policyType(c, groupType)
+						subtitle = groupName + " · " + policies.TypeLabel(c, groupType)
 					}
 					if exits.Source == "waiting" {
 						subtitle = groupName + " · " + widget.Tr(c, "等待业务连接")
@@ -383,10 +375,10 @@ func (r *Root) quickSwitchPopover(c *ui.Context, snap app.Snapshot) {
 								if g.ExitCountry != "" {
 									regions.Flag(c, g.ExitCountry, 16, 11)
 								} else {
-									ui.Icon(c, widget.Icon(policyGlyph(g.Type))).Size(13, 13).TextColor(widget.AccentForeground(t))
+									ui.Icon(c, widget.Icon(policies.TypeGlyph(g.Type))).Size(13, 13).TextColor(widget.AccentForeground(t))
 								}
 								ui.Text(c, g.Name).FontSize(12).SingleLine().Grow(1).Basis(0)
-								ui.Text(c, policyType(c, g.Type)).FontSize(10).TextColor(t.TextMuted)
+								ui.Text(c, policies.TypeLabel(c, g.Type)).FontSize(10).TextColor(t.TextMuted)
 							})
 						})
 						if btn.Clicked() {
