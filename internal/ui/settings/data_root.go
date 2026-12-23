@@ -1,8 +1,9 @@
-package ui
+package settings
 
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cyenoch/mygoicons/lucide"
@@ -10,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
-	"github.com/sbgayhub/vray/internal/ui/settings"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 	"github.com/sbgayhub/vray/locales"
 )
@@ -54,97 +54,121 @@ func openDataDirectory(parent *mygo.Window, current, title, button string) (stri
 	return selected[0], nil
 }
 
-// pollDataRootOutcome 在下一帧把工作 goroutine 的结果交给视图。
-func (r *Root) pollDataRootOutcome() {
-	if r.dataRootResult == nil {
+// DataRoot 封装数据目录选择器：工作 goroutine 中等待原生对话框，
+// 结果通过 result 回到主线程，避免视图读取跨线程可变字段。
+type DataRoot struct {
+	busy          atomic.Bool
+	result        chan dataRootOutcome
+	PickDirectory func(parent *mygo.Window, current, title, button string) (string, error)
+	Relaunch      func()
+	form          dataRootForm
+}
+
+// NewDataRoot 返回带有默认目录选择器与重启回调的数据目录状态。
+func NewDataRoot(relaunch func()) DataRoot {
+	return DataRoot{
+		result:        make(chan dataRootOutcome, 1),
+		PickDirectory: openDataDirectory,
+		Relaunch:      relaunch,
+	}
+}
+
+// Clear 清除临时错误与结果反馈。
+func (d *DataRoot) Clear() {
+	d.form.clear()
+}
+
+// Poll 在下一帧把工作 goroutine 的结果交给视图。
+func (d *DataRoot) Poll() {
+	if d.result == nil {
 		return
 	}
 	select {
-	case outcome := <-r.dataRootResult:
-		r.dataRoot.clear()
-		r.dataRootBusy.Store(false)
+	case outcome := <-d.result:
+		d.form.clear()
+		d.busy.Store(false)
 		if outcome.canceled {
 			return
 		}
 		if outcome.err != nil {
-			r.dataRoot.errText = outcome.err.Error()
+			d.form.errText = outcome.err.Error()
 			return
 		}
-		r.dataRoot.result = "数据目录已设置，正在重启并迁移文件…"
+		d.form.result = "数据目录已设置，正在重启并迁移文件…"
 	default:
 	}
 }
 
-// finishDataRoot 发布结果，并在成功时请求应用重启。
-func (r *Root) finishDataRoot(err error, canceled bool) {
-	r.dataRootBusy.Store(false)
-	if r.dataRootResult != nil {
+// finish 发布结果，并在成功时请求应用重启。
+func (d *DataRoot) finish(err error, canceled bool) {
+	d.busy.Store(false)
+	if d.result != nil {
 		select {
-		case r.dataRootResult <- dataRootOutcome{err: err, canceled: canceled}:
+		case d.result <- dataRootOutcome{err: err, canceled: canceled}:
 		default:
 		}
 	}
-	if err == nil && !canceled && r.relaunch != nil {
-		r.relaunch()
+	if err == nil && !canceled && d.Relaunch != nil {
+		d.Relaunch()
 	}
 }
 
-// chooseDataRoot 异步打开目录选择器，再把选择交给服务写入定位文件。
-func (r *Root) chooseDataRoot() {
-	snap := r.svc.State().Snapshot()
-	if !snap.DataRootEditable || r.dataRootBusy.Load() {
+// Choose 异步打开目录选择器，再把选择交给服务写入定位文件。
+func (d *DataRoot) Choose(svc *app.Service, win *mygo.Window) {
+	snap := svc.State().Snapshot()
+	if !snap.DataRootEditable || d.busy.Load() {
 		return
 	}
-	picker := r.pickDirectory
+	picker := d.PickDirectory
 	if picker == nil {
-		r.finishDataRoot(fmt.Errorf("当前环境不支持打开目录选择器"), false)
+		d.finish(fmt.Errorf("当前环境不支持打开目录选择器"), false)
 		return
 	}
 
-	r.dataRootBusy.Store(true)
-	r.dataRoot.clear()
-	parent, current := r.win, snap.DataRoot
+	d.busy.Store(true)
+	d.form.clear()
+	parent, current := win, snap.DataRoot
 	title := locales.Translate(snap.Settings.Language, "选择 vRay 数据目录")
 	button := locales.Translate(snap.Settings.Language, "选择")
 	go func() {
 		target, err := picker(parent, current, title, button)
 		if err != nil {
-			r.finishDataRoot(fmt.Errorf("选择数据目录失败：%w", err), false)
+			d.finish(fmt.Errorf("选择数据目录失败：%w", err), false)
 			return
 		}
 		if strings.TrimSpace(target) == "" {
-			r.finishDataRoot(nil, true)
+			d.finish(nil, true)
 			return
 		}
-		err = <-r.svc.SetDataRoot(target)
-		r.finishDataRoot(err, false)
+		err = <-svc.SetDataRoot(target)
+		d.finish(err, false)
 	}()
 }
 
-// resetDataRoot 异步请求迁回平台默认目录。
-func (r *Root) resetDataRoot() {
-	snap := r.svc.State().Snapshot()
-	if !snap.DataRootEditable || r.dataRootBusy.Load() ||
+// Reset 异步请求迁回平台默认目录。
+func (d *DataRoot) Reset(svc *app.Service) {
+	snap := svc.State().Snapshot()
+	if !snap.DataRootEditable || d.busy.Load() ||
 		snap.DataRootDefault == "" || snap.DataRoot == snap.DataRootDefault {
 		return
 	}
 
-	r.dataRootBusy.Store(true)
-	r.dataRoot.clear()
+	d.busy.Store(true)
+	d.form.clear()
 	go func() {
-		err := <-r.svc.ResetDataRoot()
-		r.finishDataRoot(err, false)
+		err := <-svc.ResetDataRoot()
+		d.finish(err, false)
 	}()
 }
 
-// dataDirectorySection 显示数据目录，并允许用户选择新的位置。
-func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
+// Section 显示数据目录，并允许用户选择新的位置。
+func (d *DataRoot) Section(c *ui.Context, snap app.Snapshot, svc *app.Service, win *mygo.Window, copiedUntil *time.Time) {
 	t := c.Theme()
-	f := &r.dataRoot
-	busy := r.dataRootBusy.Load() || snap.DataRootSaving
-	copied := c.Now().Before(r.settingsF.PathCopiedUntil)
+	f := &d.form
+	busy := d.busy.Load() || snap.DataRootSaving
+	copied := copiedUntil != nil && c.Now().Before(*copiedUntil)
 
-	settings.Card(c, "file-text", "数据目录", func() {
+	Card(c, "file-text", "数据目录", func() {
 		mode := "标准用户目录"
 		if !snap.DataRootEditable {
 			mode = "固定目录"
@@ -166,7 +190,9 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 			}
 			if widget.Button(c, copyText, widget.WithIcon(copyIcon)).Height(28).FontSize(11).Clicked() && snap.DataRoot != "" {
 				c.WriteClipboard(snap.DataRoot)
-				r.settingsF.PathCopiedUntil = c.Now().Add(2 * time.Second)
+				if copiedUntil != nil {
+					*copiedUntil = c.Now().Add(2 * time.Second)
+				}
 			}
 			label := "选择数据目录"
 			if busy {
@@ -177,11 +203,11 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 				opts = append(opts, widget.Disabled())
 			}
 			if widget.Button(c, label, opts...).Height(28).FontSize(11).Clicked() {
-				r.chooseDataRoot()
+				d.Choose(svc, win)
 			}
 			if snap.DataRootEditable && !busy && snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
 				if widget.Button(c, "恢复默认目录", widget.WithIcon(lucide.RotateCcw())).Height(28).FontSize(11).Clicked() {
-					r.resetDataRoot()
+					d.Reset(svc)
 				}
 			}
 		})

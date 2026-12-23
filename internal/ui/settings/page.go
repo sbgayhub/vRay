@@ -1,30 +1,38 @@
-package ui
+package settings
 
 import (
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
-func (r *Root) settingsCancel(snap app.Snapshot) {
-	f := &r.settingsF
-	f.Reload(snap)
-	f.Result = ""
-	r.dataRoot.clear()
+// PageHooks 汇集设置页面需要宿主提供的动作。
+type PageHooks struct {
+	Win               *mygo.Window
+	DataRoot          *DataRoot
+	OpenConfigPreview func()
+	Update            func(c *ui.Context, snap app.Snapshot)
+	About             func(c *ui.Context, snap app.Snapshot)
 }
 
-// settingsPage 绘制清爽无编号的分页签设置页面。
-func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
+// Cancel 丢弃未保存的编辑，并清除最近一次保存结果。
+func (f *Draft) Cancel(snap app.Snapshot) {
+	f.Reload(snap)
+	f.Result = ""
+}
+
+// Page 绘制清爽无编号的分页签设置页面。
+func (f *Draft) Page(c *ui.Context, snap app.Snapshot, svc *app.Service, scroll *widget.Scroller, sidebarWidth float32, hooks PageHooks) {
 	t := c.Theme()
-	f := &r.settingsF
 	if f.Tab == "" {
 		f.Tab = "general"
 	}
 	if (f.Tab == "devnet" || strings.TrimSpace(f.Search) != "") && f.NeedsProbe() {
-		f.ProbeDevNet(r.svc)
+		f.ProbeDevNet(svc)
 	}
 
 	w, _ := c.Size()
@@ -79,13 +87,13 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 		if q := strings.TrimSpace(f.Search); q != "" {
 			scrollKey = "settings-search"
 		}
-		r.scroll.Keyed(c, scrollKey).Grow(1).Basis(0).FillWidth().Children(func() {
+		scroll.Keyed(c, scrollKey).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 8, 0).Children(func() {
 				shown := 0
 
 				if f.ShowCard("general", "连接 代理模式 系统代理 仅代理 TUN WFP MTU 路由表 本地端口 2080 HTTP SOCKS5 断线后自动重连") {
 					shown++
-					f.ProxySection(c, r.sidebarWidth())
+					f.ProxySection(c, sidebarWidth)
 				}
 				if f.ShowCard("general", "窗口 桌面窗口与开机启动 关闭窗口时留在托盘继续运行 开机时自动启动") {
 					shown++
@@ -93,7 +101,7 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 				}
 				if f.ShowCard("general", "局域网共享 LAN 0.0.0.0 认证 账号 密码") {
 					shown++
-					f.LANSection(c, snap, r.svc)
+					f.LANSection(c, snap, svc)
 				}
 				if f.ShowCard("stealth", "抗审查 伪装 UA User-Agent Sec-CH-UA WAF uTLS random android Fragment 分片 ECH finalmask UDP Noise 钉扎") {
 					shown++
@@ -105,35 +113,35 @@ func (r *Root) settingsPage(c *ui.Context, snap app.Snapshot) {
 				}
 				if f.ShowCard("devnet", "开发者网络直连放行 Tailscale EasyTier Astral ZeroTier Docker WSL VPN NO_PROXY 内网 局域网 MagicDNS") {
 					shown++
-					f.DevNetSection(c, r.svc, r.sidebarWidth())
+					f.DevNetSection(c, svc, sidebarWidth)
 				}
 				if f.ShowCard("telemetry", "实时连接追踪与出口情报 进程 追踪应用 PID ipapi.is IP 信息查询 密钥") {
 					shown++
-					f.TelemetrySection(c, snap, r.svc)
+					f.TelemetrySection(c, snap, svc)
 				}
 				if f.ShowCard("telemetry", "延迟测试 定时自动测速 自动测速间隔 分钟 最近10次 诊断 日志级别 连通性探测地址 204 并行数量 单节点超时 毫秒") {
 					shown++
-					f.ProbeAndLogSection(c, r.sidebarWidth())
+					f.ProbeAndLogSection(c, sidebarWidth)
 				}
 				if f.ShowCard("storage", "数据目录 存储 迁移 便携 portable VRAY_DATA vray.json") {
 					shown++
-					r.dataDirectorySection(c, snap)
+					hooks.DataRoot.Section(c, snap, svc, hooks.Win, &f.PathCopiedUntil)
 				}
 				if f.ShowCard("storage", "环境自检 运行自检 平台 geoip geosite 端口 wintun") {
 					shown++
-					f.SelfCheck(c, snap, r.svc, r.sidebarWidth())
+					f.SelfCheck(c, snap, svc, sidebarWidth)
 				}
 				if f.ShowCard("storage", "配置预览 Xray config.json 脱敏 备份 恢复 导出 导入") {
 					shown++
-					f.BackupSection(c, r.svc, r.openConfigPreview)
+					f.BackupSection(c, svc, hooks.OpenConfigPreview)
 				}
 				if f.ShowCard("about", "软件更新 自动检查更新 版本 发布") {
 					shown++
-					r.updateSettingsSection(c, snap)
+					hooks.Update(c, snap)
 				}
 				if f.ShowCard("about", "故障诊断与法律条款 免责声明与使用协议 诊断包 GitHub Xray") {
 					shown++
-					r.aboutSettingsSection(c, snap)
+					hooks.About(c, snap)
 				}
 
 				if shown == 0 {

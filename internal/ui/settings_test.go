@@ -277,14 +277,14 @@ func TestChoosingDataDirectoryPersistsAndRequestsRestart(t *testing.T) {
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
 	target := filepath.Join(t.TempDir(), "new-data")
 	relaunched := make(chan struct{}, 1)
-	r.pickDirectory = func(_ *mygo.Window, _, _, _ string) (string, error) {
+	r.dataRoot.PickDirectory = func(_ *mygo.Window, _, _, _ string) (string, error) {
 		return target, nil
 	}
-	r.relaunch = func() {
+	r.dataRoot.Relaunch = func() {
 		relaunched <- struct{}{}
 	}
 
-	r.chooseDataRoot()
+	r.dataRoot.Choose(svc, r.win)
 	select {
 	case <-relaunched:
 	case <-time.After(3 * time.Second):
@@ -512,16 +512,16 @@ func TestConfigPreviewModalRedactsByDefaultAndSwitches(t *testing.T) {
 	tr := ui.NewTester(r.View, 1120, 900)
 	tr.Frame()
 
-	r.openConfigPreview()
+	r.configPreview.OpenPreview(svc)
 	tr.Frame()
-	if !r.configPreview.open || !r.configPreview.redact {
+	if !r.configPreview.Open || !r.configPreview.Redact {
 		t.Fatal("config preview should open redacted by default")
 	}
-	if strings.Contains(r.configPreview.content, secretUUID) {
-		t.Fatalf("default config preview leaked UUID: %s", r.configPreview.content)
+	if strings.Contains(r.configPreview.Content, secretUUID) {
+		t.Fatalf("default config preview leaked UUID: %s", r.configPreview.Content)
 	}
-	if !strings.Contains(r.configPreview.content, "<REDACTED:UUID>") {
-		t.Fatalf("default config preview missing redacted placeholder: %s", r.configPreview.content)
+	if !strings.Contains(r.configPreview.Content, "<REDACTED:UUID>") {
+		t.Fatalf("default config preview missing redacted placeholder: %s", r.configPreview.Content)
 	}
 
 	// 切换至明文模式
@@ -529,8 +529,8 @@ func TestConfigPreviewModalRedactsByDefaultAndSwitches(t *testing.T) {
 		t.Fatalf("toggle redact: %v", err)
 	}
 	tr.Frame()
-	if r.configPreview.redact || !strings.Contains(r.configPreview.content, secretUUID) {
-		t.Fatalf("plaintext preview did not show UUID: redact=%v content=%s", r.configPreview.redact, r.configPreview.content)
+	if r.configPreview.Redact || !strings.Contains(r.configPreview.Content, secretUUID) {
+		t.Fatalf("plaintext preview did not show UUID: redact=%v content=%s", r.configPreview.Redact, r.configPreview.Content)
 	}
 
 	// 切换到 DNS 分段
@@ -538,7 +538,7 @@ func TestConfigPreviewModalRedactsByDefaultAndSwitches(t *testing.T) {
 		t.Fatalf("click DNS section: %v", err)
 	}
 	tr.Frame()
-	if r.configPreview.section != "dns" || !strings.Contains(r.configPreview.content, `"dns"`) {
-		t.Fatalf("unexpected dns section content: %s", r.configPreview.content)
+	if r.configPreview.Section != "dns" || !strings.Contains(r.configPreview.Content, `"dns"`) {
+		t.Fatalf("unexpected dns section content: %s", r.configPreview.Content)
 	}
 }

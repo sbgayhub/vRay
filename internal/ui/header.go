@@ -81,7 +81,8 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 				}
 				if widget.Button(c, "还原", widget.WithIcon(lucide.RotateCcw())).Label("取消").
 					Disabled(snap.SettingsSaving || f.Pending).Clicked() {
-					r.settingsCancel(snap)
+					r.settingsF.Cancel(snap)
+					r.dataRoot.Clear()
 				}
 			case PageConnections:
 				if !compact {

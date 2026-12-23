@@ -60,7 +60,7 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "软件更新":
 		return r.updateOpen
 	case "Xray 配置预览":
-		return r.configPreview.open
+		return r.configPreview.Open
 	case "免责声明与使用协议":
 		return r.legalOpen || r.consentOpen
 	}
@@ -100,7 +100,7 @@ func (r *Root) dismissPopup(kind string) {
 	case "软件更新":
 		r.updateOpen = false
 	case "Xray 配置预览":
-		r.configPreview.open = false
+		r.configPreview.Open = false
 	case "免责声明与使用协议":
 		r.legalOpen = false
 		r.consentOpen = r.svc.State().Snapshot().ConsentRequired
@@ -314,7 +314,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "软件更新":
 			r.updateDialog(c, snap)
 		case "Xray 配置预览":
-			r.configPreviewDialog(c)
+			r.configPreview.Dialog(c, r.svc, &r.scroll, r.renderingPopup, r.popupLayoutHeight, r.modal)
 		case "免责声明与使用协议":
 			r.legalDialog(c)
 			r.consentDialog(c, snap)

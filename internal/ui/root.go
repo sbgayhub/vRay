@@ -6,7 +6,6 @@ package ui
 
 import (
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -149,25 +148,16 @@ type Root struct {
 	ruleSimTarget string
 	// settingsF 是设置草稿；configPreview 是实时配置预览弹窗状态。
 	settingsF     settings.Draft
-	configPreview configPreviewState
-
-	// 数据目录选择器只在工作 goroutine 中等待原生对话框，结果通过
-	// dataRootResult 回到主线程，避免视图读取跨线程可变字段。
-	dataRootBusy   atomic.Bool
-	dataRootResult chan dataRootOutcome
-	pickDirectory  func(parent *mygo.Window, current, title, button string) (string, error)
-	relaunch       func()
-	dataRoot       dataRootForm
+	configPreview settings.ConfigPreview
+	dataRoot      settings.DataRoot
 }
 
 // NewRoot 返回基于服务的根视图，初始位于首页。
 func NewRoot(svc *app.Service) *Root {
 	r := &Root{
 		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID, nodeSel: -1, chartIndex: -1,
-		consentOpen:    svc.State().Snapshot().ConsentRequired,
-		dataRootResult: make(chan dataRootOutcome, 1),
-		pickDirectory:  openDataDirectory,
-		relaunch:       func() { mygo.App.Relaunch() },
+		consentOpen: svc.State().Snapshot().ConsentRequired,
+		dataRoot:    settings.NewDataRoot(func() { mygo.App.Relaunch() }),
 	}
 	return r
 }
@@ -208,7 +198,7 @@ func (r *Root) View(c *ui.Context) {
 		}
 	}
 	snap := r.svc.State().Snapshot()
-	r.pollDataRootOutcome()
+	r.dataRoot.Poll()
 	if r.cur == PageSettings {
 		r.settingsF.Sync(snap)
 	}
@@ -290,7 +280,7 @@ func (r *Root) View(c *ui.Context) {
 	r.languagePopover(c, snap)
 	r.tunProblemDialog(c, snap)
 	r.updateDialog(c, snap)
-	r.configPreviewDialog(c)
+	r.configPreview.Dialog(c, r.svc, &r.scroll, r.renderingPopup, r.popupLayoutHeight, r.modal)
 	r.legalDialog(c)
 	r.consentDialog(c, snap)
 	r.syncNativePopup(snap.Version)
@@ -484,7 +474,13 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot, fitHome bool) {
 	case PageRules:
 		r.rulesPage(c, snap)
 	case PageSettings:
-		r.settingsPage(c, snap)
+		r.settingsF.Page(c, snap, r.svc, &r.scroll, r.sidebarWidth(), settings.PageHooks{
+			Win:               r.win,
+			DataRoot:          &r.dataRoot,
+			OpenConfigPreview: func() { r.configPreview.OpenPreview(r.svc) },
+			Update:            r.updateSettingsSection,
+			About:             r.aboutSettingsSection,
+		})
 	case PageLogs:
 		r.logPage.View(c, snap, r.svc, &r.scroll)
 	case PageGroups:
