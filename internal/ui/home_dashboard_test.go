@@ -20,6 +20,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/diag"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/home"
 )
 
 func homeDashboardFixture(t *testing.T) (*Root, *app.Service) {
@@ -275,7 +276,7 @@ func TestHomeQualityLatencyLabelFollowsProtocol(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hint, tooltip, label := homeLatencyTexts(string(tc.protocol))
+			hint, tooltip, label := home.LatencyTexts(string(tc.protocol))
 			if hint != tc.wantHint || tooltip != tc.wantTooltip || label != tc.wantLabel {
 				t.Fatalf("home latency texts = (%q, %q, %q), want (%q, %q, %q)",
 					hint, tooltip, label, tc.wantHint, tc.wantTooltip, tc.wantLabel)

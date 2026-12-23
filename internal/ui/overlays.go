@@ -108,7 +108,7 @@ func (r *Root) popover(c *ui.Context, anchor ui.Element, open *bool, body func()
 		if open == &r.languageOpen {
 			kind = "语言设置"
 		}
-		if open == &r.quickSwitchOpen {
+		if open == &r.home.QuickSwitchOpen {
 			kind = "快捷切换"
 		}
 		if open == &r.rules.ScenePickerOpen {

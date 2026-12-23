@@ -14,6 +14,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/home"
 )
 
 func TestHomeChartOnlyUsesRecentThirtySeconds(t *testing.T) {
@@ -31,7 +32,7 @@ func TestHomeChartOnlyUsesRecentThirtySeconds(t *testing.T) {
 	if !tester.HasText("峰值 "+rateLabel(4096)) || !tester.HasText("30 s") {
 		t.Fatal("chart peak included an old sample or did not expose its time range")
 	}
-	if got := recentTraffic(svc.State().Snapshot().History); len(got) != 2 {
+	if got := home.RecentTraffic(svc.State().Snapshot().History); len(got) != 2 {
 		t.Fatal("chart retained samples outside 30 seconds")
 	}
 }
@@ -108,7 +109,7 @@ func TestHomePolicyDisplaysActualNodeAndPersistedExit(t *testing.T) {
 		t.Fatal("dashboard snapshot shares policy nodes")
 	}
 	svc.State().Update(func(sn *app.Snapshot) { sn.Dashboard.PolicySince = sn.Since.Add(-time.Minute) })
-	if _, ok := dashboardNode(svc.State().Snapshot()); ok {
+	if _, ok := home.DashboardNode(svc.State().Snapshot()); ok {
 		t.Fatal("a previous connection's automatic selection leaked into the current dashboard")
 	}
 }

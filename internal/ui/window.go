@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/home"
 	"github.com/sbgayhub/vray/internal/ui/regions"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
@@ -48,7 +49,7 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 			if r.lookAnchor.Clicked() {
 				if r.togglePopup("外观设置", &r.lookOpen) {
 					r.languageOpen = false
-					r.quickSwitchOpen = false
+					r.home.QuickSwitchOpen = false
 					r.rules.ScenePickerOpen = false
 					r.initAppearanceDraft(r.svc.State().Snapshot().Settings)
 				} else {
@@ -61,7 +62,7 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 
 func (r *Root) titleStatusPill(c *ui.Context, snap app.Snapshot, showRates bool) {
 	t := c.Theme()
-	node, hasNode := dashboardNode(snap)
+	node, hasNode := home.DashboardNode(snap)
 	info := snap.NodeDetails[node.ID]
 	groupName := ""
 	for _, g := range snap.Groups {
@@ -327,7 +328,7 @@ func (r *Root) languageButton(c *ui.Context) {
 	if r.languageAnchor.Clicked() {
 		if r.togglePopup("语言设置", &r.languageOpen) {
 			r.lookOpen = false
-			r.quickSwitchOpen = false
+			r.home.QuickSwitchOpen = false
 		}
 	}
 }

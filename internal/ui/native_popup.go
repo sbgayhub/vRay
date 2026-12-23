@@ -37,7 +37,7 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "外观设置":
 		return r.lookOpen
 	case "快捷切换":
-		return r.quickSwitchOpen
+		return r.home.QuickSwitchOpen
 	case "场景出口选择":
 		return r.rules.ScenePickerOpen
 	case "节点操作":
@@ -76,7 +76,7 @@ func (r *Root) dismissPopup(kind string) {
 		r.flushLookSaveImmediate()
 		r.lookOpen = false
 	case "快捷切换":
-		r.quickSwitchOpen = false
+		r.home.QuickSwitchOpen = false
 	case "场景出口选择":
 		r.rules.ScenePickerOpen = false
 	case "节点操作":
@@ -297,7 +297,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "外观设置":
 			r.appearancePopover(c, snap)
 		case "快捷切换":
-			r.quickSwitchPopover(c, snap)
+			r.home.QuickSwitchPopover(c, snap, r.svc, r.homeHost())
 		case "场景出口选择":
 			r.rules.ScenePickerPopover(c, snap, r.svc, r.rulesHost())
 		case "编辑节点":

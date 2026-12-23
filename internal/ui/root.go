@@ -13,6 +13,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/ui/connview"
+	"github.com/sbgayhub/vray/internal/ui/home"
 	"github.com/sbgayhub/vray/internal/ui/logview"
 	"github.com/sbgayhub/vray/internal/ui/nodes"
 	"github.com/sbgayhub/vray/internal/ui/policies"
@@ -65,8 +66,6 @@ type Root struct {
 	popupClosedAt                       time.Time
 	scroll                              widget.Scroller
 	statusCopiedUntil                   time.Time
-	quickSwitchOpen                     bool
-	quickSwitchAnchor                   ui.Element
 	connections                         connview.Page
 	win                                 *mygo.Window
 	svc                                 *app.Service
@@ -86,16 +85,13 @@ type Root struct {
 	lookSaveAfter                       time.Time
 	lookAnchor                          ui.Element
 	lookSaving                          <-chan struct{}
-	chartIndex                          int
-	homeCopiedUntil                     time.Time
-	homeInspectionID                    string
 	tunProblemReported                  bool
 	navCollapsed                        bool
 	policies                            policies.Page
 	sources                             sources.Page
+	home                                home.Page
 	nodes                               nodes.Page
 
-	// 日志筛选条件等视图本地 UI 状态：输入时不会访问服务。
 	tunProblemOpen bool
 	tunProblemSeen time.Time
 	updateOpen     bool
@@ -175,7 +171,7 @@ func (r *Root) rulesHost() rules.Host {
 		CloseOtherPopovers: func() {
 			r.languageOpen = false
 			r.lookOpen = false
-			r.quickSwitchOpen = false
+			r.home.ClosePopups()
 		},
 		BytesLabel: bytesLabel,
 	}
@@ -191,6 +187,37 @@ func (r *Root) nodesHost() nodes.Host {
 		Modal:          r.modal,
 		RateLabel:      rateLabel,
 		BytesLabel:     bytesLabel,
+	}
+}
+
+// homeHost 汇集首页仪表盘需要的滚动容器、弹窗、导航与标签能力。
+func (r *Root) homeHost() home.Host {
+	return home.Host{
+		Scroll:       &r.scroll,
+		SidebarWidth: r.sidebarWidth(),
+		TogglePopup:  r.togglePopup,
+		Popover:      r.popover,
+		CloseOtherPopovers: func() {
+			r.languageOpen = false
+			r.lookOpen = false
+		},
+		GeoLine:     r.geoLine,
+		OpenPage:    r.openPage,
+		PhaseLabel:  phaseLabel,
+		ButtonLabel: buttonLabel,
+		ModeLabel:   modeLabel,
+		SinceLabel:  sinceLabel,
+		RateLabel:   rateLabel,
+	}
+}
+
+// openPage 按路由 ID 切换到对应页面。
+func (r *Root) openPage(routeID string) {
+	for i, route := range pageRoutes {
+		if route.ID == routeID {
+			r.cur, r.route = Page(i), routeID
+			return
+		}
 	}
 }
 
@@ -286,7 +313,7 @@ func (r *Root) View(c *ui.Context) {
 	})
 
 	// 最后绘制，使对话框覆盖页面而不是位于其下方。
-	r.quickSwitchPopover(c, snap)
+	r.home.QuickSwitchPopover(c, snap, r.svc, r.homeHost())
 	r.rules.ScenePickerPopover(c, snap, r.svc, r.rulesHost())
 	r.nodes.EditDialog(c, r.svc, r.nodesHost())
 	r.nodes.QRDialog(c, r.nodesHost())
@@ -482,7 +509,7 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot, fitHome bool) {
 	r.pageHeader(c, snap)
 	switch r.cur {
 	case PageHome:
-		r.home(c, snap, fitHome)
+		r.home.View(c, snap, r.svc, fitHome, r.homeHost())
 	case PageNodes:
 		r.nodes.View(c, snap, r.svc, r.nodesHost())
 	case PageConnections:
