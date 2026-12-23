@@ -114,7 +114,7 @@ SOFTWARE.
 
 ## Icon and font assets
 
-`resources/icon.png` and `resources/tray*.png` are vRay's own artwork, © 2026
+`resources/icon.png` and `internal/shell/icons/tray-*.png` are vRay's own artwork, © 2026
 sbgayhub, all rights reserved.
 
 Text is rendered by MyGO's own text stack (`github.com/go-text/typesetting`),
@@ -199,4 +199,4 @@ authoritative text Xray-core itself carries.
 ## Reporting
 
 If anything in this file is wrong or missing, that is a licence defect and worth
-reporting: see the issue tracker linked from `docs/README.md`.
+reporting: see <https://github.com/sbgayhub/vRay/issues>.

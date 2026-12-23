@@ -143,17 +143,6 @@ func main() {
 	}); err != nil {
 		exit(err)
 	}
-	if err := writeIcon(filepath.Join(root, "resources", "tray.png"), 32, brandPal, badgeOptions{
-		halfExtent: 0.488,
-	}); err != nil {
-		exit(err)
-	}
-	if err := writeIcon(filepath.Join(root, "resources", "tray-template.png"), 32, palette{}, badgeOptions{
-		halfExtent: 0.488,
-		template:   true,
-	}); err != nil {
-		exit(err)
-	}
 	states := []struct {
 		name string
 		pal  palette
@@ -171,7 +160,7 @@ func main() {
 			exit(err)
 		}
 	}
-	fmt.Println("图标已生成：resources/icon.png、tray.png、tray-template.png、internal/shell/icons/*.png")
+	fmt.Println("图标已生成：resources/icon.png、internal/shell/icons/*.png")
 }
 
 func exit(err error) {
