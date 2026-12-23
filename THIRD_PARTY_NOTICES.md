@@ -171,7 +171,7 @@ compares this table with the build in both directions and
 | `go.yaml.in/yaml/v4` | v4.0.0 |
 | `go4.org/netipx` | v0.0.0-20260823151212-3075585bcbeb |
 | `golang.org/x/crypto` | v0.62.0 |
-| `golang.org/x/crypto/x509roots/fallback` | v0.0.0-20261221220334-4677eb4e1796 |
+| `golang.org/x/crypto/x509roots/fallback` | v0.0.0-20261222204925-9fdfd382df7f |
 | `golang.org/x/exp` | v0.0.0-20261221221335-b60be12c2001 |
 | `golang.org/x/image` | v0.49.0 |
 | `golang.org/x/net` | v0.65.0 |
