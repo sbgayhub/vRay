@@ -2,11 +2,16 @@ package ui
 
 import (
 	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 // 节点页默认全宽列出节点，右侧详情抽屉默认收起，点击节点后滑出显示服务器地址等详情。
@@ -276,5 +281,125 @@ func TestCountLabel(t *testing.T) {
 	}
 	if got := countLabel(2, 5); got != "显示 2 / 5 个节点" {
 		t.Fatalf("countLabel(2,5) = %q", got)
+	}
+}
+
+// 节点搜索框必须可输入：这是缩小长订阅范围的唯一方式。
+func TestNodeSearchAcceptsTyping(t *testing.T) {
+	r, _ := newRoot(t)
+	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+
+	tr := ui.NewTester(r.View, 960, 640)
+	tr.Frame()
+
+	count, ok := tr.Find("搜索节点")
+	if !ok {
+		t.Fatal("the count row is missing")
+	}
+	tr.ClickAt(count.X+count.W/2, count.Y+count.H/2)
+	tr.Frame()
+	tr.Type("zo")
+	tr.Frame()
+
+	if r.search != "zo" {
+		t.Fatalf("search = %q, want the typed text", r.search)
+	}
+}
+
+// 该框必须在其大部分高度上响应点击，而不只是文字所在的一行：
+// 一个 36px 高的控件只有 20px 内可响应，会让人觉得坏了。
+//
+// 它还守护外观：input.SearchInput 原本没有高度，并将行左侧内边距设为零，
+// 导致图标贴着边框，输入框看起来像页面中的空隙，而不是控件。
+// 正因如此，这个输入框由本包自行构建；该测试确保它仍是真实可点击的表面。
+func TestNodeSearchBoxLooksLikeAControl(t *testing.T) {
+	r, _ := newRoot(t)
+	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+
+	tr := ui.NewTester(r.View, 960, 640)
+	tr.Frame()
+
+	count, ok := tr.Find("搜索节点")
+	if !ok {
+		t.Fatal("the count row is missing")
+	}
+	if count.Y < 20 {
+		t.Fatalf("the toolbar sits at y=%.0f, so it has no room above it", count.Y)
+	}
+
+	hits, total := 0, 0
+	for dy := float32(2); dy < count.H-2; dy += 2 {
+		total++
+		r.search = ""
+		tr.ClickAt(count.X+count.W/2, count.Y+dy)
+		tr.Frame()
+		tr.Type("x")
+		tr.Frame()
+		if r.search == "x" {
+			hits++
+		}
+	}
+	if hits*2 < total {
+		t.Fatalf("only %d of %d rows of the search box accept a click", hits, total)
+	}
+}
+
+func TestDownloadSpeedUIShowsSavedResultAndManualControls(t *testing.T) {
+	for _, width := range []int{760, 1120} {
+		for _, theme := range []string{"light", "dark"} {
+			t.Run(fmt.Sprintf("%d/%s", width, theme), func(t *testing.T) {
+				r, svc := newRoot(t)
+				r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+				svc.State().Update(func(sn *app.Snapshot) {
+					sn.Settings.Theme = theme
+					sn.NodeSpeeds = map[string]app.DownloadTest{"p1": {DownloadSpeed: store.DownloadSpeed{
+						BytesPerSecond: 6553600, Bytes: 32 << 20, Duration: 5 * time.Second, CheckedAt: time.Now().UTC(),
+					}}}
+				})
+				tr := ui.NewTester(r.View, width, 820)
+				tr.Advance(time.Second)
+				button, found := tr.Find("下载测速")
+				if !found || button.Y < captionHeight || button.Y > 100 || button.X+button.W > float32(width) {
+					t.Fatalf("download action is not in page heading: %+v", button)
+				}
+				if !tr.HasText("6.25 MB/s") || !tr.HasText("延迟测速") {
+					t.Fatal("saved speed or manual measurement controls are missing")
+				}
+				if err := tr.Click("tokyo"); err != nil {
+					t.Fatal(err)
+				}
+				tr.Frame()
+				if !tr.HasText("重新测试下载速度") {
+					t.Fatal("drawer manual speed retest control is missing")
+				}
+				if out := os.Getenv("VRAY_DOWNLOAD_PREVIEW"); out != "" {
+					if err := os.MkdirAll(out, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					file, err := os.Create(filepath.Join(out, fmt.Sprintf("%s-%d.png", theme, width)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := png.Encode(file, tr.Image()); err != nil {
+						file.Close()
+						t.Fatal(err)
+					}
+					file.Close()
+				}
+				// 模拟引擎无法打开隧道，但实际按钮必须到达 worker，
+				// 并在失败时保留已保存的速度。
+				if err := tr.Click("下载测速"); err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(2 * time.Second)
+				for svc.State().Snapshot().NodeSpeeds["p1"].Running && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				result := svc.State().Snapshot().NodeSpeeds["p1"]
+				if result.Running || result.Error == "" || result.BytesPerSecond != 6553600 {
+					t.Fatalf("manual action/failure handling failed: %+v", result)
+				}
+			})
+		}
 	}
 }

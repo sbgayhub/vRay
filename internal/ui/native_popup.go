@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/popup"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // 系统背景材质属于原生窗口，而不属于父窗口帧缓冲中的元素。
@@ -24,7 +26,7 @@ type nativePopup struct {
 	maxHeight      int
 	height         int
 	measuredHeight int
-	appearance     *popupAppearance
+	appearance     *popup.Appearance
 }
 
 func (r *Root) popupIsOpen(kind string) bool {
@@ -122,10 +124,10 @@ func (r *Root) syncNativePopup(version uint64) {
 	}
 	if host.material != r.material {
 		host.material = r.material
-		host.window.SetVibrancy(materialFor(host.material))
+		host.window.SetVibrancy(widget.MaterialFor(host.material))
 		host.window.Invalidate()
 	}
-	host.appearance.setEnabled(materialFor(r.material) != mygo.VibrancyNone)
+	host.appearance.SetEnabled(widget.MaterialFor(r.material) != mygo.VibrancyNone)
 	if host.version != version {
 		host.version = version
 		host.window.Invalidate()
@@ -213,10 +215,10 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 		})
 	}
 	r.popupHost = host
-	host.appearance = bindPopupAppearance(r.win, host.window, parentWasActive)
-	host.appearance.setEnabled(materialFor(host.material) != mygo.VibrancyNone)
+	host.appearance = popup.BindAppearance(r.win, host.window, parentWasActive)
+	host.appearance.SetEnabled(widget.MaterialFor(host.material) != mygo.VibrancyNone)
 	// 创建时预留背景材质支持，之后即使选择“无”也应用该设置。
-	host.window.SetVibrancy(materialFor(host.material))
+	host.window.SetVibrancy(widget.MaterialFor(host.material))
 	host.window.OnClosed(func() {
 		if r.popupHost == host {
 			r.popupHost = nil
@@ -233,19 +235,19 @@ func (r *Root) showNativePopup(c *ui.Context, kind string, anchor ui.Rect, modal
 }
 
 func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
-	r.bindRootScrollWatcher(c)
+	r.scroll.Watch(c)
 	host.fitContent()
 	snap := r.svc.State().Snapshot()
-	setUILanguage(c, r.activeLanguage(snap))
+	widget.SetLanguage(c, r.activeLanguage(snap))
 	t, _, material, opacity := r.appearanceTheme(c, snap)
 	if host.window != nil && host.material != material {
 		host.material = material
-		host.window.SetVibrancy(materialFor(material))
+		host.window.SetVibrancy(widget.MaterialFor(material))
 	}
-	host.appearance.setEnabled(materialFor(material) != mygo.VibrancyNone)
-	showsMaterial := materialFor(material) != mygo.VibrancyNone && c.Vibrancy()
+	host.appearance.SetEnabled(widget.MaterialFor(material) != mygo.VibrancyNone)
+	showsMaterial := widget.MaterialFor(material) != mygo.VibrancyNone && c.Vibrancy()
 	if showsMaterial {
-		t = materialTheme(t, opacity)
+		t = widget.MaterialTheme(t, opacity)
 	}
 	c.SetTheme(&t)
 	// SetTheme 也会绘制根元素；若使用系统背景，随后清除其背景。

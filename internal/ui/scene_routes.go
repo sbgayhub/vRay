@@ -12,6 +12,8 @@ import (
 	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/regions"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 type nodeUsageTag struct {
@@ -49,9 +51,9 @@ func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsa
 		}
 		color := ui.Hex(spec.ColorHex)
 		if nid, ok := strings.CutPrefix(target, configgen.NodeTargetPrefix); ok {
-			add(nid, tr(c, spec.ShortName), color)
+			add(nid, widget.Tr(c, spec.ShortName), color)
 		} else if gid, ok := strings.CutPrefix(target, configgen.PolicyTargetPrefix); ok {
-			add(groupExit[gid], tr(c, spec.ShortName), color)
+			add(groupExit[gid], widget.Tr(c, spec.ShortName), color)
 		}
 	}
 
@@ -61,7 +63,7 @@ func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsa
 		}
 		label := strings.TrimSpace(rule.Name)
 		if label == "" {
-			label = tr(c, "规则")
+			label = widget.Tr(c, "规则")
 		}
 		if nid, ok := strings.CutPrefix(rule.Outbound, configgen.NodeTargetPrefix); ok {
 			add(nid, label, t.Accent)
@@ -72,9 +74,9 @@ func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsa
 
 	if snap.Settings.RoutingMode != "direct" {
 		if snap.Settings.ActiveGroup != "" {
-			add(groupExit[snap.Settings.ActiveGroup], tr(c, "其他流量"), t.Success)
+			add(groupExit[snap.Settings.ActiveGroup], widget.Tr(c, "其他流量"), t.Success)
 		} else if snap.Phase == app.PhaseConnected && snap.Active != "" {
-			add(snap.Active, tr(c, "其他流量"), t.Success)
+			add(snap.Active, widget.Tr(c, "其他流量"), t.Success)
 		}
 	}
 	return out
@@ -89,19 +91,19 @@ type resolvedOutboundSummary struct {
 
 func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isScene bool) resolvedOutboundSummary {
 	t := c.Theme()
-	accentInk := accentForeground(t)
+	accentInk := widget.AccentForeground(t)
 	target = strings.TrimSpace(target)
 	if target == "" || target == "follow" {
 		if isScene {
-			return resolvedOutboundSummary{Text: tr(c, "跟随其他流量"), Icon: "arrow-up-right", Ink: t.TextMuted}
+			return resolvedOutboundSummary{Text: widget.Tr(c, "跟随其他流量"), Icon: "arrow-up-right", Ink: t.TextMuted}
 		}
 		target = configgen.TagProxy
 	}
 	switch target {
 	case configgen.TagDirect:
-		return resolvedOutboundSummary{Text: tr(c, "直连 DIRECT"), Icon: "globe", Ink: t.Success}
+		return resolvedOutboundSummary{Text: widget.Tr(c, "直连 DIRECT"), Icon: "globe", Ink: t.Success}
 	case configgen.TagBlock:
-		return resolvedOutboundSummary{Text: tr(c, "拦截 BLOCK"), Icon: "ban", Ink: t.Danger}
+		return resolvedOutboundSummary{Text: widget.Tr(c, "拦截 BLOCK"), Icon: "ban", Ink: t.Danger}
 	case configgen.TagProxy:
 		if snap.Settings.ActiveGroup != "" {
 			for _, g := range snap.Groups {
@@ -132,7 +134,7 @@ func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isS
 				}
 			}
 		}
-		return resolvedOutboundSummary{Text: tr(c, "代理 PROXY"), Icon: "server", Ink: accentInk}
+		return resolvedOutboundSummary{Text: widget.Tr(c, "代理 PROXY"), Icon: "server", Ink: accentInk}
 	}
 
 	if gid, ok := strings.CutPrefix(target, configgen.PolicyTargetPrefix); ok {
@@ -153,21 +155,21 @@ func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isS
 				}
 			}
 		}
-		return resolvedOutboundSummary{Text: tr(c, "策略已移除（回退默认）"), Icon: "layers", Ink: t.Warning}
+		return resolvedOutboundSummary{Text: widget.Tr(c, "策略已移除（回退默认）"), Icon: "layers", Ink: t.Warning}
 	}
 
 	if nid, ok := strings.CutPrefix(target, configgen.NodeTargetPrefix); ok {
 		for _, p := range snap.Profiles {
 			if p.ID == nid {
 				return resolvedOutboundSummary{
-					Text:    tr(c, "固定：") + p.Name,
+					Text:    widget.Tr(c, "固定：") + p.Name,
 					Country: snap.NodeDetails[p.ID].Country,
 					Icon:    "lock",
 					Ink:     accentInk,
 				}
 			}
 		}
-		return resolvedOutboundSummary{Text: tr(c, "节点已移除（回退默认）"), Icon: "server", Ink: t.Warning}
+		return resolvedOutboundSummary{Text: widget.Tr(c, "节点已移除（回退默认）"), Icon: "server", Ink: t.Warning}
 	}
 	return resolvedOutboundSummary{Text: target, Icon: "server", Ink: accentInk}
 }
@@ -176,7 +178,7 @@ func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isS
 func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	w, _ := c.Size()
-	accentInk := accentForeground(t)
+	accentInk := widget.AccentForeground(t)
 	scenes := policy.SceneCatalog()
 	customCount := 0
 	for _, spec := range scenes {
@@ -185,21 +187,21 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 		}
 	}
 
-	panel(c, func() {
+	widget.Panel(c, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, lucide.Route()).Size(15, 15).TextColor(accentInk)
-				ui.Text(c, tr(c, "场景出口分流")).Bold().FontSize(13.5)
+				ui.Text(c, widget.Tr(c, "场景出口分流")).Bold().FontSize(13.5)
 			})
 			if customCount > 0 {
-				pillBadge(c, fmt.Sprintf(tr(c, "%d 个场景独立分流"), customCount), accentInk)
+				widget.Badge(c, fmt.Sprintf(widget.Tr(c, "%d 个场景独立分流"), customCount), accentInk)
 			} else {
-				pillBadge(c, "按场景指派策略或节点", t.TextMuted)
+				widget.Badge(c, "按场景指派策略或节点", t.TextMuted)
 			}
 			ui.Spacer(c)
-			ui.Text(c, tr(c, "策略负责「怎么选节点」，此处负责「哪类服务走哪个策略或固定节点」")).
+			ui.Text(c, widget.Tr(c, "策略负责「怎么选节点」，此处负责「哪类服务走哪个策略或固定节点」")).
 				FontSize(11).TextColor(t.TextMuted).SingleLine()
-			if textButton(c, "管理策略", withIcon(lucide.Layers())).Height(26).FontSize(11).Clicked() {
+			if widget.Button(c, "管理策略", widget.WithIcon(lucide.Layers())).Height(26).FontSize(11).Clicked() {
 				r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
 			}
 		})
@@ -231,10 +233,10 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 			})
 			ui.Column(c).Grow(1).Basis(180).Gap(2).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tr(c, "其他流量")).Bold().FontSize(12.5)
-					pillBadge(c, "默认兜底", t.Success)
+					ui.Text(c, widget.Tr(c, "其他流量")).Bold().FontSize(12.5)
+					widget.Badge(c, "默认兜底", t.Success)
 				})
-				ui.Text(c, tr(c, "未命中上方自定义规则、场景分流与国内直连的所有流量（如最低延迟策略或主力节点）")).
+				ui.Text(c, widget.Tr(c, "未命中上方自定义规则、场景分流与国内直连的所有流量（如最低延迟策略或主力节点）")).
 					FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 			})
 			r.sceneExitButton(c, "default", "其他流量", defaultTarget, defSummary, true)
@@ -259,12 +261,12 @@ func (r *Root) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec policy.Scen
 	ui.Row(c).FillWidth().MinWidth(0).Padding(10, 12).Radius(11).
 		Background(bg).Border(1, border).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(30, 30).Radius(8).Center().Shrink(0).Background(brand.Alpha(0.14)).Children(func() {
-			ui.Icon(c, lucideSVG(spec.Icon)).Size(15, 15).TextColor(brand)
+			ui.Icon(c, widget.Icon(spec.Icon)).Size(15, 15).TextColor(brand)
 		})
 		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(2).Background(brand)
-				ui.Text(c, tr(c, spec.Name)).Bold().FontSize(12.5).SingleLine()
+				ui.Text(c, widget.Tr(c, spec.Name)).Bold().FontSize(12.5).SingleLine()
 			})
 			ui.Text(c, spec.Subtitle).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Tooltip(spec.Subtitle)
 		})
@@ -280,7 +282,7 @@ func (r *Root) sceneExitButton(
 ) {
 	t := c.Theme()
 	btn := ui.ButtonBase(c).Label("场景出口 "+sceneName).
-		Tooltip(tr(c, "点击为此场景指派策略组、固定节点或直连/拦截")).
+		Tooltip(widget.Tr(c, "点击为此场景指派策略组、固定节点或直连/拦截")).
 		Height(30).Padding(0, 10).Radius(8).Shrink(0)
 	bg, border := t.Surface, t.Border
 	if highlighted {
@@ -294,9 +296,9 @@ func (r *Root) sceneExitButton(
 	btn.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if summary.Country != "" {
-				countryFlag(c, summary.Country, 15, 10)
+				regions.Flag(c, summary.Country, 15, 10)
 			} else {
-				ui.Icon(c, lucideSVG(summary.Icon)).Size(12.5, 12.5).TextColor(summary.Ink)
+				ui.Icon(c, widget.Icon(summary.Icon)).Size(12.5, 12.5).TextColor(summary.Ink)
 			}
 			txt := ui.Text(c, summary.Text).FontSize(11.5).SingleLine().MaxWidth(168).TextColor(summary.Ink)
 			if highlighted {
@@ -366,10 +368,10 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 		return
 	}
 	t := c.Theme()
-	accentInk := accentForeground(t)
+	accentInk := widget.AccentForeground(t)
 	sceneID := r.scenePickerID
 	isDefault := sceneID == "default"
-	sceneTitle := tr(c, "其他流量")
+	sceneTitle := widget.Tr(c, "其他流量")
 	currentTarget := ""
 	if isDefault {
 		if snap.Settings.ActiveGroup != "" {
@@ -378,7 +380,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 			currentTarget = configgen.NodeTargetPrefix + snap.Active
 		}
 	} else if spec, ok := policy.SceneByID(sceneID); ok {
-		sceneTitle = tr(c, spec.Name)
+		sceneTitle = widget.Tr(c, spec.Name)
 		currentTarget = strings.TrimSpace(snap.Settings.SceneRoutes[sceneID])
 	} else {
 		r.scenePickerOpen = false
@@ -389,12 +391,12 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 	r.popover(c, r.scenePickerAnchor, &r.scenePickerOpen, func() {
 		ui.Column(c).Width(304).Gap(8).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf(tr(c, "为「%s」选择出口"), sceneTitle)).Bold().FontSize(13.5)
+				ui.Text(c, fmt.Sprintf(widget.Tr(c, "为「%s」选择出口"), sceneTitle)).Bold().FontSize(13.5)
 				ui.Spacer(c)
-				pillBadge(c, "即时生效", accentInk)
+				widget.Badge(c, "即时生效", accentInk)
 			})
 
-			r.vScroll(c).FillWidth().MaxHeight(348).Children(func() {
+			r.scroll.Scroll(c).FillWidth().MaxHeight(348).Children(func() {
 				ui.Column(c).FillWidth().Gap(7).Children(func() {
 					if !isDefault {
 						for _, opt := range []struct {
@@ -407,7 +409,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 							{value: configgen.TagBlock, label: "拦截拒绝 (BLOCK)", icon: "ban", ink: t.Danger},
 						} {
 							active := currentTarget == opt.value || (opt.value == "" && currentTarget == "follow")
-							if scenePickerItem(c, "", opt.icon, tr(c, opt.label), "", opt.ink, active) {
+							if scenePickerItem(c, "", opt.icon, widget.Tr(c, opt.label), "", opt.ink, active) {
 								r.svc.SetSceneOutbound(sceneID, opt.value)
 								r.scenePickerOpen = false
 							}
@@ -417,7 +419,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 					// 策略组选择 + 一键快捷建组
 					ui.Divider(c)
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "走策略组")).Bold().FontSize(11).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "走策略组")).Bold().FontSize(11).TextColor(t.TextMuted)
 						ui.Spacer(c)
 						ui.Text(c, fmt.Sprintf("%d", len(snap.Groups))).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted)
 					})
@@ -437,7 +439,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 						}
 					}
 					if len(snap.Profiles) > 0 {
-						availCountries := availableExitCountries(snap, "")
+						availCountries := regions.Available(snap, "")
 						for _, preset := range quickPresetsForScene(sceneID) {
 							if preset.exitCountry != "" {
 								hasCountry := false
@@ -461,7 +463,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 							if alreadyExists {
 								continue
 							}
-							btn := ui.ButtonBase(c).Label(tr(c, preset.label)).FillWidth().Height(29).
+							btn := ui.ButtonBase(c).Label(widget.Tr(c, preset.label)).FillWidth().Height(29).
 								Padding(0, 9).Radius(7).Background(t.Accent.Alpha(0.08)).Border(1, t.Accent.Alpha(0.32))
 							if btn.Hovered() {
 								btn.Background(t.Accent.Alpha(0.15))
@@ -470,9 +472,9 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 									ui.Icon(c, lucide.Plus()).Size(12, 12).TextColor(accentInk)
 									if preset.exitCountry != "" {
-										countryFlag(c, preset.exitCountry, 14, 10)
+										regions.Flag(c, preset.exitCountry, 14, 10)
 									}
-									ui.Text(c, tr(c, preset.label)).FontSize(11).SingleLine().TextColor(accentInk)
+									ui.Text(c, widget.Tr(c, preset.label)).FontSize(11).SingleLine().TextColor(accentInk)
 								})
 							})
 							if btn.Clicked() {
@@ -485,8 +487,8 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 					// 直接绑定单个固定节点
 					if len(snap.Profiles) > 0 {
 						ui.Divider(c)
-						ui.Text(c, tr(c, "或直接固定到单个节点")).Bold().FontSize(11).TextColor(t.TextMuted)
-						searchInput(c, "搜索分流节点", &r.scenePickerQuery, "搜索节点名、国家或出口 IP").Height(28)
+						ui.Text(c, widget.Tr(c, "或直接固定到单个节点")).Bold().FontSize(11).TextColor(t.TextMuted)
+						widget.SearchInput(c, "搜索分流节点", &r.scenePickerQuery, "搜索节点名、国家或出口 IP").Height(28)
 						nodes := filterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.scenePickerQuery)
 						for _, p := range nodes {
 							val := configgen.NodeTargetPrefix + p.ID
@@ -502,7 +504,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 							}
 						}
 						if len(nodes) == 0 {
-							ui.Text(c, tr(c, "没有匹配的节点")).FontSize(11).TextColor(t.TextMuted)
+							ui.Text(c, widget.Tr(c, "没有匹配的节点")).FontSize(11).TextColor(t.TextMuted)
 						}
 					}
 				})
@@ -532,13 +534,13 @@ func scenePickerItem(
 	btn.Children(func() {
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 			if country != "" {
-				countryFlag(c, country, 15, 10)
+				regions.Flag(c, country, 15, 10)
 			} else {
 				ink := t.TextMuted
 				if active {
 					ink = activeInk
 				}
-				ui.Icon(c, lucideSVG(iconName)).Size(13, 13).TextColor(ink).Shrink(0)
+				ui.Icon(c, widget.Icon(iconName)).Size(13, 13).TextColor(ink).Shrink(0)
 			}
 			txt := ui.Text(c, title).FontSize(12).SingleLine().Grow(1).Basis(0)
 			if active {

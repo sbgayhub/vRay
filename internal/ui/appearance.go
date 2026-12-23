@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/Cyenoch/mygoicons/lucide"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/app/prefs"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 type materialOption struct {
@@ -55,8 +57,8 @@ func (r *Root) initAppearanceDraft(settings prefs.View) {
 	if r.lookTheme == "" {
 		r.lookTheme = "system"
 	}
-	r.lookMaterial = normalizeMaterialForOS(runtime.GOOS, settings.Material)
-	r.lookOpacity = clampMaterialOpacity(settings.MaterialOpacity)
+	r.lookMaterial = widget.NormalizeMaterialForOS(runtime.GOOS, settings.Material)
+	r.lookOpacity = widget.ClampMaterialOpacity(settings.MaterialOpacity)
 	r.lookOpacityF = float64(r.lookOpacity)
 	r.lookAccent = settings.Accent
 	if r.lookAccent == "" {
@@ -75,10 +77,10 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 		}
 	}
 	if r.lookMaterial == "" {
-		r.lookMaterial = normalizeMaterialForOS(runtime.GOOS, snap.Settings.Material)
+		r.lookMaterial = widget.NormalizeMaterialForOS(runtime.GOOS, snap.Settings.Material)
 	}
 	if r.lookOpacity <= 0 {
-		r.lookOpacity = clampMaterialOpacity(snap.Settings.MaterialOpacity)
+		r.lookOpacity = widget.ClampMaterialOpacity(snap.Settings.MaterialOpacity)
 		r.lookOpacityF = float64(r.lookOpacity)
 	} else if r.lookOpacityF < float64(store.MinMaterialOpacity) || r.lookOpacityF > float64(store.MaxMaterialOpacity) {
 		r.lookOpacityF = float64(r.lookOpacity)
@@ -92,31 +94,31 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 	r.flushDueLookSave(c)
 
 	t := c.Theme()
-	accentInk := accentForeground(t)
+	accentInk := widget.AccentForeground(t)
 	_, height := c.Size()
 	maxHeight := height - 76
 	if r.renderingPopup {
 		maxHeight = r.popupLayoutHeight - 32
 	}
-	selectedMat := normalizeMaterialForOS(runtime.GOOS, r.lookMaterial)
+	selectedMat := widget.NormalizeMaterialForOS(runtime.GOOS, r.lookMaterial)
 	materialEnabled := selectedMat != "none"
 
 	r.popover(c, r.lookAnchor, &r.lookOpen, func() {
-		r.vScroll(c).Width(272).MaxHeight(maxHeight).Children(func() {
+		r.scroll.Scroll(c).Width(272).MaxHeight(maxHeight).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				// 顶部标题栏（实时切换自动生效，无冗余“完成”按钮）
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(24, 24).Radius(7).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
 						ui.Icon(c, lucide.Palette()).Size(14, 14).TextColor(accentInk)
 					})
-					ui.Text(c, tr(c, "个性化外观")).Bold().FontSize(14.5)
+					ui.Text(c, widget.Tr(c, "个性化外观")).Bold().FontSize(14.5)
 					ui.Spacer(c)
-					pillBadge(c, "实时生效", accentInk)
+					widget.Badge(c, "实时生效", accentInk)
 				})
 
 				// 1. 主题模式
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, tr(c, "主题模式")).Bold().FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, widget.Tr(c, "主题模式")).Bold().FontSize(11.5).TextColor(t.TextMuted)
 					ui.Row(c).FillWidth().Gap(6).Children(func() {
 						for _, mode := range []struct {
 							value, label string
@@ -127,7 +129,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 							{value: "dark", label: "深色", icon: lucide.Moon()},
 						} {
 							active := r.lookTheme == mode.value
-							card := ui.ButtonBase(c).Label(tr(c, mode.label)).Grow(1).Basis(0).Height(34).Radius(8).Center()
+							card := ui.ButtonBase(c).Label(widget.Tr(c, mode.label)).Grow(1).Basis(0).Height(34).Radius(8).Center()
 							bg, border := t.SurfaceHover.Alpha(0.42), t.Border.Alpha(0.75)
 							ink := t.Text
 							if active {
@@ -141,7 +143,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 							card.Children(func() {
 								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 									ui.Icon(c, mode.icon).Size(13.5, 13.5).TextColor(ink)
-									txt := ui.Text(c, tr(c, mode.label)).FontSize(12).SingleLine().TextColor(ink)
+									txt := ui.Text(c, widget.Tr(c, mode.label)).FontSize(12).SingleLine().TextColor(ink)
 									if active {
 										txt.Bold()
 									}
@@ -159,7 +161,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 				materials := windowMaterialsForOS(runtime.GOOS)
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "窗口材质")).Bold().FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "窗口材质")).Bold().FontSize(11.5).TextColor(t.TextMuted)
 						ui.Spacer(c)
 						if plat := materialPlatformLabel(runtime.GOOS); plat != "" {
 							ui.Text(c, plat).FontSize(10.5).TextColor(t.TextMuted)
@@ -169,7 +171,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 						ui.Row(c).FillWidth().Gap(6).Children(func() {
 							for _, opt := range materials[rowStart:min(rowStart+2, len(materials))] {
 								active := selectedMat == opt.value
-								card := ui.ButtonBase(c).Label(tr(c, opt.title)).Grow(1).Basis(0).
+								card := ui.ButtonBase(c).Label(widget.Tr(c, opt.title)).Grow(1).Basis(0).
 									Height(46).Padding(6, 9).Radius(9)
 								bg, border := t.SurfaceHover.Alpha(0.42), t.Border.Alpha(0.75)
 								if active {
@@ -183,7 +185,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 								card.Children(func() {
 									ui.Column(c).Fill().Justify(ui.SpaceBetween).Children(func() {
 										ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-											title := ui.Text(c, tr(c, opt.title)).FontSize(12).SingleLine()
+											title := ui.Text(c, widget.Tr(c, opt.title)).FontSize(12).SingleLine()
 											if active {
 												title.Bold().TextColor(accentInk)
 											}
@@ -192,7 +194,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 												ui.Icon(c, lucide.Check()).Size(12, 12).TextColor(accentInk)
 											}
 										})
-										ui.Text(c, tr(c, opt.subtitle)).FontSize(10).TextColor(t.TextMuted).SingleLine()
+										ui.Text(c, widget.Tr(c, opt.subtitle)).FontSize(10).TextColor(t.TextMuted).SingleLine()
 									})
 								})
 								if card.Clicked() && selectedMat != opt.value {
@@ -213,14 +215,14 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 							iconInk = accentInk
 						}
 						ui.Icon(c, lucide.Droplets()).Size(12.5, 12.5).TextColor(iconInk)
-						ui.Text(c, tr(c, "控件通透度")).Bold().FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "控件通透度")).Bold().FontSize(11.5).TextColor(t.TextMuted)
 						ui.Spacer(c)
 						if materialEnabled {
 							if r.lookOpacity != store.DefaultMaterialOpacity {
-								resetBtn := ui.ButtonBase(c).Label(tr(c, "重置通透度")).Height(18).Padding(0, 6).Radius(4).
+								resetBtn := ui.ButtonBase(c).Label(widget.Tr(c, "重置通透度")).Height(18).Padding(0, 6).Radius(4).
 									Background(t.SurfaceHover).Center()
 								resetBtn.Children(func() {
-									ui.Text(c, tr(c, "默认")).FontSize(10).TextColor(t.TextMuted)
+									ui.Text(c, widget.Tr(c, "默认")).FontSize(10).TextColor(t.TextMuted)
 								})
 								if resetBtn.Clicked() {
 									r.lookOpacity = store.DefaultMaterialOpacity
@@ -231,15 +233,15 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 							ui.Text(c, fmt.Sprintf("%d%%", r.lookOpacity)).Bold().FontSize(11.5).
 								FontFeatures("tnum").TextColor(accentInk)
 						} else {
-							ui.Text(c, tr(c, "纯色下不可用")).FontSize(10.5).TextColor(t.TextMuted)
+							ui.Text(c, widget.Tr(c, "纯色下不可用")).FontSize(10.5).TextColor(t.TextMuted)
 						}
 					})
 					ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "沉稳")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
+						ui.Text(c, widget.Tr(c, "沉稳")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
 						slider := ui.Slider(c, &r.lookOpacityF, store.MinMaterialOpacity, store.MaxMaterialOpacity).
 							Step(1).Grow(1).Basis(0).Label("材质通透度").Disabled(!materialEnabled)
-						ui.Text(c, tr(c, "通透")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
-						nextOpacity := clampMaterialOpacity(int(math.Round(r.lookOpacityF)))
+						ui.Text(c, widget.Tr(c, "通透")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
+						nextOpacity := widget.ClampMaterialOpacity(int(math.Round(r.lookOpacityF)))
 						if materialEnabled && (slider.Changed() || nextOpacity != r.lookOpacity) {
 							r.lookOpacity = nextOpacity
 							r.lookOpacityF = float64(nextOpacity)
@@ -259,7 +261,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 				}
 				ui.Column(c).FillWidth().Gap(7).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "强调色")).Bold().FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "强调色")).Bold().FontSize(11.5).TextColor(t.TextMuted)
 						ui.Spacer(c)
 						sysActive := r.lookAccent == "system"
 						sysBtn := ui.ButtonBase(c).Label("系统强调色").Height(22).Padding(0, 8).Radius(6)
@@ -273,7 +275,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 						sysBtn.Children(func() {
 							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, lucide.Sparkles()).Size(11, 11).TextColor(sysInk)
-								txt := ui.Text(c, tr(c, "跟随系统")).FontSize(10.5).SingleLine().TextColor(sysInk)
+								txt := ui.Text(c, widget.Tr(c, "跟随系统")).FontSize(10.5).SingleLine().TextColor(sysInk)
 								if sysActive {
 									txt.Bold()
 								}
@@ -293,7 +295,7 @@ func (r *Root) appearancePopover(c *ui.Context, snap app.Snapshot) {
 							for _, color := range colors[start:min(start+6, len(colors))] {
 								swatch := ui.Hex(color.value)
 								active := r.lookAccent == color.value
-								b := ui.ButtonBase(c).Label(color.name).Tooltip(tr(c, color.name)).
+								b := ui.ButtonBase(c).Label(color.name).Tooltip(widget.Tr(c, color.name)).
 									Size(28, 28).Radius(14).Background(swatch).Center()
 								if active {
 									b.Border(2, t.Text)
@@ -329,7 +331,7 @@ func (r *Root) saveLook() {
 		r.lookSaveDirty = true
 	} else {
 		r.lookSaving = r.svc.SaveAppearanceWithOpacity(
-			r.lookTheme, r.lookMaterial, r.lookAccent, clampMaterialOpacity(r.lookOpacity),
+			r.lookTheme, r.lookMaterial, r.lookAccent, widget.ClampMaterialOpacity(r.lookOpacity),
 		)
 	}
 	if r.win != nil {
@@ -360,7 +362,7 @@ func (r *Root) flushDueLookSave(c *ui.Context) {
 	r.lookSaveDirty = false
 	r.lookSaveAfter = time.Time{}
 	r.lookSaving = r.svc.SaveAppearanceWithOpacity(
-		r.lookTheme, r.lookMaterial, r.lookAccent, clampMaterialOpacity(r.lookOpacity),
+		r.lookTheme, r.lookMaterial, r.lookAccent, widget.ClampMaterialOpacity(r.lookOpacity),
 	)
 }
 
@@ -372,271 +374,69 @@ func (r *Root) flushLookSaveImmediate() {
 	if r.lookSaving == nil {
 		r.lookSaveDirty = false
 		r.lookSaving = r.svc.SaveAppearanceWithOpacity(
-			r.lookTheme, r.lookMaterial, r.lookAccent, clampMaterialOpacity(r.lookOpacity),
+			r.lookTheme, r.lookMaterial, r.lookAccent, widget.ClampMaterialOpacity(r.lookOpacity),
 		)
 	}
 }
 
-func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
-	t := c.Theme()
-	w, _ := c.Size()
-	browser := r.cur == PageNodes || r.cur == PageConnections
-	compact := w < 1100
-	header := ui.Column(c).FillWidth().Shrink(0).Gap(5).Label("页面标题栏")
-	if browser {
-		header.Height(browserHeaderHeight(w))
-	} else if r.cur == PageGroups || r.cur == PageSettings {
-		header.Height(56)
+func (r *Root) appearanceTheme(c *ui.Context, snap app.Snapshot) (ui.Theme, string, string, int) {
+	preference, material, accent := snap.Settings.Theme, snap.Settings.Material, snap.Settings.Accent
+	opacity := snap.Settings.MaterialOpacity
+	if r.lookOpen {
+		preference, material, accent = r.lookTheme, r.lookMaterial, r.lookAccent
+		if r.lookOpacity > 0 {
+			opacity = r.lookOpacity
+		}
 	}
-	header.Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, routeLabel(c, r.cur)).Bold().FontSize(t.Rem(1.5)).SingleLine().Shrink(0)
-			switch r.cur {
-			case PageConnections:
-				ui.Text(c, fmt.Sprintf(tr(c, "共 %d 条连接"), len(r.connections.rows))).FontSize(12).TextColor(t.TextMuted)
-			case PageNodes:
-				ui.Text(c, tr(c, countLabel(len(r.visibleProfilesForNodes(snap)), len(snap.Profiles)))).FontSize(12).TextColor(t.TextMuted).SingleLine()
-			case PageSources:
-				enabledCnt := 0
-				for _, s := range snap.Sources {
-					if s.Enabled {
-						enabledCnt++
-					}
-				}
-				ui.Text(c, fmt.Sprintf(tr(c, "共 %d 个订阅 · %d 个已启用"), len(snap.Sources), enabledCnt)).FontSize(12).TextColor(t.TextMuted)
-			case PageGroups:
-				ui.Text(c, fmt.Sprintf(tr(c, "共 %d 个策略"), len(snap.Groups))).FontSize(12).TextColor(t.TextMuted)
-			case PageRules:
-				ui.Text(c, fmt.Sprintf(tr(c, "共 %d 条规则"), len(snap.Rules))).FontSize(12).TextColor(t.TextMuted)
-			}
-			ui.Spacer(c)
-			c.Key(int(r.cur))
-			if browser && !compact {
-				searchW := float32(224)
-				if r.cur == PageConnections {
-					searchW = 240
-				}
-				ui.Box(c).Width(searchW).Shrink(0).Children(func() { r.browserSearch(c) })
-			}
-			switch r.cur {
-			case PageGroups:
-				if snap.Settings.ActiveGroup != "" && textButton(c, "切回单节点出站", withIcon(lucide.Server())).
-					Label("使用单节点").Disabled(snap.GroupBusy).
-					Tooltip(tr(c, "切回单节点直接出站")).Clicked() {
-					r.svc.SetPolicy("", "", true)
-				}
-				if textButton(c, "新建策略", primary(), withIcon(lucide.Plus())).
-					Label("新建策略组").Disabled(snap.GroupBusy).
-					Tooltip(tr(c, "支持锁定固定出口国家，并配置固定节点、最低延迟、负载均衡或故障转移")).Clicked() {
-					r.openNewPolicyGroup(snap)
-				}
-			case PageSettings:
-				f := &r.settingsF
-				dirty := f.isDirty(snap)
-				if !dirty && !snap.SettingsSaving && !f.pending {
-					pillBadge(c, "✓ 已同步", t.TextMuted)
-				} else if dirty {
-					pillBadge(c, "● 未保存", t.Warning)
-				}
-				if snap.SettingsSaving || f.pending {
-					textButton(c, "保存中…", disabled(), withIcon(lucide.Save()))
-				} else if prob := f.firstProblem(); prob != "" {
-					textButton(c, "保存", disabled(), withIcon(lucide.Save())).Tooltip(prob)
-				} else if textButton(c, "保存", primary(), withIcon(lucide.Save())).
-					Tooltip(tr(c, "改模式或端口后需要重新连接才生效")).Clicked() {
-					r.settingsSave()
-				}
-				if textButton(c, "还原", withIcon(lucide.RotateCcw())).Label("取消").
-					Disabled(snap.SettingsSaving || f.pending).Clicked() {
-					r.settingsCancel(snap)
-				}
-			case PageConnections:
-				if !compact {
-					r.connectionFilters(c)
-				}
-				pauseLabel := "暂停刷新"
-				pauseIcon := lucide.Pause()
-				pauseOpts := []buttonOption{}
-				if r.connections.paused {
-					pauseLabel = "继续刷新"
-					pauseIcon = lucide.Play()
-					pauseOpts = append(pauseOpts, warningTone())
-				}
-				pauseOpts = append(pauseOpts, withIcon(pauseIcon))
-				if textButton(c, pauseLabel, pauseOpts...).Height(32).Clicked() {
-					r.connections.paused = !r.connections.paused
-				}
-			case PageNodes:
-				if r.svc.Testing() {
-					if textButton(c, "取消延迟测速", warningTone(), withIcon(lucide.Square())).Clicked() {
-						r.svc.CancelTest()
-					}
-				} else if textButton(c, "延迟测速", withIcon(lucide.Zap())).Clicked() {
-					r.svc.TestAll()
-				}
-				running := false
-				for _, test := range snap.NodeSpeeds {
-					running = running || test.Running
-				}
-				if running {
-					if textButton(c, "停止下载测速", warningTone(), withIcon(lucide.Square())).Clicked() {
-						r.svc.CancelDownload()
-					}
-				} else {
-					visible := r.visibleProfilesForNodes(snap)
-					opts := []buttonOption{withIcon(lucide.Download())}
-					if len(visible) == 0 {
-						opts = append(opts, disabled())
-					}
-					if textButton(c, "下载测速", opts...).
-						Tooltip(tr(c, "顺序测试当前列表节点的单连接下载速度，可随时点击停止")).Clicked() {
-						if r.nodeDrawerOpen && r.selectedNode != "" {
-							r.svc.TestDownload(r.selectedNode)
-						} else if len(visible) == 1 {
-							r.svc.TestDownload(visible[0].ID)
-						} else {
-							ids := make([]string, len(visible))
-							for i := range visible {
-								ids[i] = visible[i].ID
-							}
-							r.svc.TestDownloads(ids)
-						}
-					}
-				}
-				if !compact {
-					inspecting := false
-					for _, d := range snap.NodeDetails {
-						if d.Loading {
-							inspecting = true
-							break
-						}
-					}
-					if inspecting {
-						if textButton(c, "停止查询", warningTone(), withIcon(lucide.Square())).Clicked() {
-							r.svc.CancelNodeLookup()
-						}
-					} else {
-						visible := r.visibleProfilesForNodes(snap)
-						var missing []string
-						for _, p := range visible {
-							if snap.NodeDetails[p.ID].IP == "" {
-								missing = append(missing, p.ID)
-							}
-						}
-						opts := []buttonOption{withIcon(lucide.Globe())}
-						if len(missing) == 0 {
-							opts = append(opts, disabled())
-						}
-						if textButton(c, "补齐出口 IP", opts...).Label("补齐出口").
-							Tooltip(tr(c, "顺序查询当前列表中尚未获取出口 IP 与国旗的节点")).Clicked() {
-							r.svc.InspectNodes(missing)
-						}
-					}
-					if textButton(c, "导入", primary(), withIcon(lucide.Plus())).Label("+ 导入").Clicked() {
-						r.importOpen = true
-						r.importAttempted = false
-					}
-				}
-			case PageSources:
-				anyUpdating := false
-				anyEnabled := false
-				for _, s := range snap.Sources {
-					anyUpdating = anyUpdating || s.Updating
-					anyEnabled = anyEnabled || s.Enabled
-				}
-				if len(snap.Sources) > 0 {
-					opts := []buttonOption{withIcon(lucide.RefreshCw())}
-					if anyUpdating || !anyEnabled {
-						opts = append(opts, disabled())
-					}
-					if textButton(c, "全部更新", opts...).Clicked() {
-						r.svc.RefreshAllSources()
-					}
-				}
-				if textButton(c, "添加订阅", primary(), withIcon(lucide.Plus())).Clicked() {
-					r.importOpen = true
-					r.importAttempted = false
-				}
-			case PageRules:
-				if textButton(c, "新建规则", primary(), withIcon(lucide.Plus())).Clicked() {
-					r.ruleF.blankRule()
-				}
-			case PageLogs:
-				copied := c.Now().Before(r.logCopiedUntil)
-				copyLabel := "复制日志"
-				copyIcon := lucide.Copy()
-				if copied {
-					copyLabel = "已复制"
-					copyIcon = lucide.Check()
-				}
-				opts := []buttonOption{withIcon(copyIcon)}
-				if len(r.logLines) == 0 {
-					opts = append(opts, disabled())
-				}
-				if textButton(c, copyLabel, opts...).Clicked() {
-					r.copyVisibleLogs(c)
-				}
-				if textButton(c, "清空", withIcon(lucide.Eraser())).Clicked() {
-					r.svc.ClearLogs()
-				}
-				if snap.DiagnosticSaving {
-					textButton(c, "正在导出…", disabled(), withIcon(lucide.FileArchive()))
-				} else if textButton(c, "导出诊断包", primary(), withIcon(lucide.FileArchive())).Clicked() {
-					r.svc.ExportDiagnosticsAsync()
-				}
-			}
-		})
-		if browser && compact {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1).Basis(0).Children(func() { r.browserSearch(c) })
-				if r.cur == PageConnections {
-					r.connectionFilters(c)
-				} else if r.cur == PageNodes {
-					if textButton(c, "导入", primary(), withIcon(lucide.Plus())).Label("+ 导入").Height(32).Clicked() {
-						r.importOpen = true
-						r.importAttempted = false
-					}
-				}
-			})
+	if preference == "" {
+		preference = "system"
+	}
+	opacity = widget.ClampMaterialOpacity(opacity)
+	t := widget.ViewTheme(c.Theme(), preference)
+	if len(accent) == 7 && accent[0] == '#' {
+		widget.ApplyAccent(&t, ui.Hex(accent), ui.RGB(255, 255, 255))
+	}
+	t.ScrollbarWidth = widget.ScrollbarWidth
+	t.Scrollbar = widget.ScrollbarColor(t.Dark, r.scroll.Alpha(c))
+	if c.Preferences().HighContrast {
+		t = *c.Theme()
+		t.ScrollbarWidth = widget.ScrollbarWidth
+		t.Scrollbar = widget.ScrollbarColor(t.Dark, r.scroll.Alpha(c))
+		material = "none"
+	}
+	if r.win != nil {
+		prefs := mygo.Theme.Preferences()
+		if prefs.HighContrast {
+			t = *c.Theme()
+			t.ScrollbarWidth = widget.ScrollbarWidth
+			t.Scrollbar = widget.ScrollbarColor(t.Dark, r.scroll.Alpha(c))
+			material = "none"
 		}
-		description := tr(c, pageDescription(r.cur))
-		descriptionColor := t.TextMuted
-		if r.cur == PageSettings && r.settingsF.result != "" {
-			description = tr(c, r.settingsF.result)
-			descriptionColor = t.Success
-			if snap.SettingsError != "" {
-				descriptionColor = t.Danger
-			}
+		if prefs.ReduceTransparency {
+			material = "none"
 		}
-		ui.Text(c, description).TextColor(descriptionColor).FontSize(12).SingleLine().
-			Tooltip(description)
-	})
+	}
+	return t, preference, material, opacity
 }
 
-// 第二行标题栏让控件在最小窗口宽度下仍可使用。
-func browserHeaderHeight(width float32) float32 {
-	if width < 1100 {
-		return 104
-	}
-	return 60
-}
-
-func (r *Root) browserSearch(c *ui.Context) {
-	if r.cur == PageNodes {
-		r.searchBox(c)
-		return
-	}
-	searchInput(c, "搜索连接", &r.connections.query, "搜索目标、来源或协议")
-}
-
-func (r *Root) connectionFilters(c *ui.Context) {
-	for _, mode := range []struct{ label, value string }{{"全部", ""}, {"TCP", "tcp"}, {"UDP", "udp"}} {
-		opts := []buttonOption{}
-		if r.connections.network == mode.value {
-			opts = append(opts, tinted())
+func (r *Root) applyAppearance(c *ui.Context, snap app.Snapshot) {
+	t, preference, material, opacity := r.appearanceTheme(c, snap)
+	if r.win != nil {
+		if r.appearance != preference {
+			r.appearance = preference
+			mygo.Theme.SetSource(mygo.ThemeSource(preference))
 		}
-		if textButton(c, mode.label, opts...).Height(32).Clicked() {
-			r.connections.network = mode.value
+		if r.material != material {
+			r.material = material
+			r.win.SetVibrancy(widget.MaterialFor(material))
 		}
+	}
+	r.materialVisible = widget.MaterialFor(material) != mygo.VibrancyNone && c.Vibrancy()
+	if r.materialVisible {
+		t = widget.MaterialTheme(t, opacity)
+	}
+	c.SetTheme(&t)
+	if r.materialVisible {
+		c.Root().Background(ui.Transparent)
 	}
 }

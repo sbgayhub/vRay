@@ -1,10 +1,15 @@
 package ui
 
 import (
+	"strings"
+
 	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
+
+	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // 仅模糊背景；控件和文字保持清晰。
@@ -74,9 +79,9 @@ func (r *Root) modalBody(c *ui.Context, title string, open *bool, closable bool,
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
-			ui.Text(c, tr(c, title)).Bold().FontSize(17).Grow(1)
+			ui.Text(c, widget.Tr(c, title)).Bold().FontSize(17).Grow(1)
 			if closable {
-				if ui.ButtonBase(c).Label("关闭").Tooltip(tr(c, "关闭")).Size(30, 30).Radius(8).Center().Background(t.SurfaceHover).Children(func() {
+				if ui.ButtonBase(c).Label("关闭").Tooltip(widget.Tr(c, "关闭")).Size(30, 30).Radius(8).Center().Background(t.SurfaceHover).Children(func() {
 					ui.Icon(c, lucide.X()).Size(16, 16)
 				}).Clicked() {
 					*open = false
@@ -129,5 +134,41 @@ func (r *Root) popover(c *ui.Context, anchor ui.Element, open *bool, body func()
 		r.popupSurface(c, panel)
 		kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
 		ui.Column(c).FillWidth().Gap(8).Children(body)
+	})
+}
+
+func (r *Root) tunProblemDialog(c *ui.Context, snap app.Snapshot) {
+	if !r.tunProblemOpen {
+		return
+	}
+	r.modal(c, "无法启用 TUN", &r.tunProblemOpen, func() {
+		t := c.Theme()
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(42, 42).Shrink(0).Radius(14).Center().Background(t.Warning.Alpha(.12)).Children(func() {
+				ui.Icon(c, lucide.Shield()).Size(22, 22).TextColor(t.Warning)
+			})
+			message := "TUN 需要管理员权限"
+			if snap.Problem != nil {
+				message = snap.Problem.Message
+			}
+			ui.Text(c, widget.Tr(c, message)).Grow(1).Basis(0).Bold().FontSize(14).MaxLines(3)
+		})
+		instruction := "请先退出 vRay，在程序或快捷方式上点击右键，选择以管理员身份运行，然后重新连接。"
+		if snap.Problem != nil && strings.Contains(snap.Problem.Message, "wintun.dll") {
+			instruction = "请将便携包中的 wintun.dll 放在程序旁边，确认驱动架构与程序一致，然后重新连接。"
+		}
+		ui.Text(c, widget.Tr(c, instruction)).
+			FontSize(12).TextColor(t.TextMuted).MaxLines(4)
+		ui.Text(c, widget.Tr(c, "系统代理模式无需管理员权限，可直接切换使用。")).FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			if widget.Button(c, "改用系统代理").Clicked() {
+				r.svc.SetMode("system-proxy")
+				r.tunProblemOpen = false
+			}
+			ui.Spacer(c)
+			if widget.Button(c, "知道了", widget.Primary()).Clicked() {
+				r.tunProblemOpen = false
+			}
+		})
 	})
 }

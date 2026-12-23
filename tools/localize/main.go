@@ -9,6 +9,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,17 +22,35 @@ func main() {
 		updateCatalogs()
 		return
 	}
-	paths, _ := filepath.Glob("internal/ui/*.go")
-	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "language.go") {
-			continue
+	err := filepath.WalkDir("internal/ui", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") || entry.Name() == "language.go" {
+			return nil
 		}
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if err != nil {
-			panic(err)
+			return err
+		}
+		const widgetPath = "github.com/sbgayhub/vray/internal/ui/widget"
+		inWidget := file.Name.Name == "widget"
+		needsImport := !inWidget
+		for _, spec := range file.Imports {
+			if spec.Path.Value == strconv.Quote(widgetPath) {
+				needsImport = false
+			}
 		}
 		changed := false
+		translate := func(value ast.Expr) ast.Expr {
+			changed = true
+			var target ast.Expr = ast.NewIdent("Tr")
+			if !inWidget {
+				target = &ast.SelectorExpr{X: ast.NewIdent("widget"), Sel: ast.NewIdent("Tr")}
+			}
+			return &ast.CallExpr{Fun: target, Args: []ast.Expr{ast.NewIdent("c"), value}}
+		}
 		wrap := func(value ast.Expr) ast.Expr {
 			lit, ok := value.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
@@ -41,8 +60,7 @@ func main() {
 			if !strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
 				return value
 			}
-			changed = true
-			return &ast.CallExpr{Fun: ast.NewIdent("tr"), Args: []ast.Expr{ast.NewIdent("c"), lit}}
+			return translate(lit)
 		}
 		for _, declaration := range file.Decls {
 			fn, ok := declaration.(*ast.FuncDecl)
@@ -74,9 +92,8 @@ func main() {
 								n.Args[1] = wrap(n.Args[1])
 								if value, ok := n.Args[1].(*ast.Ident); ok {
 									selected := map[string]bool{"title": true, "label": true, "hint": true, "status": true, "expiry": true, "state": true, "peakText": true}
-									if selected[value.Name] || (value.Name == "value" && fn.Name.Name != "infoPair") {
-										n.Args[1] = &ast.CallExpr{Fun: ast.NewIdent("tr"), Args: []ast.Expr{ast.NewIdent("c"), value}}
-										changed = true
+									if selected[value.Name] || (value.Name == "value" && fn.Name.Name != "InfoPair") {
+										n.Args[1] = translate(value)
 									}
 								}
 							}
@@ -99,14 +116,23 @@ func main() {
 			})
 		}
 		if changed {
+			if needsImport {
+				spec := &ast.ImportSpec{Path: &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(widgetPath)}}
+				decl := &ast.GenDecl{Tok: token.IMPORT, Specs: []ast.Spec{spec}}
+				file.Decls = append([]ast.Decl{decl}, file.Decls...)
+			}
 			var out bytes.Buffer
 			if err := format.Node(&out, fset, file); err != nil {
-				panic(err)
+				return err
 			}
 			if err := os.WriteFile(path, out.Bytes(), 0644); err != nil {
-				panic(err)
+				return err
 			}
 			fmt.Println(path)
 		}
+		return nil
+	})
+	if err != nil {
+		panic(err)
 	}
 }

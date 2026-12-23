@@ -12,6 +12,8 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/regions"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // policyGroupEditor 保存视图局部状态；仅当用户保存时，服务才会收到一份完整且已校验的编辑。
@@ -334,8 +336,8 @@ func (r *Root) policyGroupDeleteConfirmation(c *ui.Context, snap app.Snapshot) {
 		ui.Box(c).FillWidth().Padding(14).Radius(12).Background(t.Danger.Alpha(.08)).
 			Border(1, t.Danger.Alpha(.24)).Children(func() {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, tr(c, "删除策略组？")).Bold().FontSize(14).TextColor(t.Danger)
-				ui.Text(c, fmt.Sprintf(tr(c, "“%s”及其嵌套引用将被移除。正在使用的连接会在需要时重新连接。"), f.name)).
+				ui.Text(c, widget.Tr(c, "删除策略组？")).Bold().FontSize(14).TextColor(t.Danger)
+				ui.Text(c, fmt.Sprintf(widget.Tr(c, "“%s”及其嵌套引用将被移除。正在使用的连接会在需要时重新连接。"), f.name)).
 					FontSize(11).TextColor(t.TextMuted).MaxLines(3)
 			})
 		})
@@ -344,10 +346,10 @@ func (r *Root) policyGroupDeleteConfirmation(c *ui.Context, snap app.Snapshot) {
 			if problem == "" {
 				problem = snap.GroupResult
 			}
-			ui.Text(c, tr(c, problem)).FontSize(11).TextColor(t.Danger).MaxLines(3)
+			ui.Text(c, widget.Tr(c, problem)).FontSize(11).TextColor(t.Danger).MaxLines(3)
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if textButton(c, "返回编辑").Disabled(f.saving != nil).Clicked() {
+			if widget.Button(c, "返回编辑").Disabled(f.saving != nil).Clicked() {
 				f.confirmDelete = false
 				f.problem = ""
 			}
@@ -356,11 +358,11 @@ func (r *Root) policyGroupDeleteConfirmation(c *ui.Context, snap app.Snapshot) {
 			if f.saving != nil {
 				label = "正在删除…"
 			}
-			opts := []buttonOption{dangerous()}
+			opts := []widget.ButtonOption{widget.Danger()}
 			if f.saving != nil {
-				opts = append(opts, disabled())
+				opts = append(opts, widget.Disabled())
 			}
-			if textButton(c, label, opts...).Clicked() {
+			if widget.Button(c, label, opts...).Clicked() {
 				f.problem, f.action = "", "delete"
 				f.saving = r.svc.DeletePolicyGroup(f.id)
 			}
@@ -383,7 +385,7 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 	scrollHeight := max(float32(250), height-150)
 
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		r.vScroll(c).FillWidth().MaxHeight(scrollHeight).Children(func() {
+		r.scroll.Scroll(c).FillWidth().MaxHeight(scrollHeight).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Stretch).Children(func() {
 					for _, kind := range []string{"select", "fixed", "url-test", "least-load", "fallback", "load-balance"} {
@@ -393,36 +395,36 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "固定出口国家 / 地区")).FontSize(10.5).Bold().TextColor(t.TextMuted)
-						ui.Text(c, tr(c, "（锁定国家后仅纳入实测出口位于该国的节点；不勾选具体节点时自动纳入全部该国出口节点）")).
+						ui.Text(c, widget.Tr(c, "固定出口国家 / 地区")).FontSize(10.5).Bold().TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "（锁定国家后仅纳入实测出口位于该国的节点；不勾选具体节点时自动纳入全部该国出口节点）")).
 							FontSize(9.5).TextColor(t.TextMuted)
 					})
 					ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-						anyOpts := []buttonOption{}
+						anyOpts := []widget.ButtonOption{}
 						if strings.TrimSpace(f.exitCountry) == "" {
-							anyOpts = append(anyOpts, tinted())
+							anyOpts = append(anyOpts, widget.Tinted())
 						}
-						if textButton(c, "不限国家", anyOpts...).Label("锁定出口国家 不限").Height(26).FontSize(10.5).Clicked() {
+						if widget.Button(c, "不限国家", anyOpts...).Label("锁定出口国家 不限").Height(26).FontSize(10.5).Clicked() {
 							f.exitCountry = ""
 							f.problem = ""
 						}
-						countryOpts := availableExitCountries(snap, f.exitCountry)
+						countryOpts := regions.Available(snap, f.exitCountry)
 						for _, opt := range countryOpts {
 							chosen := policy.MatchExitCountry(f.exitCountry, opt.Code)
 							bg, border, ink := t.Surface, t.Border, t.Text
 							if chosen {
-								bg, border, ink = t.Accent.Alpha(0.14), t.Accent, accentForeground(t)
+								bg, border, ink = t.Accent.Alpha(0.14), t.Accent, widget.AccentForeground(t)
 							}
 							pill := ui.ButtonBase(c).Label("锁定出口国家 "+opt.Code).Height(26).Padding(0, 9).
-								Tooltip(fmt.Sprintf(tr(c, "%s · %d 个节点"), countryDisplayName(c, opt.Code), opt.Count)).
+								Tooltip(fmt.Sprintf(widget.Tr(c, "%s · %d 个节点"), regions.DisplayName(c, opt.Code), opt.Count)).
 								Radius(7).Background(bg).Border(1, border)
 							if pill.Hovered() && !chosen {
 								pill.Background(t.SurfaceHover)
 							}
 							pill.Children(func() {
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-									countryFlag(c, opt.Code, 15, 10)
-									txt := ui.Text(c, countryDisplayName(c, opt.Code)).FontSize(10.5).SingleLine().TextColor(ink)
+									regions.Flag(c, opt.Code, 15, 10)
+									txt := ui.Text(c, regions.DisplayName(c, opt.Code)).FontSize(10.5).SingleLine().TextColor(ink)
 									if chosen {
 										txt.Bold()
 									}
@@ -438,26 +440,26 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-						ui.Text(c, tr(c, "策略组名称")).FontSize(10).TextColor(t.TextMuted)
-						ui.TextInput(c, &f.name).Label(tr(c, "策略组名称")).FillWidth().Height(34).
-							Placeholder(tr(c, "例如：日本固定出口"))
+						ui.Text(c, widget.Tr(c, "策略组名称")).FontSize(10).TextColor(t.TextMuted)
+						ui.TextInput(c, &f.name).Label(widget.Tr(c, "策略组名称")).FillWidth().Height(34).
+							Placeholder(widget.Tr(c, "例如：日本固定出口"))
 					})
 					if f.kind != "select" && f.kind != "fixed" {
 						ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-							ui.Text(c, tr(c, "探测地址")).FontSize(10).TextColor(t.TextMuted)
-							ui.TextInput(c, &f.probeURL).Label(tr(c, "探测地址")).FillWidth().Height(34).
+							ui.Text(c, widget.Tr(c, "探测地址")).FontSize(10).TextColor(t.TextMuted)
+							ui.TextInput(c, &f.probeURL).Label(widget.Tr(c, "探测地址")).FillWidth().Height(34).
 								Placeholder("https://www.gstatic.com/generate_204")
 						})
 						ui.Column(c).Width(110).Gap(5).Children(func() {
-							ui.Text(c, tr(c, "间隔（秒）")).FontSize(10).TextColor(t.TextMuted)
-							ui.TextInput(c, &f.interval).Label(tr(c, "探测间隔（秒）")).Width(110).Height(34)
+							ui.Text(c, widget.Tr(c, "间隔（秒）")).FontSize(10).TextColor(t.TextMuted)
+							ui.TextInput(c, &f.interval).Label(widget.Tr(c, "探测间隔（秒）")).Width(110).Height(34)
 						})
 					} else {
 						ui.Column(c).Width(220).Gap(5).Children(func() {
-							ui.Text(c, tr(c, "当前默认成员")).FontSize(10).TextColor(t.TextMuted)
+							ui.Text(c, widget.Tr(c, "当前默认成员")).FontSize(10).TextColor(t.TextMuted)
 							selected := index.name(f.selected)
 							if selected == "成员已移除" {
-								selected = tr(c, "尚未选择")
+								selected = widget.Tr(c, "尚未选择")
 							}
 							ui.Row(c).FillWidth().Height(34).Padding(0, 10).Radius(t.Radius).
 								Background(t.Background.Alpha(0.45)).Border(1, t.Border).AlignItems(ui.Center).Children(func() {
@@ -470,28 +472,28 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 				ids := f.options(snap, index)
 				ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Grow(1).Basis(0).Children(func() {
-						searchInput(c, "搜索可选成员", &f.query, "名称、协议、订阅、出口 IP 或地区").Height(30)
+						widget.SearchInput(c, "搜索可选成员", &f.query, "名称、协议、订阅、出口 IP 或地区").Height(30)
 					})
 					for _, filter := range []struct{ label, kind string }{
 						{label: "全部", kind: ""}, {label: "节点", kind: "nodes"}, {label: "分组", kind: "groups"},
 					} {
-						opts := []buttonOption{}
+						opts := []widget.ButtonOption{}
 						if f.memberKind == filter.kind {
-							opts = append(opts, tinted())
+							opts = append(opts, widget.Tinted())
 						}
-						if textButton(c, filter.label, opts...).Height(30).FontSize(10).
-							Label(fmt.Sprintf(tr(c, "成员类型 %s"), filter.kind)).Clicked() {
+						if widget.Button(c, filter.label, opts...).Height(30).FontSize(10).
+							Label(fmt.Sprintf(widget.Tr(c, "成员类型 %s"), filter.kind)).Clicked() {
 							f.memberKind = filter.kind
 						}
 					}
 				})
 
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					opts := []buttonOption{}
+					opts := []widget.ButtonOption{}
 					if f.queriedOnly {
-						opts = append(opts, tinted())
+						opts = append(opts, widget.Tinted())
 					}
-					if textButton(c, "已查询出口", opts...).Height(30).FontSize(10).Clicked() {
+					if widget.Button(c, "已查询出口", opts...).Height(30).FontSize(10).Clicked() {
 						f.queriedOnly = !f.queriedOnly
 						if f.queriedOnly {
 							f.memberKind = "nodes"
@@ -499,57 +501,57 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 					}
 					opts = nil
 					if f.selectedOnly {
-						opts = append(opts, tinted())
+						opts = append(opts, widget.Tinted())
 					}
-					if textButton(c, "只看已选", opts...).Height(30).FontSize(10).Clicked() {
+					if widget.Button(c, "只看已选", opts...).Height(30).FontSize(10).Clicked() {
 						f.selectedOnly = !f.selectedOnly
 					}
-					if textButton(c, "选择结果").Height(30).FontSize(10).
+					if widget.Button(c, "选择结果").Height(30).FontSize(10).
 						Disabled(len(ids) == 0).Clicked() {
 						f.addResults(ids)
 					}
-					if textButton(c, "取消结果").Height(30).FontSize(10).
+					if widget.Button(c, "取消结果").Height(30).FontSize(10).
 						Disabled(len(ids) == 0).Clicked() {
 						f.removeResults(ids)
 					}
 					ui.Spacer(c)
-					ui.Text(c, tr(c, "批量操作仅作用于当前筛选结果")).FontSize(9).TextColor(t.TextMuted)
+					ui.Text(c, widget.Tr(c, "批量操作仅作用于当前筛选结果")).FontSize(9).TextColor(t.TextMuted)
 				})
 
 				filters := policyExitFilters(snap)
 				if len(filters) > 0 {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, lucide.Globe()).Size(13, 13).TextColor(t.TextMuted)
-						ui.Text(c, tr(c, "按持久化出口筛选")).FontSize(10).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "按持久化出口筛选")).FontSize(10).TextColor(t.TextMuted)
 						for _, filter := range filters {
-							opts := []buttonOption{}
+							opts := []widget.ButtonOption{}
 							if f.query == filter.query {
-								opts = append(opts, tinted())
+								opts = append(opts, widget.Tinted())
 							}
-							if textButton(c, filter.label, opts...).Height(26).FontSize(10).Clicked() {
+							if widget.Button(c, filter.label, opts...).Height(26).FontSize(10).Clicked() {
 								f.query, f.queriedOnly, f.memberKind = filter.query, true, "nodes"
 							}
 						}
 						if f.query != "" {
-							if textButton(c, "清除筛选").Height(26).FontSize(10).Clicked() {
+							if widget.Button(c, "清除筛选").Height(26).FontSize(10).Clicked() {
 								f.query = ""
 							}
 						}
 						ui.Spacer(c)
 						ui.Icon(c, lucide.Shield()).Size(12, 12).TextColor(t.TextMuted).
-							Tooltip(tr(c, "出口来自节点页最近一次持久化查询"))
+							Tooltip(widget.Tr(c, "出口来自节点页最近一次持久化查询"))
 					})
 				}
 
 				f.resetListScroll()
 				f.membersList.Key = func(i int) any { return ids[i] }
 				f.membersList.Label = func(i int) string { return index.name(ids[i]) }
-				r.vList(c, &f.membersList, len(ids), func(i int) {
+				r.scroll.List(c, &f.membersList, len(ids), func(i int) {
 					r.policyGroupEditorMemberRow(c, snap, index, ids[i])
 				}).Label("可选策略组成员").Height(listHeight).
 					Border(1, t.Border).Radius(12).Background(t.Background.Alpha(.35))
 				if len(ids) == 0 {
-					ui.Text(c, tr(c, "没有匹配的节点或分组。请调整搜索或先查询节点出口信息。")).FontSize(10).
+					ui.Text(c, widget.Tr(c, "没有匹配的节点或分组。请调整搜索或先查询节点出口信息。")).FontSize(10).
 						TextColor(t.TextMuted).MaxLines(2)
 				}
 			})
@@ -561,31 +563,31 @@ func (r *Root) policyGroupEditorBody(c *ui.Context, snap app.Snapshot) {
 			problem = f.problem
 		}
 		if f.problem != "" || (problem != "" && (strings.TrimSpace(f.name) != "" || len(f.members) > 0)) {
-			ui.Text(c, tr(c, problem)).FontSize(10).TextColor(t.Danger).SingleLine().Tooltip(problem)
+			ui.Text(c, widget.Tr(c, problem)).FontSize(10).TextColor(t.Danger).SingleLine().Tooltip(problem)
 		} else if problem != "" {
-			ui.Text(c, tr(c, "填写名称并选择成员后即可保存")).FontSize(10).TextColor(t.TextMuted)
+			ui.Text(c, widget.Tr(c, "填写名称并选择成员后即可保存")).FontSize(10).TextColor(t.TextMuted)
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if f.id != "" {
-				if textButton(c, "删除策略组", dangerous(), withIcon(lucide.Trash2())).Disabled(f.saving != nil || snap.GroupBusy).Clicked() {
+				if widget.Button(c, "删除策略组", widget.Danger(), widget.WithIcon(lucide.Trash2())).Disabled(f.saving != nil || snap.GroupBusy).Clicked() {
 					f.confirmDelete, f.problem = true, ""
 				}
 			}
-			ui.Text(c, fmt.Sprintf(tr(c, "已选 %d / 256"), len(f.members))).FontSize(10).
-				TextColor(t.TextMuted).Tooltip(tr(c, "选择顺序用于故障转移和负载均衡；可在每行上移或下移"))
+			ui.Text(c, fmt.Sprintf(widget.Tr(c, "已选 %d / 256"), len(f.members))).FontSize(10).
+				TextColor(t.TextMuted).Tooltip(widget.Tr(c, "选择顺序用于故障转移和负载均衡；可在每行上移或下移"))
 			ui.Spacer(c)
-			if textButton(c, "取消").Disabled(f.saving != nil).Clicked() {
+			if widget.Button(c, "取消").Disabled(f.saving != nil).Clicked() {
 				f.open = false
 			}
 			label := "保存策略组"
 			if f.saving != nil {
 				label = "正在保存…"
 			}
-			opts := []buttonOption{primary(), withIcon(lucide.Save())}
+			opts := []widget.ButtonOption{widget.Primary(), widget.WithIcon(lucide.Save())}
 			if problem != "" || f.saving != nil {
-				opts = append(opts, disabled())
+				opts = append(opts, widget.Disabled())
 			}
-			if textButton(c, label, opts...).Clicked() {
+			if widget.Button(c, label, opts...).Clicked() {
 				f.problem, f.action = "", "save"
 				f.saving = r.svc.SavePolicyGroup(f.edit())
 			}
@@ -599,22 +601,22 @@ func (r *Root) policyGroupTypeCard(c *ui.Context, kind string) {
 	chosen := f.kind == kind
 	ink, background, border := t.Text, t.Background.Alpha(.35), t.Border
 	if chosen {
-		ink, background, border = accentForeground(t), t.Accent.Alpha(.11), t.Accent.Alpha(.55)
+		ink, background, border = widget.AccentForeground(t), t.Accent.Alpha(.11), t.Accent.Alpha(.55)
 	}
-	b := ui.ButtonBase(c).Label(fmt.Sprintf(tr(c, "选择策略组类型 %s"), kind)).Grow(1).Basis(0).Height(52).
+	b := ui.ButtonBase(c).Label(fmt.Sprintf(widget.Tr(c, "选择策略组类型 %s"), kind)).Grow(1).Basis(0).Height(52).
 		Padding(9).Radius(11).Background(background).Border(1, border).Checked(chosen).
 		Children(func() {
 			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(27, 27).Shrink(0).Center().Radius(8).Background(t.Accent.Alpha(.09)).
 					Children(func() {
-						ui.Icon(c, lucideSVG(policyGlyph(kind))).Size(14, 14).TextColor(accentForeground(t))
+						ui.Icon(c, widget.Icon(policyGlyph(kind))).Size(14, 14).TextColor(widget.AccentForeground(t))
 					})
 				ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 					ui.Text(c, policyType(c, kind)).Bold().FontSize(10).SingleLine().TextColor(ink)
-					ui.Text(c, tr(c, policyEditorTypeHint(kind))).FontSize(8).SingleLine().TextColor(t.TextMuted)
+					ui.Text(c, widget.Tr(c, policyEditorTypeHint(kind))).FontSize(8).SingleLine().TextColor(t.TextMuted)
 				})
 				if chosen {
-					ui.Icon(c, lucide.Check()).Size(13, 13).TextColor(accentForeground(t))
+					ui.Icon(c, lucide.Check()).Size(13, 13).TextColor(widget.AccentForeground(t))
 				}
 			})
 		})
@@ -667,7 +669,7 @@ func (r *Root) policyGroupEditorMemberRow(c *ui.Context, snap app.Snapshot, inde
 		if selected {
 			action = "移除成员 "
 		}
-		row := ui.ButtonBase(c).Label(fmt.Sprintf(tr(c, "%s%s"), tr(c, action), name)).Grow(1).Basis(0).FillHeight().Padding(5).
+		row := ui.ButtonBase(c).Label(fmt.Sprintf(widget.Tr(c, "%s%s"), widget.Tr(c, action), name)).Grow(1).Basis(0).FillHeight().Padding(5).
 			Radius(8).Background(ui.Transparent).Checked(selected).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				glyph := "network"
@@ -678,7 +680,7 @@ func (r *Root) policyGroupEditorMemberRow(c *ui.Context, snap app.Snapshot, inde
 				}
 				ui.Box(c).Size(30, 30).Shrink(0).Center().Radius(9).Background(t.SurfaceHover).
 					Children(func() {
-						ui.Icon(c, lucideSVG(glyph)).Size(15, 15).TextColor(accentForeground(t))
+						ui.Icon(c, widget.Icon(glyph)).Size(15, 15).TextColor(widget.AccentForeground(t))
 					})
 				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 					ui.Text(c, name).Bold().FontSize(11).SingleLine().Tooltip(name)
@@ -690,26 +692,26 @@ func (r *Root) policyGroupEditorMemberRow(c *ui.Context, snap app.Snapshot, inde
 						}
 						info := snap.NodeDetails[id]
 						if info.IP == "" {
-							meta += " · " + tr(c, "出口未查询")
+							meta += " · " + widget.Tr(c, "出口未查询")
 						} else {
 							location := strings.TrimSpace(info.Country + " " + info.Region)
 							if location == "" {
-								location = tr(c, "地区未知")
+								location = widget.Tr(c, "地区未知")
 							}
-							meta += " · " + tr(c, "出口 ") + info.IP + " · " + location
+							meta += " · " + widget.Tr(c, "出口 ") + info.IP + " · " + location
 						}
 					} else if isGroup {
-						meta = policyType(c, group.Type) + " · " + fmt.Sprintf(tr(c, "%d 个成员"), len(group.Members))
+						meta = policyType(c, group.Type) + " · " + fmt.Sprintf(widget.Tr(c, "%d 个成员"), len(group.Members))
 					} else if id == "DIRECT" {
-						meta = tr(c, "直连，不经过代理")
+						meta = widget.Tr(c, "直连，不经过代理")
 					} else {
-						meta = tr(c, "拦截连接")
+						meta = widget.Tr(c, "拦截连接")
 					}
 					ui.Text(c, meta).FontSize(9).SingleLine().TextColor(t.TextMuted).Tooltip(meta)
 				})
 				if selected {
 					ui.Text(c, fmt.Sprintf("#%d", selectedAt+1)).FontSize(10).Bold().
-						TextColor(accentForeground(t))
+						TextColor(widget.AccentForeground(t))
 				}
 			})
 		})
@@ -720,19 +722,19 @@ func (r *Root) policyGroupEditorMemberRow(c *ui.Context, snap app.Snapshot, inde
 			f.toggleMember(id)
 		}
 		if selected {
-			if policyIconButton(c, homeActionOptions{
-				label: "上移成员 " + name, glyph: "arrow-up", hint: "提前此成员的策略顺序", disabled: selectedAt == 0,
+			if policyIconButton(c, widget.Action{
+				Label: "上移成员 " + name, Glyph: "arrow-up", Hint: "提前此成员的策略顺序", Disabled: selectedAt == 0,
 			}) {
 				f.moveMember(id, -1)
 			}
-			if policyIconButton(c, homeActionOptions{
-				label: "下移成员 " + name, glyph: "arrow-down", hint: "后移此成员的策略顺序", disabled: selectedAt == len(f.members)-1,
+			if policyIconButton(c, widget.Action{
+				Label: "下移成员 " + name, Glyph: "arrow-down", Hint: "后移此成员的策略顺序", Disabled: selectedAt == len(f.members)-1,
 			}) {
 				f.moveMember(id, 1)
 			}
-			if (f.kind == "select" || f.kind == "fixed") && policyIconButton(c, homeActionOptions{
-				label: "设为默认 " + name, glyph: "check", hint: "设为手动策略组当前使用的成员",
-				active: f.selected == id,
+			if (f.kind == "select" || f.kind == "fixed") && policyIconButton(c, widget.Action{
+				Label: "设为默认 " + name, Glyph: "check", Hint: "设为手动策略组当前使用的成员",
+				Active: f.selected == id,
 			}) {
 				f.selected = id
 			}

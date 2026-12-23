@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/paths"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/connview"
 )
 
 type connectionTestEngine struct {
@@ -91,13 +93,13 @@ func TestConnectionsSearchAndNetworkFilters(t *testing.T) {
 		t.Fatal("search did not match node name")
 	}
 	for query, want := range map[string]int{"VIDEO": 1, "56890": 2, "tls": 1, "东京": 1} {
-		if got := filterConnections(e.list, query, "", r.svc.State().Snapshot()); len(got) != want {
+		if got := connview.Filter(e.list, query, "", r.svc.State().Snapshot()); len(got) != want {
 			t.Fatalf("query %q: %+v", query, got)
 		}
 	}
 	tr.Key(0, ui.KeyEscape)
 	tr.Frame()
-	if r.connections.query != "" || !tr.HasText("dns.example.com:53") {
+	if r.connections.Query != "" || !tr.HasText("dns.example.com:53") {
 		t.Fatal("CrychicUI SearchInput Escape did not clear the query")
 	}
 }
@@ -106,7 +108,7 @@ func TestConnectionKeepsActualNodeAndDropsPageCache(t *testing.T) {
 	r, e := newConnectionsRoot(t)
 	row := connectionFixture()
 	row.NodeName, row.NodeProtocol = "实际使用的香港节点", "vless"
-	if len(filterConnections([]xcore.Connection{row}, "VLESS", "", r.svc.State().Snapshot())) != 1 {
+	if len(connview.Filter([]xcore.Connection{row}, "VLESS", "", r.svc.State().Snapshot())) != 1 {
 		t.Fatal("node protocol search did not match")
 	}
 	e.list = []xcore.Connection{row}
@@ -121,7 +123,7 @@ func TestConnectionKeepsActualNodeAndDropsPageCache(t *testing.T) {
 	}
 	r.cur, r.route = PageHome, "home"
 	tr.Frame()
-	if r.connections.rows != nil || r.connections.filtered != nil {
+	if r.connections.HasSnapshot() {
 		t.Fatal("inactive page retained destination snapshots")
 	}
 }
@@ -131,7 +133,7 @@ func TestConnectionProcessTrackingToggleAndDisplay(t *testing.T) {
 	row := connectionFixture()
 	row.Process, row.PID, row.ProcessPath = "Code.exe", 9312, `C:\Program Files\VS Code\Code.exe`
 	e.list = []xcore.Connection{row}
-	r.connections.selected = row.ID
+	r.connections.Selected = row.ID
 
 	tr := ui.NewTester(r.View, 1120, 760)
 	tr.Frame()
@@ -162,7 +164,7 @@ func TestConnectionListVirtualizesAndFitsThemes(t *testing.T) {
 					row.Destination = fmt.Sprintf("video-%d.googlevideo.com:443", i)
 					e.list = append(e.list, row)
 				}
-				r.connections.selected = 1
+				r.connections.Selected = 1
 				r.svc.State().Update(func(sn *app.Snapshot) { sn.Settings.Theme = theme })
 				tr := ui.NewTester(r.View, size[0], size[1])
 				tr.Frame()

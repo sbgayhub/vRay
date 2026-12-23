@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
-	"github.com/sbgayhub/vray/internal/app/prefs"
+	"github.com/sbgayhub/vray/internal/store"
 )
 
 // 设置页显示它可编辑的每个已存储值。
@@ -64,13 +64,13 @@ func TestSettingsPageShowsStoredValues(t *testing.T) {
 		}
 	}
 	// 用户将看到的端口是已存储的端口。
-	if got := r.settingsF.port; got != "17890" {
+	if got := r.settingsF.Port; got != "17890" {
 		t.Fatalf("draft port = %q, want 17890", got)
 	}
-	if got := r.settingsF.latencyConcurrency; got != "17" {
+	if got := r.settingsF.LatencyConcurrency; got != "17" {
 		t.Fatalf("draft concurrency = %q, want 17", got)
 	}
-	if got := r.settingsF.latencyTimeoutMS; got != "2750" {
+	if got := r.settingsF.LatencyTimeoutMS; got != "2750" {
 		t.Fatalf("draft timeout = %q, want 2750", got)
 	}
 }
@@ -82,28 +82,28 @@ func TestSettingsPageBlocksBadPort(t *testing.T) {
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
 
-	r.settingsF.port = "70000"
+	r.settingsF.Port = "70000"
 	tr.Frame()
-	if r.settingsF.portProblem() == "" {
+	if r.settingsF.PortProblem() == "" {
 		t.Fatal("an out-of-range port was accepted")
 	}
 	if !tr.HasText("端口需在 1–65535 之间") {
 		t.Fatal("the port error is not shown")
 	}
 
-	r.settingsF.port = "abc"
-	if !strings.Contains(r.settingsF.portProblem(), "数字") {
-		t.Fatalf("non-numeric port = %q", r.settingsF.portProblem())
+	r.settingsF.Port = "abc"
+	if !strings.Contains(r.settingsF.PortProblem(), "数字") {
+		t.Fatalf("non-numeric port = %q", r.settingsF.PortProblem())
 	}
 
-	r.settingsF.port = ""
-	if r.settingsF.portProblem() == "" {
+	r.settingsF.Port = ""
+	if r.settingsF.PortProblem() == "" {
 		t.Fatal("an empty port was accepted")
 	}
 
-	r.settingsF.port = "2080"
-	if r.settingsF.portProblem() != "" {
-		t.Fatalf("a valid port was rejected: %q", r.settingsF.portProblem())
+	r.settingsF.Port = "2080"
+	if r.settingsF.PortProblem() != "" {
+		t.Fatalf("a valid port was rejected: %q", r.settingsF.PortProblem())
 	}
 }
 
@@ -115,24 +115,24 @@ func TestSettingsPageBlocksBadLatencySettings(t *testing.T) {
 	tr.Frame()
 
 	for _, value := range []string{"", "abc", "0", "65"} {
-		r.settingsF.latencyConcurrency = value
-		if r.settingsF.latencyConcurrencyProblem() == "" {
+		r.settingsF.LatencyConcurrency = value
+		if r.settingsF.LatencyConcurrencyProblem() == "" {
 			t.Fatalf("concurrency %q was accepted", value)
 		}
 	}
-	r.settingsF.latencyConcurrency = "16"
-	if problem := r.settingsF.latencyConcurrencyProblem(); problem != "" {
+	r.settingsF.LatencyConcurrency = "16"
+	if problem := r.settingsF.LatencyConcurrencyProblem(); problem != "" {
 		t.Fatalf("valid concurrency rejected: %s", problem)
 	}
 
 	for _, value := range []string{"", "abc", "0", "60001"} {
-		r.settingsF.latencyTimeoutMS = value
-		if r.settingsF.latencyTimeoutProblem() == "" {
+		r.settingsF.LatencyTimeoutMS = value
+		if r.settingsF.LatencyTimeoutProblem() == "" {
 			t.Fatalf("timeout %q was accepted", value)
 		}
 	}
-	r.settingsF.latencyTimeoutMS = "2500"
-	if problem := r.settingsF.latencyTimeoutProblem(); problem != "" {
+	r.settingsF.LatencyTimeoutMS = "2500"
+	if problem := r.settingsF.LatencyTimeoutProblem(); problem != "" {
 		t.Fatalf("valid timeout rejected: %s", problem)
 	}
 }
@@ -144,11 +144,11 @@ func TestSettingsPageSavesPort(t *testing.T) {
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
 
-	r.settingsF.port = "18999"
-	if r.settingsF.portProblem() != "" {
-		t.Fatalf("port rejected: %q", r.settingsF.portProblem())
+	r.settingsF.Port = "18999"
+	if r.settingsF.PortProblem() != "" {
+		t.Fatalf("port rejected: %q", r.settingsF.PortProblem())
 	}
-	svc.SaveSettings(r.settingsF.view())
+	svc.SaveSettings(r.settingsF.View())
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -167,9 +167,9 @@ func TestSettingsPageSavesLatencySettings(t *testing.T) {
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
 
-	r.settingsF.latencyConcurrency = "12"
-	r.settingsF.latencyTimeoutMS = "1750"
-	svc.SaveSettings(r.settingsF.view())
+	r.settingsF.LatencyConcurrency = "12"
+	r.settingsF.LatencyTimeoutMS = "1750"
+	svc.SaveSettings(r.settingsF.View())
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -194,7 +194,7 @@ func TestSettingsDraftIsNotResetBySnapshotChanges(t *testing.T) {
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
 
-	if got := r.settingsF.mode; got != "system-proxy" {
+	if got := r.settingsF.Mode; got != "system-proxy" {
 		t.Fatalf("mode = %q", got)
 	}
 
@@ -205,13 +205,13 @@ func TestSettingsDraftIsNotResetBySnapshotChanges(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	tr.Frame()
-	if got := r.settingsF.mode; got != "system-proxy" {
+	if got := r.settingsF.Mode; got != "system-proxy" {
 		t.Fatalf("the draft was reset to %q, want the user's draft to stand", got)
 	}
 
 	// Reload 是采用已存储值的显式方式。
 	r.settingsF.Reload(svc.State().Snapshot())
-	if got := r.settingsF.mode; got != "tun" {
+	if got := r.settingsF.Mode; got != "tun" {
 		t.Fatalf("after Reload the draft is %q, want tun", got)
 	}
 }
@@ -220,12 +220,12 @@ func TestSettingsDraftIsNotResetBySnapshotChanges(t *testing.T) {
 func TestSelfCheckRendersWords(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
-	r.settingsF.tab = "storage"
-	r.checks = svc.SelfCheck()
+	r.settingsF.Tab = "storage"
+	r.settingsF.Checks = svc.SelfCheck()
 
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
-	r.settingsF.tab = "storage"
+	r.settingsF.Tab = "storage"
 	tr.Frame()
 	if !tr.HasText("运行平台") {
 		t.Fatal("the platform check is missing")
@@ -233,32 +233,6 @@ func TestSelfCheckRendersWords(t *testing.T) {
 	// 至少有一项检查正常或需要注意；文字才是承载含义的部分。
 	if !tr.HasText("正常") && !tr.HasText("注意") && !tr.HasText("失败") {
 		t.Fatal("no check state word is drawn")
-	}
-}
-
-// checkLabel 为每种状态命名，因此新状态不会只渲染成一个裸标记。
-func TestCheckLabelWords(t *testing.T) {
-	for _, tc := range []struct {
-		state prefs.CheckState
-		want  string
-	}{
-		{prefs.CheckOK, "正常"},
-		{prefs.CheckWarn, "注意"},
-		{prefs.CheckFail, "失败"},
-	} {
-		if got, _ := checkLabel(tc.state, ui.LightTheme()); got != tc.want {
-			t.Fatalf("%q = %q, want %q", tc.state, got, tc.want)
-		}
-	}
-}
-
-// 日志级别名称覆盖页面提供的所有选项。
-func TestLogLevelNames(t *testing.T) {
-	for _, level := range []string{"debug", "info", "warning", "error", "none"} {
-		got := logLevelName(level)
-		if got == "" || got == level {
-			t.Fatalf("%q has no Chinese name: %q", level, got)
-		}
 	}
 }
 
@@ -322,7 +296,7 @@ func TestChoosingDataDirectoryPersistsAndRequestsRestart(t *testing.T) {
 
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
-	r.settingsF.tab = "storage"
+	r.settingsF.Tab = "storage"
 	tr.Frame()
 	if !tr.HasText("数据目录已设置，正在重启并迁移文件…") {
 		t.Fatal("设置页没有说明数据目录正在等待迁移")
@@ -340,9 +314,231 @@ func TestDataDirectorySectionExplainsFixedMode(t *testing.T) {
 
 	tr := ui.NewTester(r.View, 960, 900)
 	tr.Frame()
-	r.settingsF.tab = "storage"
+	r.settingsF.Tab = "storage"
 	tr.Frame()
 	if !tr.HasText("VRAY_DATA") {
 		t.Fatal("固定模式的原因没有显示")
+	}
+}
+
+// 点击设置页中的模式按钮后，选择会保留。
+//
+// 这正是过去缺失的测试：此前所有设置测试都断言草稿字段而不是执行点击，
+// 因此“每帧都把草稿重置为已存储值”的缺陷全部通过，而页面按钮毫无作用。
+// 该测试通过 Tester 点击，与用户操作一致。
+func TestSettingsModeButtonKeepsTheChoice(t *testing.T) {
+	r, _ := newRoot(t)
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+
+	tr := ui.NewTester(r.View, 960, 900)
+	tr.Frame()
+
+	if got := r.settingsF.Mode; got != "system-proxy" {
+		t.Fatalf("mode starts as %q", got)
+	}
+
+	if err := tr.Click("TUN"); err != nil {
+		t.Fatalf("click TUN: %v", err)
+	}
+	if got := r.settingsF.Mode; got != "tun" {
+		t.Fatalf("mode after clicking TUN = %q, want tun", got)
+	}
+
+	// 状态变化不得撤销该选择：过去正是如此，因为每次版本号增加都会重新同步草稿。
+	r.svc.State().Update(func(sn *app.Snapshot) { sn.Traffic.UpBps = 1234 })
+	tr.Frame()
+	if got := r.settingsF.Mode; got != "tun" {
+		t.Fatalf("mode after a state change = %q, want tun still", got)
+	}
+}
+
+// 点击日志级别按钮也会保留选择。
+func TestSettingsLogLevelButtonKeepsTheChoice(t *testing.T) {
+	r, _ := newRoot(t)
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+
+	tr := ui.NewTester(r.View, 960, 900)
+	tr.Frame()
+	if err := tr.Click("设置分类 观测与测速"); err != nil {
+		t.Fatalf("open telemetry tab: %v", err)
+	}
+	tr.Frame()
+	if got := r.settingsF.LogLevel; got != "warning" {
+		t.Fatalf("log level starts as %q", got)
+	}
+
+	if err := tr.Click("调试"); err != nil {
+		t.Fatalf("click 调试: %v", err)
+	}
+	if got := r.settingsF.LogLevel; got != "debug" {
+		t.Fatalf("log level after click = %q, want debug", got)
+	}
+}
+
+// 设置页上的复选框点击后会切换状态。
+func TestSettingsCheckboxToggles(t *testing.T) {
+	r, _ := newRoot(t)
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+
+	tr := ui.NewTester(r.View, 960, 900)
+	tr.Frame()
+	before := r.settingsF.CloseTray
+	tr.Scroll(700, 450, 0, 500)
+	tr.Frame()
+
+	if err := tr.Click("关闭窗口时留在托盘继续运行"); err != nil {
+		t.Fatalf("click the tray checkbox: %v", err)
+	}
+	if r.settingsF.CloseTray == before {
+		t.Fatalf("the tray checkbox did not toggle (still %v)", before)
+	}
+}
+
+// 保存会写入草稿，且已保存的值在重新加载后仍然存在。
+func TestSettingsSaveWritesTheDraft(t *testing.T) {
+	r, svc := newRoot(t)
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+
+	tr := ui.NewTester(r.View, 960, 900)
+	tr.Frame()
+	if err := tr.Click("设置分类 观测与测速"); err != nil {
+		t.Fatalf("open telemetry tab: %v", err)
+	}
+	tr.Frame()
+	if err := tr.Click("调试"); err != nil {
+		t.Fatalf("click 调试: %v", err)
+	}
+	if err := tr.Click("保存"); err != nil {
+		t.Fatalf("click 保存: %v", err)
+	}
+
+	deadline := 0
+	for deadline < 600 {
+		if svc.State().Snapshot().Settings.LogLevel == "debug" {
+			return
+		}
+		deadline++
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("settings = %+v, want logLevel debug", svc.State().Snapshot().Settings)
+}
+
+func TestSettingsReportsRejectedSave(t *testing.T) {
+	r, svc := newRoot(t)
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+	tr := ui.NewTester(r.View, 760, 520)
+	tr.Frame()
+	r.settingsF.ProbeURL = "https://?missing-host"
+	if err := tr.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := svc.State().Snapshot()
+		if !snap.SettingsSaving && snap.SettingsError != "" {
+			tr.Frame()
+			if tr.HasText("已保存") || !tr.HasText(snap.SettingsError) {
+				t.Fatal("rejected settings save was not reported accurately")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("settings failure was not published")
+}
+
+func TestSettingsV3TabsAndDirtySave(t *testing.T) {
+	r, svc := newRoot(t)
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+	tr := ui.NewTester(r.View, 1120, 900)
+	tr.Frame()
+
+	// 1. 切换至抗审查页签并选择 Firefox 预设
+	if err := tr.Click("设置分类 抗审查"); err != nil {
+		t.Fatalf("click stealth tab: %v", err)
+	}
+	tr.Frame()
+	if !tr.HasText("浏览器请求头伪装") || !tr.HasText("TLS 指纹、分片、ECH 与 UDP 噪声") {
+		t.Fatal("stealth tab cards not visible")
+	}
+	if err := tr.Click("UA 预设 firefox-win"); err != nil {
+		t.Fatalf("click firefox preset: %v", err)
+	}
+	tr.Frame()
+	if !r.settingsF.IsDirty(svc.State().Snapshot()) {
+		t.Fatal("expected dirty state after changing stealth UA preset")
+	}
+
+	// 2. 切换至 DNS 与内核页签并切换 QueryStrategy
+	if err := tr.Click("设置分类 DNS 与内核"); err != nil {
+		t.Fatalf("click dns tab: %v", err)
+	}
+	tr.Frame()
+	if !tr.HasText("DNS 分流与防泄漏策略") {
+		t.Fatal("dns tab card not visible")
+	}
+	if err := tr.Click("QueryStrategy UseIPv4"); err != nil {
+		t.Fatalf("click UseIPv4: %v", err)
+	}
+	tr.Frame()
+	if err := tr.Click("保存"); err != nil {
+		t.Fatalf("click save: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got := svc.State().Snapshot().Settings
+		if got.Stealth.UAPreset == "firefox-win" && got.DNS.QueryStrategy == "UseIPv4" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("v3 settings were not persisted: %+v", svc.State().Snapshot().Settings)
+}
+
+func TestConfigPreviewModalRedactsByDefaultAndSwitches(t *testing.T) {
+	r, svc := newRoot(t)
+	const secretUUID = "11111111-2222-3333-4444-555555555555"
+	if err := svc.AddTestProfile(store.Profile{
+		ID: "p1", Name: "tokyo", Protocol: store.ProtoVLESS, Address: "jp.example.com", Port: 443,
+	}, secretUUID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+	tr := ui.NewTester(r.View, 1120, 900)
+	tr.Frame()
+
+	r.openConfigPreview()
+	tr.Frame()
+	if !r.configPreview.open || !r.configPreview.redact {
+		t.Fatal("config preview should open redacted by default")
+	}
+	if strings.Contains(r.configPreview.content, secretUUID) {
+		t.Fatalf("default config preview leaked UUID: %s", r.configPreview.content)
+	}
+	if !strings.Contains(r.configPreview.content, "<REDACTED:UUID>") {
+		t.Fatalf("default config preview missing redacted placeholder: %s", r.configPreview.content)
+	}
+
+	// 切换至明文模式
+	if err := tr.Click("切换配置脱敏"); err != nil {
+		t.Fatalf("toggle redact: %v", err)
+	}
+	tr.Frame()
+	if r.configPreview.redact || !strings.Contains(r.configPreview.content, secretUUID) {
+		t.Fatalf("plaintext preview did not show UUID: redact=%v content=%s", r.configPreview.redact, r.configPreview.content)
+	}
+
+	// 切换到 DNS 分段
+	if err := tr.Click("预览分段 DNS"); err != nil {
+		t.Fatalf("click DNS section: %v", err)
+	}
+	tr.Frame()
+	if r.configPreview.section != "dns" || !strings.Contains(r.configPreview.content, `"dns"`) {
+		t.Fatalf("unexpected dns section content: %s", r.configPreview.content)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/ELY-Open-Source/CrychicUI/form"
@@ -13,6 +14,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app/profiles"
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // editForm 是节点编辑对话框自身的状态，由根视图持有。
@@ -147,67 +149,67 @@ func (r *Root) editDialog(c *ui.Context) {
 			ui.Text(c, fmt.Sprintf("%s · %s", f.stored.Protocol, f.stored.Name)).
 				TextColor(t.TextMuted).FontSize(t.Rem(0.85))
 
-			r.vScroll(c).FillWidth().MaxHeight(fieldH).Children(func() {
+			r.scroll.Scroll(c).FillWidth().MaxHeight(fieldH).Children(func() {
 				ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-					form.FieldGroup(c, tr(c, "名称"), form.FieldGroupOptions{Error: f.problemFor("name")}, func() {
+					form.FieldGroup(c, widget.Tr(c, "名称"), form.FieldGroupOptions{Error: f.problemFor("name")}, func() {
 						ui.TextInput(c, &f.name).FillWidth()
 					})
-					form.FieldGroup(c, tr(c, "地址"), form.FieldGroupOptions{Error: f.problemFor("address")}, func() {
+					form.FieldGroup(c, widget.Tr(c, "地址"), form.FieldGroupOptions{Error: f.problemFor("address")}, func() {
 						ui.TextInput(c, &f.address).FillWidth()
 					})
-					form.FieldGroup(c, tr(c, "端口"), form.FieldGroupOptions{Error: f.problemFor("port")}, func() {
+					form.FieldGroup(c, widget.Tr(c, "端口"), form.FieldGroupOptions{Error: f.problemFor("port")}, func() {
 						ui.TextInput(c, &f.port).FillWidth()
 					})
-					ui.Checkbox(c, &f.favorite, tr(c, "收藏"))
+					ui.Checkbox(c, &f.favorite, widget.Tr(c, "收藏"))
 
 					ui.Divider(c)
-					ui.Text(c, tr(c, "抗审查与链式跳板（可选）")).Bold().FontSize(12).TextColor(t.TextMuted)
-					form.FieldGroup(c, tr(c, "前置跳板 (dialerProxy)"), form.FieldGroupOptions{Help: tr(c, "填写前置节点 ID 或留空直连")}, func() {
+					ui.Text(c, widget.Tr(c, "抗审查与链式跳板（可选）")).Bold().FontSize(12).TextColor(t.TextMuted)
+					form.FieldGroup(c, widget.Tr(c, "前置跳板 (dialerProxy)"), form.FieldGroupOptions{Help: widget.Tr(c, "填写前置节点 ID 或留空直连")}, func() {
 						ui.TextInput(c, &f.dialerProxy).Label("前置跳板").FillWidth().Placeholder("node-id")
 					})
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tr(c, "TLS 分片覆写")).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "TLS 分片覆写")).FontSize(11.5).TextColor(t.TextMuted)
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 							for _, item := range []struct{ id, label string }{
 								{"global", "跟随全局"},
 								{"on", "强制开启"},
 								{"off", "强制关闭"},
 							} {
-								opts := []buttonOption{}
+								opts := []widget.ButtonOption{}
 								if f.fragmentMode == item.id {
-									opts = append(opts, tinted())
+									opts = append(opts, widget.Tinted())
 								}
-								if textButton(c, item.label, opts...).Label("节点分片 " + item.id).Height(26).FontSize(11).Clicked() {
+								if widget.Button(c, item.label, opts...).Label("节点分片 " + item.id).Height(26).FontSize(11).Clicked() {
 									f.fragmentMode = item.id
 								}
 							}
 						})
 					})
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tr(c, "传输层混淆 (finalmask)")).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, widget.Tr(c, "传输层混淆 (finalmask)")).FontSize(11.5).TextColor(t.TextMuted)
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
 							for _, m := range []string{"none", "noise", "udphop", "salamander", "sudoku", "header-wechat", "header-dtls"} {
-								opts := []buttonOption{}
+								opts := []widget.ButtonOption{}
 								if f.finalMask == m {
-									opts = append(opts, tinted())
+									opts = append(opts, widget.Tinted())
 								}
-								if textButton(c, m, opts...).Label("节点混淆 "+m).Height(24).Padding(0, 7).FontSize(10.5).Clicked() {
+								if widget.Button(c, m, opts...).Label("节点混淆 "+m).Height(24).Padding(0, 7).FontSize(10.5).Clicked() {
 									f.finalMask = m
 								}
 							}
 						})
 						if f.finalMask != "none" && f.finalMask != "" {
 							ui.TextInput(c, &f.finalMaskParam).Label("混淆参数").FillWidth().Height(30).
-								Placeholder(tr(c, "密码、范围或跳频间隔（如 10-30）"))
+								Placeholder(widget.Tr(c, "密码、范围或跳频间隔（如 10-30）"))
 						}
 					})
-					form.FieldGroup(c, tr(c, "证书 SHA-256 钉扎 (pcs)"), form.FieldGroupOptions{}, func() {
+					form.FieldGroup(c, widget.Tr(c, "证书 SHA-256 钉扎 (pcs)"), form.FieldGroupOptions{}, func() {
 						ui.TextInput(c, &f.pinnedPeerCertSHA256).Label("证书钉扎").FillWidth()
 					})
-					form.FieldGroup(c, tr(c, "REALITY ML-DSA-65 公钥 (pqv)"), form.FieldGroupOptions{}, func() {
+					form.FieldGroup(c, widget.Tr(c, "REALITY ML-DSA-65 公钥 (pqv)"), form.FieldGroupOptions{}, func() {
 						ui.TextInput(c, &f.mldsa65Verify).Label("ML-DSA-65 校验公钥").FillWidth()
 					})
-					form.FieldGroup(c, tr(c, "ECH 配置列表"), form.FieldGroupOptions{}, func() {
+					form.FieldGroup(c, widget.Tr(c, "ECH 配置列表"), form.FieldGroupOptions{}, func() {
 						ui.TextInput(c, &f.echConfigList).Label("ECH 配置").FillWidth()
 					})
 				})
@@ -222,13 +224,121 @@ func (r *Root) editDialog(c *ui.Context) {
 			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 				if len(f.problems) > 0 {
 					// 禁用的按钮仍会显示其原本用途；原因见上方红字。
-					textButton(c, "保存", disabled(), withIcon(lucide.Save()))
-				} else if textButton(c, "保存", primary(), withIcon(lucide.Save())).Clicked() {
+					widget.Button(c, "保存", widget.Disabled(), widget.WithIcon(lucide.Save()))
+				} else if widget.Button(c, "保存", widget.Primary(), widget.WithIcon(lucide.Save())).Clicked() {
 					r.svc.SaveProfile(f.edit())
 					f.open = false
 				}
-				if textButton(c, "取消").Clicked() {
+				if widget.Button(c, "取消").Clicked() {
 					f.open = false
+				}
+			})
+		})
+	})
+}
+
+// nodeQRState 保存节点二维码分享弹窗的本地状态。
+type nodeQRState struct {
+	open        bool
+	nodeID      string
+	nodeName    string
+	link        string
+	matrix      [][]bool
+	errMsg      string
+	copiedUntil time.Time
+}
+
+func (r *Root) openNodeQR(nodeID, nodeName string) {
+	link, err := r.svc.ShareLink(nodeID)
+	if err != nil {
+		r.nodeQR = nodeQRState{open: true, nodeID: nodeID, nodeName: nodeName, errMsg: err.Error()}
+		return
+	}
+	matrix, err := r.svc.ShareQRMatrix(nodeID)
+	if err != nil {
+		r.nodeQR = nodeQRState{open: true, nodeID: nodeID, nodeName: nodeName, link: link, errMsg: err.Error()}
+		return
+	}
+	r.nodeQR = nodeQRState{
+		open:     true,
+		nodeID:   nodeID,
+		nodeName: nodeName,
+		link:     link,
+		matrix:   matrix,
+	}
+}
+
+func (r *Root) nodeQRDialog(c *ui.Context) {
+	q := &r.nodeQR
+	if !q.open {
+		return
+	}
+	t := c.Theme()
+
+	r.modal(c, "节点二维码", &q.open, func() {
+		ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			if q.nodeName != "" {
+				ui.Text(c, q.nodeName).Bold().FontSize(14).SingleLine().Tooltip(q.nodeName)
+			}
+			if q.errMsg != "" {
+				ui.Text(c, q.errMsg).FontSize(12).TextColor(t.Danger).MaxLines(3)
+			} else if len(q.matrix) > 0 {
+				// 始终在浅底黑块上绘制，确保深色主题下手机扫码摄像头也能高对比度识别。
+				matrix := q.matrix
+				ui.Box(c).Size(244, 244).Radius(14).Background(ui.RGB(255, 255, 255)).
+					Border(1, t.Border).Padding(12).Center().Children(func() {
+					ui.Box(c).Label("节点二维码矩阵").Size(220, 220).Draw(func(p *ui.Painter, rect ui.Rect) {
+						n := len(matrix)
+						if n == 0 {
+							return
+						}
+						cell := min(rect.W, rect.H) / float32(n)
+						offsetX := rect.X + (rect.W-cell*float32(n))/2
+						offsetY := rect.Y + (rect.H-cell*float32(n))/2
+						p.Fill(rect, ui.RGB(255, 255, 255), 0)
+						dark := ui.RGB(15, 23, 42)
+						for row := 0; row < n; row++ {
+							for col := 0; col < len(matrix[row]); col++ {
+								if !matrix[row][col] {
+									continue
+								}
+								p.Fill(ui.Rect{
+									X: offsetX + float32(col)*cell,
+									Y: offsetY + float32(row)*cell,
+									W: cell + 0.35,
+									H: cell + 0.35,
+								}, dark, 0)
+							}
+						}
+					})
+				})
+			}
+
+			if q.link != "" {
+				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(t.Background.Alpha(0.65)).Border(1, t.Border).Children(func() {
+					ui.Text(c, q.link).FontSize(10.5).FontFeatures("tnum").MaxLines(3).TextColor(t.TextMuted)
+				})
+			}
+
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				copied := c.Now().Before(q.copiedUntil)
+				copyLabel := "复制分享链接"
+				copyIcon := lucide.Copy()
+				if copied {
+					copyLabel = "已复制"
+					copyIcon = lucide.Check()
+				}
+				opts := []widget.ButtonOption{widget.Primary(), widget.WithIcon(copyIcon)}
+				if q.link == "" {
+					opts = append(opts, widget.Disabled())
+				}
+				if widget.Button(c, copyLabel, opts...).Height(30).Clicked() {
+					c.WriteClipboard(q.link)
+					q.copiedUntil = c.Now().Add(2 * time.Second)
+				}
+				ui.Spacer(c)
+				if widget.Button(c, "关闭").Height(30).Clicked() {
+					q.open = false
 				}
 			})
 		})

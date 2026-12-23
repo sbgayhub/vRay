@@ -109,9 +109,13 @@ go vet ./...
 
 | 目录 | 职责 |
 |---|---|
-| `internal/app` | 应用状态、订阅、规则、策略组、连接与更新 |
+| `internal/app` | 服务入口、状态快照、持久化与内核调度 |
+| `internal/app/policy`、`profiles`、`probe` | 策略与路由计算、节点配置转换、延迟探测与历史 |
+| `internal/app/prefs`、`backup`、`updates`、`telemetry` | 设置校验与自检、备份格式、更新适配、流量采样 |
 | `internal/core` | Xray 生命周期、配置生成、统计、日志和系统副作用 |
-| `internal/ui` | 原生页面、对话框、主题与本地化界面 |
+| `internal/ui` | 主窗口、页面路由、跨页交互与对话框 |
+| `internal/ui/settings`、`connview`、`logview` | 设置草稿与分区、实时连接、日志筛选与显示缓存 |
+| `internal/ui/widget`、`popup`、`regions` | 主题与通用控件、原生弹窗激活状态、地区与国旗 |
 | `internal/store` | 本地 JSON 数据与版本迁移 |
 | `docs` | 产品规划、详细设计、实现计划与实作笔记 |
 

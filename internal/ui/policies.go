@@ -12,22 +12,24 @@ import (
 	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/regions"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 func policyType(c *ui.Context, kind string) string {
 	switch kind {
 	case "fixed":
-		return tr(c, "固定节点")
+		return widget.Tr(c, "固定节点")
 	case "select":
-		return tr(c, "手动选择")
+		return widget.Tr(c, "手动选择")
 	case "url-test":
-		return tr(c, "自动测速")
+		return widget.Tr(c, "自动测速")
 	case "least-load":
-		return tr(c, "最稳负载")
+		return widget.Tr(c, "最稳负载")
 	case "fallback":
-		return tr(c, "故障转移")
+		return widget.Tr(c, "故障转移")
 	case "load-balance":
-		return tr(c, "负载均衡")
+		return widget.Tr(c, "负载均衡")
 	}
 	return kind
 }
@@ -70,20 +72,20 @@ func policyDescription(kind string) string {
 
 func policyBadge(c *ui.Context, label string, ink ui.Color) {
 	ui.Box(c).Padding(3, 7).Radius(6).Background(ink.Alpha(.10)).Shrink(0).Children(func() {
-		ui.Text(c, tr(c, label)).FontSize(10).SingleLine().TextColor(ink)
+		ui.Text(c, widget.Tr(c, label)).FontSize(10).SingleLine().TextColor(ink)
 	})
 }
 
-func policyIconButton(c *ui.Context, options homeActionOptions) bool {
+func policyIconButton(c *ui.Context, options widget.Action) bool {
 	t := c.Theme()
 	ink, bg := t.TextMuted, ui.Transparent
-	if options.active {
-		ink, bg = accentForeground(t), t.Accent.Alpha(.10)
+	if options.Active {
+		ink, bg = widget.AccentForeground(t), t.Accent.Alpha(.10)
 	}
-	b := ui.ButtonBase(c).Label(options.label).Tooltip(tr(c, options.hint)).
-		Size(28, 28).Radius(8).Center().Background(bg).Disabled(options.disabled).
-		Children(func() { ui.Icon(c, lucideSVG(options.glyph)).Size(14, 14).TextColor(ink) })
-	if b.Hovered() && !options.disabled {
+	b := ui.ButtonBase(c).Label(options.Label).Tooltip(widget.Tr(c, options.Hint)).
+		Size(28, 28).Radius(8).Center().Background(bg).Disabled(options.Disabled).
+		Children(func() { ui.Icon(c, widget.Icon(options.Glyph)).Size(14, 14).TextColor(ink) })
+	if b.Hovered() && !options.Disabled {
 		b.Background(t.SurfaceHover)
 	}
 	return b.Clicked()
@@ -146,9 +148,9 @@ func (r *Root) quickSaveOwnedPolicy(snap app.Snapshot, g store.PolicyGroup, exit
 
 func (r *Root) groupsPage(c *ui.Context, snap app.Snapshot) {
 	if len(snap.Groups) == 0 {
-		r.emptyState(c, "暂无策略", "可新建自定义固定出口国家策略，或导入包含 proxy-groups 的 Clash 订阅。")
+		widget.EmptyState(c, "暂无策略", "可新建自定义固定出口国家策略，或导入包含 proxy-groups 的 Clash 订阅。")
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if textButton(c, "前往订阅", withIcon(lucide.Download())).Clicked() {
+			if widget.Button(c, "前往订阅", widget.WithIcon(lucide.Download())).Clicked() {
 				r.cur, r.route = PageSources, pageRoutes[PageSources].ID
 			}
 			ui.Spacer(c)
@@ -186,8 +188,8 @@ func (r *Root) groupsPage(c *ui.Context, snap app.Snapshot) {
 
 func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIndex) {
 	t := c.Theme()
-	panel(c, func() {
-		searchInput(c, "搜索策略组", &r.groups.groupQuery, "分组 / 订阅")
+	widget.Panel(c, func() {
+		widget.SearchInput(c, "搜索策略组", &r.groups.groupQuery, "分组 / 订阅")
 		groups := index.filterGroups(snap.Groups, r.groups.groupQuery)
 		queryChanged := r.groups.lastGroupQuery != r.groups.groupQuery
 		if queryChanged {
@@ -205,7 +207,7 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 		}
 		r.groups.navigation.Key = func(i int) any { return groups[i].ID }
 		r.groups.navigation.Label = func(i int) string { return groups[i].Name }
-		r.vList(c, &r.groups.navigation, len(groups), func(i int) {
+		r.scroll.List(c, &r.groups.navigation, len(groups), func(i int) {
 			g := groups[i]
 			pool := effectivePolicyMembers(snap, g)
 			effID := effectivePolicyExitNode(snap, g, pool)
@@ -227,36 +229,36 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 						if isDefault {
 							policyBadge(c, "使用中", t.Success)
 						} else if g.ExitCountry != "" {
-							policyBadge(c, fmt.Sprintf(tr(c, "仅%s"), countryDisplayName(c, g.ExitCountry)), t.Warning)
+							policyBadge(c, fmt.Sprintf(widget.Tr(c, "仅%s"), regions.DisplayName(c, g.ExitCountry)), t.Warning)
 						}
 					})
 					ui.Row(c).FillWidth().Children(func() {
 						subText := policyType(c, g.Type)
 						if g.ExitCountry != "" {
-							subText = fmt.Sprintf(tr(c, "锁定%s出口 · %s"), countryDisplayName(c, g.ExitCountry), subText)
+							subText = fmt.Sprintf(widget.Tr(c, "锁定%s出口 · %s"), regions.DisplayName(c, g.ExitCountry), subText)
 						}
 						ui.Text(c, subText).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 						ui.Spacer(c)
 						ui.Text(c, fmt.Sprint(len(pool))).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).
-							Tooltip(fmt.Sprintf(tr(c, "%d 个成员"), len(pool)))
+							Tooltip(fmt.Sprintf(widget.Tr(c, "%d 个成员"), len(pool)))
 					})
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						switch {
 						case len(pool) == 0:
-							ui.Text(c, tr(c, "暂无匹配出口节点")).FontSize(10.5).SingleLine().TextColor(t.TextMuted)
+							ui.Text(c, widget.Tr(c, "暂无匹配出口节点")).FontSize(10.5).SingleLine().TextColor(t.TextMuted)
 						case hasEffNode:
 							flagCountry := effInfo.Country
 							if flagCountry == "" && g.ExitCountry != "" {
 								flagCountry = g.ExitCountry
 							}
-							countryFlag(c, flagCountry, 15, 10)
+							regions.Flag(c, flagCountry, 15, 10)
 							targetLabel := effNode.Name
 							if g.Pinned != "" && g.Pinned == effID {
-								targetLabel = tr(c, "已锁定：") + effNode.Name
+								targetLabel = widget.Tr(c, "已锁定：") + effNode.Name
 							}
 							ui.Text(c, targetLabel).FontSize(10.5).SingleLine().Grow(1).Basis(0).TextColor(t.TextMuted).Tooltip(targetLabel)
 						default:
-							ui.Icon(c, lucideSVG(policyGlyph(g.Type))).Size(12, 12).TextColor(t.TextMuted)
+							ui.Icon(c, widget.Icon(policyGlyph(g.Type))).Size(12, 12).TextColor(t.TextMuted)
 							targetLabel := index.name(effID)
 							ui.Text(c, targetLabel).FontSize(10.5).SingleLine().Grow(1).Basis(0).TextColor(t.TextMuted).Tooltip(targetLabel)
 						}
@@ -271,18 +273,18 @@ func (r *Root) policyNavigation(c *ui.Context, snap app.Snapshot, index policyIn
 			}
 		}).Label("策略组列表").Grow(1).Basis(0)
 		if len(groups) == 0 {
-			ui.Text(c, tr(c, "没有匹配的分组")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, widget.Tr(c, "没有匹配的分组")).FontSize(11).TextColor(t.TextMuted)
 		}
 		ui.Row(c).FillWidth().Padding(8, 2, 0, 2).Gap(6).AlignItems(ui.Center).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.75)).Children(func() {
-			ui.Text(c, tr(c, "当前默认出站")).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, widget.Tr(c, "当前默认出站")).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
 			ui.Spacer(c)
-			label := tr(c, "单节点出站")
+			label := widget.Tr(c, "单节点出站")
 			if active, ok := index.groups[snap.Settings.ActiveGroup]; ok {
 				label = active.Name
 			}
-			ui.Text(c, tr(c, label)).FontSize(10.5).Bold().SingleLine().TextColor(t.Text).
-				Tooltip(tr(c, "当前默认出站") + " · " + label)
+			ui.Text(c, widget.Tr(c, label)).FontSize(10.5).Bold().SingleLine().TextColor(t.Text).
+				Tooltip(widget.Tr(c, "当前默认出站") + " · " + label)
 		})
 	}).FillHeight().MinHeight(0).Padding(12).Gap(10).Radius(18).Border(1, t.Border)
 }
@@ -305,11 +307,11 @@ func (r *Root) policyDetail(
 	effInfo := snap.NodeDetails[effID]
 	owned := policyGroupOwned(g)
 
-	panel(c, func() {
+	widget.Panel(c, func() {
 		if n := len(r.groups.trail); n > 0 {
 			parent := r.groups.trail[n-1]
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				if policyIconButton(c, homeActionOptions{label: "返回上级分组", glyph: "arrow-left", hint: "返回上级分组"}) {
+				if policyIconButton(c, widget.Action{Label: "返回上级分组", Glyph: "arrow-left", Hint: "返回上级分组"}) {
 					r.openPolicy(parent, true)
 				}
 				ui.Text(c, index.name(parent)).FontSize(11).SingleLine().TextColor(t.TextMuted)
@@ -320,15 +322,15 @@ func (r *Root) policyDetail(
 			ui.Column(c).Grow(1).Basis(240).Gap(5).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					if g.ExitCountry != "" {
-						countryFlag(c, g.ExitCountry, 20, 14)
+						regions.Flag(c, g.ExitCountry, 20, 14)
 					} else {
-						ui.Icon(c, lucideSVG(policyGlyph(g.Type))).Size(16, 16).TextColor(accentForeground(t))
+						ui.Icon(c, widget.Icon(policyGlyph(g.Type))).Size(16, 16).TextColor(widget.AccentForeground(t))
 					}
 					ui.Text(c, g.Name).FontSize(17).Bold().SingleLine().Tooltip(g.Name)
 					if g.ExitCountry != "" {
-						policyBadge(c, fmt.Sprintf(tr(c, "固定出口：%s"), countryDisplayName(c, g.ExitCountry)), t.Warning)
+						policyBadge(c, fmt.Sprintf(widget.Tr(c, "固定出口：%s"), regions.DisplayName(c, g.ExitCountry)), t.Warning)
 					}
-					policyBadge(c, policyType(c, g.Type), accentForeground(t))
+					policyBadge(c, policyType(c, g.Type), widget.AccentForeground(t))
 					policyBadge(c, policySourceName(c, index, g), t.TextMuted)
 					if snap.Settings.ActiveGroup == g.ID {
 						label := "默认"
@@ -337,15 +339,15 @@ func (r *Root) policyDetail(
 						}
 						policyBadge(c, label, t.Success)
 					} else if index.used[g.ID] && snap.Phase == app.PhaseConnected && snap.Settings.RoutingMode != "direct" {
-						policyBadge(c, "关联出站", accentForeground(t))
+						policyBadge(c, "关联出站", widget.AccentForeground(t))
 					}
 				})
-				description := tr(c, policyDescription(g.Type))
+				description := widget.Tr(c, policyDescription(g.Type))
 				ink := t.TextMuted
 				if snap.GroupBusy {
-					description, ink = tr(c, "正在应用策略…"), accentForeground(t)
+					description, ink = widget.Tr(c, "正在应用策略…"), widget.AccentForeground(t)
 				} else if snap.GroupResult != "" {
-					description, ink = tr(c, snap.GroupResult), t.Warning
+					description, ink = widget.Tr(c, snap.GroupResult), t.Warning
 				}
 				if !compact || snap.GroupResult != "" {
 					ui.Text(c, description).FontSize(11.5).SingleLine().TextColor(ink).Tooltip(description)
@@ -355,13 +357,13 @@ func (r *Root) policyDetail(
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				if isAuto && len(pool) > 1 {
 					if g.Pinned != "" {
-						if textButton(c, "解除固定", warningTone(), withIcon(lucide.PinOff())).Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
-							Tooltip(tr(c, "解除当前临时锁定，恢复自动选路")).Clicked() {
+						if widget.Button(c, "解除固定", widget.Warning(), widget.WithIcon(lucide.PinOff())).Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
+							Tooltip(widget.Tr(c, "解除当前临时锁定，恢复自动选路")).Clicked() {
 							r.svc.PinPolicyGroup(g.ID, "")
 						}
 					} else if hasEffNode {
-						if textButton(c, "锁定当前节点", tinted(), withIcon(lucide.Pin())).Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
-							Tooltip(tr(c, "零重启热锁定当前组出口节点")).Clicked() {
+						if widget.Button(c, "锁定当前节点", widget.Tinted(), widget.WithIcon(lucide.Pin())).Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
+							Tooltip(widget.Tr(c, "零重启热锁定当前组出口节点")).Clicked() {
 							r.svc.PinPolicyGroup(g.ID, effID)
 						}
 					}
@@ -369,28 +371,28 @@ func (r *Root) policyDetail(
 
 				active := snap.Settings.ActiveGroup == g.ID
 				buttonLabel := "使用策略组"
-				opts := []buttonOption{primary()}
+				opts := []widget.ButtonOption{widget.Primary()}
 				if active {
 					buttonLabel = "已设为默认"
-					opts = []buttonOption{tinted(), disabled()}
+					opts = []widget.ButtonOption{widget.Tinted(), widget.Disabled()}
 				}
 				if snap.GroupBusy {
 					buttonLabel = "应用中…"
-					opts = append(opts, disabled())
+					opts = append(opts, widget.Disabled())
 				}
 				if len(pool) == 0 {
-					opts = append(opts, disabled())
+					opts = append(opts, widget.Disabled())
 				}
-				opts = append(opts, withIcon(lucide.Check()))
-				if textButton(c, buttonLabel, opts...).Height(28).FontSize(11).
-					Tooltip(tr(c, "修改当前出站会重新连接；未连接时只保存选择")).Clicked() {
+				opts = append(opts, widget.WithIcon(lucide.Check()))
+				if widget.Button(c, buttonLabel, opts...).Height(28).FontSize(11).
+					Tooltip(widget.Tr(c, "修改当前出站会重新连接；未连接时只保存选择")).Clicked() {
 					r.svc.SetPolicy(g.ID, "", true)
 				}
 
 				if owned {
-					if textButton(c, "编辑", withIcon(lucide.SquarePen())).Label("编辑策略组").
+					if widget.Button(c, "编辑", widget.WithIcon(lucide.SquarePen())).Label("编辑策略组").
 						Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
-						Tooltip(tr(c, "修改名称、类型、成员顺序或按出口信息重新组合节点")).Clicked() {
+						Tooltip(widget.Tr(c, "修改名称、类型、成员顺序或按出口信息重新组合节点")).Clicked() {
 						r.openEditPolicyGroup(g)
 					}
 				}
@@ -401,35 +403,35 @@ func (r *Root) policyDetail(
 			ui.Column(c).FillWidth().Padding(9, 12).Radius(10).
 				Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8)).Gap(7).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, tr(c, "1. 锁定出口国家：")).Bold().FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, widget.Tr(c, "1. 锁定出口国家：")).Bold().FontSize(11.5).TextColor(t.TextMuted)
 					ui.Spacer(c)
-					anyOpts := []buttonOption{}
+					anyOpts := []widget.ButtonOption{}
 					if strings.TrimSpace(g.ExitCountry) == "" {
-						anyOpts = append(anyOpts, tinted())
+						anyOpts = append(anyOpts, widget.Tinted())
 					}
 					if snap.GroupBusy {
-						anyOpts = append(anyOpts, disabled())
+						anyOpts = append(anyOpts, widget.Disabled())
 					}
-					if textButton(c, "不限国家", anyOpts...).Height(26).Padding(0, 8).FontSize(10.5).Clicked() && g.ExitCountry != "" {
+					if widget.Button(c, "不限国家", anyOpts...).Height(26).Padding(0, 8).FontSize(10.5).Clicked() && g.ExitCountry != "" {
 						r.quickSaveOwnedPolicy(snap, g, "", g.Type)
 					}
-					countryOpts := availableExitCountries(snap, g.ExitCountry)
+					countryOpts := regions.Available(snap, g.ExitCountry)
 					for _, opt := range countryOpts {
 						chosen := policy.MatchExitCountry(g.ExitCountry, opt.Code)
 						bg, border, ink := t.Surface, t.Border, t.TextMuted
 						if chosen {
-							bg, border, ink = t.Accent.Alpha(0.14), t.Accent, accentForeground(t)
+							bg, border, ink = t.Accent.Alpha(0.14), t.Accent, widget.AccentForeground(t)
 						}
 						pill := ui.ButtonBase(c).Label("策略切换出口国家 "+opt.Code).Disabled(snap.GroupBusy).
-							Tooltip(fmt.Sprintf(tr(c, "%s · %d 个节点"), countryDisplayName(c, opt.Code), opt.Count)).
+							Tooltip(fmt.Sprintf(widget.Tr(c, "%s · %d 个节点"), regions.DisplayName(c, opt.Code), opt.Count)).
 							Height(26).Padding(0, 8).Radius(6).Background(bg).Border(1, border)
 						if pill.Hovered() && !chosen && !snap.GroupBusy {
 							pill.Background(t.SurfaceHover)
 						}
 						pill.Children(func() {
 							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-								countryFlag(c, opt.Code, 14, 10)
-								txt := ui.Text(c, countryDisplayName(c, opt.Code)).FontSize(10.5).SingleLine().TextColor(ink)
+								regions.Flag(c, opt.Code, 14, 10)
+								txt := ui.Text(c, regions.DisplayName(c, opt.Code)).FontSize(10.5).SingleLine().TextColor(ink)
 								if chosen {
 									txt.Bold()
 								}
@@ -443,9 +445,9 @@ func (r *Root) policyDetail(
 
 				ui.Row(c).FillWidth().Padding(6, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().
 					BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.65)).Children(func() {
-					step2Title := tr(c, "2. 组内选路方式：")
+					step2Title := widget.Tr(c, "2. 组内选路方式：")
 					if g.ExitCountry != "" {
-						step2Title = fmt.Sprintf(tr(c, "2. %s出口池内选路方式："), countryDisplayName(c, g.ExitCountry))
+						step2Title = fmt.Sprintf(widget.Tr(c, "2. %s出口池内选路方式："), regions.DisplayName(c, g.ExitCountry))
 					}
 					ui.Text(c, step2Title).Bold().FontSize(11.5).TextColor(t.TextMuted)
 					ui.Spacer(c)
@@ -482,23 +484,23 @@ func (r *Root) policyDetail(
 
 		ui.Row(c).FillWidth().Padding(8, 12).Radius(10).Gap(8).AlignItems(ui.Center).
 			Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.8)).Children(func() {
-			ui.Text(c, tr(c, "当前生效出口：")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, widget.Tr(c, "当前生效出口：")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 			switch {
 			case len(pool) == 0:
-				ui.Text(c, tr(c, "暂无符合该国实测出口的节点")).Bold().FontSize(12).SingleLine().Grow(1).Basis(0).TextColor(t.Warning)
+				ui.Text(c, widget.Tr(c, "暂无符合该国实测出口的节点")).Bold().FontSize(12).SingleLine().Grow(1).Basis(0).TextColor(t.Warning)
 			case hasEffNode:
 				flagC := effInfo.Country
 				if flagC == "" && g.ExitCountry != "" {
 					flagC = g.ExitCountry
 				}
-				countryFlag(c, flagC, 17, 11)
+				regions.Flag(c, flagC, 17, 11)
 				effTitle := effNode.Name
 				if g.Pinned != "" && g.Pinned == effID {
-					effTitle += " (" + tr(c, "已热锁定") + ")"
+					effTitle += " (" + widget.Tr(c, "已热锁定") + ")"
 				}
 				ui.Text(c, effTitle).Bold().FontSize(12).SingleLine().Tooltip(effTitle)
 				if effInfo.IP != "" {
-					ui.Text(c, effInfo.IP).FontSize(11.5).FontFeatures("tnum").SingleLine().TextColor(accentForeground(t))
+					ui.Text(c, effInfo.IP).FontSize(11.5).FontFeatures("tnum").SingleLine().TextColor(widget.AccentForeground(t))
 				}
 				ui.Spacer(c)
 			default:
@@ -510,15 +512,15 @@ func (r *Root) policyDetail(
 			}
 			rightHint := policyType(c, g.Type)
 			if g.ExitCountry != "" {
-				rightHint = fmt.Sprintf(tr(c, "仅限%s实测出口 · %s"), countryDisplayName(c, g.ExitCountry), rightHint)
+				rightHint = fmt.Sprintf(widget.Tr(c, "仅限%s实测出口 · %s"), regions.DisplayName(c, g.ExitCountry), rightHint)
 			}
 			ui.Text(c, rightHint).FontSize(10.5).SingleLine().Shrink(0).TextColor(t.TextMuted)
 		})
 
 		if !compact && len(drifted) > 0 {
 			info := snap.NodeDetails[drifted[0].ID]
-			msg := fmt.Sprintf(tr(c, "已自动剔除 %d 个实测出口不在%s的漂移节点（如 %s → %s %s）"),
-				len(drifted), countryDisplayName(c, g.ExitCountry), drifted[0].Name, info.Country, info.IP)
+			msg := fmt.Sprintf(widget.Tr(c, "已自动剔除 %d 个实测出口不在%s的漂移节点（如 %s → %s %s）"),
+				len(drifted), regions.DisplayName(c, g.ExitCountry), drifted[0].Name, info.Country, info.IP)
 			ui.Row(c).FillWidth().Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
 				Background(t.Warning.Alpha(0.12)).Children(func() {
 				ui.Icon(c, lucide.Shield()).Size(13, 13).TextColor(t.Warning).Shrink(0)
@@ -534,7 +536,7 @@ func (r *Root) policyDetail(
 		}
 		r.groups.members.Key = func(i int) any { return ids[i] }
 		r.groups.members.Label = func(i int) string { return index.name(ids[i]) }
-		r.vList(c, &r.groups.members, len(ids), func(i int) {
+		r.scroll.List(c, &r.groups.members, len(ids), func(i int) {
 			r.policyMemberRow(c, snap, index, g, pool, ids[i], latencies)
 		}).Label("策略组成员").Grow(1).Basis(0)
 		if len(ids) == 0 {
@@ -542,60 +544,60 @@ func (r *Root) policyDetail(
 			if g.ExitCountry != "" && len(pool) == 0 {
 				emptyMsg = "当前暂无实测出口位于该国家/地区的节点，请先在节点页检测出口 IP。"
 			}
-			ui.Text(c, tr(c, emptyMsg)).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, widget.Tr(c, emptyMsg)).FontSize(11).TextColor(t.TextMuted)
 		}
 	}).FillHeight().MinHeight(0).Padding(13, 16, 10, 16).Gap(7).Radius(18).Border(1, t.Border)
 }
 
 func policySourceName(c *ui.Context, index policyIndex, g store.PolicyGroup) string {
 	if strings.HasPrefix(g.ID, "custom:") || strings.HasPrefix(g.SourceID, "custom:") || strings.HasPrefix(g.SourceID, "local:") {
-		return tr(c, "自定义策略组")
+		return widget.Tr(c, "自定义策略组")
 	}
 	if name := index.sources[g.SourceID]; name != "" {
 		return name
 	}
-	return tr(c, "本地分组")
+	return widget.Tr(c, "本地分组")
 }
 
 func (r *Root) policyMemberToolbar(c *ui.Context, snap app.Snapshot, g store.PolicyGroup, pool []string) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-		poolTitle := fmt.Sprintf(tr(c, "组内候选节点（%d）"), len(pool))
+		poolTitle := fmt.Sprintf(widget.Tr(c, "组内候选节点（%d）"), len(pool))
 		if g.ExitCountry != "" {
-			poolTitle = fmt.Sprintf(tr(c, "实测出口为「%s」的节点池（%d）"), countryDisplayName(c, g.ExitCountry), len(pool))
+			poolTitle = fmt.Sprintf(widget.Tr(c, "实测出口为「%s」的节点池（%d）"), regions.DisplayName(c, g.ExitCountry), len(pool))
 		}
 		ui.Text(c, poolTitle).Bold().FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 
 		for _, filter := range []struct{ name, kind string }{
 			{name: "全部", kind: ""}, {name: "节点", kind: "nodes"}, {name: "分组", kind: "groups"},
 		} {
-			opts := []buttonOption{}
+			opts := []widget.ButtonOption{}
 			if r.groups.memberKind == filter.kind {
-				opts = append(opts, tinted())
+				opts = append(opts, widget.Tinted())
 			}
-			if textButton(c, filter.name, opts...).Label("筛选成员 "+filter.kind).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
+			if widget.Button(c, filter.name, opts...).Label("筛选成员 "+filter.kind).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
 				r.groups.memberKind = filter.kind
 			}
 		}
 
 		ui.Spacer(c)
 		ui.Box(c).Width(200).Children(func() {
-			searchInput(c, "搜索策略组成员", &r.groups.memberQuery, "搜索成员或协议").Height(28)
+			widget.SearchInput(c, "搜索策略组成员", &r.groups.memberQuery, "搜索成员或协议").Height(28)
 		})
-		if policyIconButton(c, homeActionOptions{
-			label: "按延迟排序", glyph: "arrow-down-up", hint: "按延迟排序；再次点击恢复订阅顺序",
-			active: r.groups.sortLatency,
+		if policyIconButton(c, widget.Action{
+			Label: "按延迟排序", Glyph: "arrow-down-up", Hint: "按延迟排序；再次点击恢复订阅顺序",
+			Active: r.groups.sortLatency,
 		}) {
 			r.groups.sortLatency = !r.groups.sortLatency
 		}
 		if r.svc.Testing() {
-			if textButton(c, "停止检测", warningTone(), withIcon(lucide.Square())).
+			if widget.Button(c, "停止检测", widget.Warning(), widget.WithIcon(lucide.Square())).
 				Label("停止组内检测").Height(28).FontSize(10.5).Clicked() {
 				r.svc.CancelTest()
 			}
-		} else if textButton(c, "检测组内节点", withIcon(lucide.Zap())).
+		} else if widget.Button(c, "检测组内节点", widget.WithIcon(lucide.Zap())).
 			Disabled(snap.GroupBusy).Height(28).FontSize(10.5).
-			Tooltip(tr(c, "检测本组及下级分组的节点，不切换出站")).Clicked() {
+			Tooltip(widget.Tr(c, "检测本组及下级分组的节点，不切换出站")).Clicked() {
 			r.svc.TestPolicy(g.ID)
 		}
 	})
@@ -642,28 +644,28 @@ func (r *Root) policyMemberRow(
 					if flagC == "" && g.ExitCountry != "" {
 						flagC = g.ExitCountry
 					}
-					countryFlag(c, flagC, 18, 12)
+					regions.Flag(c, flagC, 18, 12)
 				case isGroup:
-					ui.Icon(c, lucide.Layers()).Size(15, 15).TextColor(accentForeground(t)).Shrink(0)
+					ui.Icon(c, lucide.Layers()).Size(15, 15).TextColor(widget.AccentForeground(t)).Shrink(0)
 				default:
-					ui.Icon(c, lucide.Network()).Size(15, 15).TextColor(accentForeground(t)).Shrink(0)
+					ui.Icon(c, lucide.Network()).Size(15, 15).TextColor(widget.AccentForeground(t)).Shrink(0)
 				}
 				ui.Text(c, name).Bold().FontSize(12.5).SingleLine().Tooltip(name)
 				if isNode {
 					ui.Text(c, strings.ToUpper(p.Protocol)).FontSize(10.5).Bold().FontFeatures("tnum").
-						SingleLine().Shrink(0).TextColor(accentForeground(t))
+						SingleLine().Shrink(0).TextColor(widget.AccentForeground(t))
 					exitStr := info.IP
 					if exitStr == "" {
-						exitStr = tr(c, "未查询")
+						exitStr = widget.Tr(c, "未查询")
 					}
 					ui.Text(c, exitStr).FontSize(11).FontFeatures("tnum").SingleLine().TextColor(t.TextMuted)
 				} else if isGroup {
-					meta := policyType(c, child.Type) + " · " + fmt.Sprintf(tr(c, "%d 个成员"), len(child.Members))
+					meta := policyType(c, child.Type) + " · " + fmt.Sprintf(widget.Tr(c, "%d 个成员"), len(child.Members))
 					ui.Text(c, meta).FontSize(11).SingleLine().TextColor(t.TextMuted)
 				} else if id == "DIRECT" {
-					ui.Text(c, tr(c, "直连")).FontSize(11).SingleLine().TextColor(t.Success)
+					ui.Text(c, widget.Tr(c, "直连")).FontSize(11).SingleLine().TextColor(t.Success)
 				} else {
-					ui.Text(c, tr(c, "拦截")).FontSize(11).SingleLine().TextColor(t.Danger)
+					ui.Text(c, widget.Tr(c, "拦截")).FontSize(11).SingleLine().TextColor(t.Danger)
 				}
 				ui.Spacer(c)
 				if isNode {
@@ -676,7 +678,7 @@ func (r *Root) policyMemberRow(
 			if index.used[g.ID] && snap.Phase == app.PhaseConnected && snap.Settings.RoutingMode != "direct" {
 				hint = "此分组参与当前出站，切换成员会重新连接"
 			}
-			b.Tooltip(tr(c, hint))
+			b.Tooltip(widget.Tr(c, hint))
 		}
 		if b.Hovered() {
 			b.Background(t.SurfaceHover)
@@ -696,37 +698,37 @@ func (r *Root) policyMemberRow(
 			if selected {
 				policyBadge(c, "已固定此节点", t.Warning)
 			} else if selectable {
-				if textButton(c, "固定此节点", withIcon(lucide.Lock())).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
+				if widget.Button(c, "固定此节点", widget.WithIcon(lucide.Lock())).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
 					r.svc.SetPolicy(g.ID, id, false)
 				}
 			}
 		case g.Type == "select":
 			if selected {
-				policyBadge(c, "✓ 当前选中", accentForeground(t))
+				policyBadge(c, "✓ 当前选中", widget.AccentForeground(t))
 			} else if selectable {
-				if textButton(c, "选择").Disabled(snap.GroupBusy).Height(28).Padding(0, 10).FontSize(10.5).Clicked() {
+				if widget.Button(c, "选择").Disabled(snap.GroupBusy).Height(28).Padding(0, 10).FontSize(10.5).Clicked() {
 					r.svc.SetPolicy(g.ID, id, false)
 				}
 			}
 		case isAuto && isNode:
 			if g.Pinned == id {
-				if textButton(c, "已锁定 · 解除", warningTone(), withIcon(lucide.PinOff())).
+				if widget.Button(c, "已锁定 · 解除", widget.Warning(), widget.WithIcon(lucide.PinOff())).
 					Label("锁定成员 "+name).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
 					r.svc.PinPolicyGroup(g.ID, "")
 				}
 			} else {
-				if textButton(c, "锁定此节点", withIcon(lucide.Pin())).
+				if widget.Button(c, "锁定此节点", widget.WithIcon(lucide.Pin())).
 					Label("锁定成员 "+name).Disabled(snap.GroupBusy).Height(28).Padding(0, 9).FontSize(10.5).Clicked() {
 					r.svc.PinPolicyGroup(g.ID, id)
 				}
 			}
 		}
 		if isGroup {
-			if policyIconButton(c, homeActionOptions{label: "打开分组 " + name, glyph: "chevron-right", hint: "进入分组查看成员"}) {
+			if policyIconButton(c, widget.Action{Label: "打开分组 " + name, Glyph: "chevron-right", Hint: "进入分组查看成员"}) {
 				r.openPolicy(id, true)
 			}
 		} else if isNode {
-			if policyIconButton(c, homeActionOptions{label: "查看节点 " + name, glyph: "arrow-up-right", hint: "查看节点详情"}) {
+			if policyIconButton(c, widget.Action{Label: "查看节点 " + name, Glyph: "arrow-up-right", Hint: "查看节点详情"}) {
 				r.openPolicyNode(id)
 			}
 		}
@@ -742,9 +744,9 @@ func (r *Root) openPolicyNode(id string) {
 
 func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[string]probe.Latency) {
 	t := c.Theme()
-	value, ink := tr(c, "未检测"), t.TextMuted
+	value, ink := widget.Tr(c, "未检测"), t.TextMuted
 	if health, ok := r.groups.health[id]; ok {
-		value, ink = tr(c, "不可用"), t.Warning
+		value, ink = widget.Tr(c, "不可用"), t.Warning
 		if health.Alive {
 			value, ink = fmt.Sprintf("%d ms", health.Delay), t.Success
 		}
@@ -754,12 +756,12 @@ func (r *Root) policyLatencyInline(c *ui.Context, id string, latencies map[strin
 		case probe.OK:
 			value, ink = fmt.Sprintf("%d ms", result.MS), t.Success
 		case probe.Pending:
-			value = tr(c, "检测中…")
+			value = widget.Tr(c, "检测中…")
 		case probe.Failed:
-			value = tr(c, "连接失败")
+			value = widget.Tr(c, "连接失败")
 		case probe.Skipped:
-			value = tr(c, "已取消")
+			value = widget.Tr(c, "已取消")
 		}
 	}
-	ui.Text(c, tr(c, value)).FontSize(11.5).FontFeatures("tnum").SingleLine().Shrink(0).TextColor(ink)
+	ui.Text(c, widget.Tr(c, value)).FontSize(11.5).FontFeatures("tnum").SingleLine().Shrink(0).TextColor(ink)
 }

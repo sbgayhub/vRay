@@ -1,53 +1,13 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
-
-// 每个标题栏按钮图形都必须能够解析并渲染。
-//
-// 这里防范连续出现的两个缺陷：按钮最初用 ui.ButtonBase(c).Label("─") 构建，
-// 其中 Label 只设置无障碍名称而不绘制内容，因此标题栏出现三个不可见的框；
-// 之后改用 Unicode 框线字符，但它们的粗细和基线始终不匹配，看起来比系统按钮更差。
-func TestCaptionGlyphsRender(t *testing.T) {
-	for _, name := range []string{"minimise", "maximise", "restore", "close"} {
-		if svg, ok := captionGlyphs[name]; !ok || svg == nil {
-			t.Fatalf("glyph %q did not parse", name)
-		}
-		view := func(c *ui.Context) {
-			ui.Row(c).Fill().Children(func() {
-				ui.Icon(c, captionGlyphs[name]).Size(10, 10).TextColor(c.Theme().Text)
-			})
-		}
-		tr := ui.NewTester(view, 24, 24)
-		tr.Frame()
-		img := tr.Image()
-		if img == nil {
-			t.Fatalf("glyph %q produced no frame", name)
-		}
-		if !hasInk(img) {
-			t.Fatalf("glyph %q drew nothing", name)
-		}
-	}
-}
-
-// hasInk 报告是否存在与左上角不同的像素；左上角是仅绘制图形时该帧的背景色。
-func hasInk(img image.Image) bool {
-	b := img.Bounds()
-	bg := img.At(b.Min.X, b.Min.Y)
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if img.At(x, y) != bg {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // 按钮保留无障碍名称，因此屏幕阅读器和测试仍能区分它们。
 func TestCaptionButtonKeepsAccessibleName(t *testing.T) {
@@ -119,4 +79,39 @@ func hasColor(img image.Image, c ui.Color) bool {
 func sameColor(p color.Color, want ui.Color) bool {
 	r, g, b, _ := p.RGBA()
 	return uint8(r>>8) == want.R && uint8(g>>8) == want.G && uint8(b>>8) == want.B
+}
+
+func TestBrowserSearchAndFiltersStayInPageHeader(t *testing.T) {
+	for _, width := range []int{760, 960, 1120, 1440} {
+		for _, page := range []Page{PageNodes, PageConnections} {
+			t.Run(fmt.Sprintf("%d/%d", page, width), func(t *testing.T) {
+				r, _ := newRoot(t)
+				r.cur, r.route = page, pageRoutes[page].ID
+				tr := ui.NewTester(r.View, width, 520)
+				tr.Frame()
+				header, ok := tr.Find("页面标题栏")
+				if !ok || header.Y < captionHeight {
+					t.Fatalf("missing page header: %+v", header)
+				}
+				labels := []string{"搜索节点", "延迟测速", "下载测速"}
+				if page == PageConnections {
+					labels = []string{"搜索连接", "全部", "TCP", "UDP"}
+				}
+				for _, label := range labels {
+					bounds, found := tr.Find(label)
+					if !found || bounds.W < 20 || bounds.X < header.X ||
+						bounds.X+bounds.W > header.X+header.W+1 || bounds.Y < header.Y ||
+						bounds.Y+bounds.H > header.Y+header.H+1 {
+						t.Fatalf("%s outside page header: %+v header=%+v", label, bounds, header)
+					}
+				}
+				if page == PageNodes {
+					list, _ := tr.Find("节点列表")
+					if list.Y < header.Y+header.H || list.Y+list.H > 520 || list.H < 200 {
+						t.Fatalf("node list did not use remaining space: %+v", list)
+					}
+				}
+			})
+		}
+	}
 }

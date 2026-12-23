@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"image/png"
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,71 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
-
-func TestThemeFollowsSystemAndOverrides(t *testing.T) {
-	for _, systemDark := range []bool{false, true} {
-		for _, preference := range []string{"system", "light", "dark"} {
-			t.Run(fmt.Sprintf("systemDark=%t/%s", systemDark, preference), func(t *testing.T) {
-				base := ui.LightTheme()
-				base.Dark = systemDark
-				got := viewTheme(base, preference)
-				wantDark := preference == "dark" || (preference == "system" && systemDark)
-				if got.Dark != wantDark {
-					t.Fatalf("dark = %t, want %t", got.Dark, wantDark)
-				}
-				if base.Dark != systemDark {
-					t.Fatal("theme changed the source theme")
-				}
-			})
-		}
-	}
-}
-
-func TestThemeTextContrast(t *testing.T) {
-	for _, appearance := range []string{"light", "dark"} {
-		theme := viewTheme(ui.LightTheme(), appearance)
-		pairs := []struct {
-			name            string
-			ink, background ui.Color
-		}{
-			{name: "body", ink: theme.Text, background: theme.Background},
-			{name: "secondary", ink: theme.TextMuted, background: theme.Background},
-			{name: "card secondary", ink: theme.TextMuted, background: theme.Surface},
-			{name: "primary", ink: theme.AccentText, background: theme.Accent},
-			{name: "error", ink: theme.Danger, background: theme.Surface},
-			{name: "success", ink: theme.Success, background: theme.Surface},
-			{name: "warning", ink: theme.Warning, background: theme.Surface},
-			{name: "pressed text", ink: theme.Text, background: theme.SurfacePressed},
-			{name: "pressed secondary", ink: theme.TextMuted, background: theme.SurfacePressed},
-			{name: "hovered primary", ink: theme.AccentText, background: theme.AccentHover},
-			{name: "pressed primary", ink: theme.AccentText, background: theme.AccentPressed},
-			{name: "tooltip", ink: theme.InverseText, background: theme.Inverse},
-		}
-		for _, pair := range pairs {
-			t.Run(appearance+"/"+pair.name, func(t *testing.T) {
-				a, b := luminance(pair.ink), luminance(pair.background)
-				if a < b {
-					a, b = b, a
-				}
-				if ratio := (a + 0.05) / (b + 0.05); ratio < 4.5 {
-					t.Fatalf("contrast %.2f:1, want at least 4.5:1", ratio)
-				}
-			})
-		}
-	}
-}
-
-func luminance(c ui.Color) float64 {
-	linear := func(v uint8) float64 {
-		s := float64(v) / 255
-		if s <= 0.04045 {
-			return s / 12.92
-		}
-		return math.Pow((s+0.055)/1.055, 2.4)
-	}
-	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
-}
 
 // 在两种外观下渲染真实原生视图，包括最小窗口。
 // 设置 VRAY_UI_PREVIEW 后，可选择保留 PNG 以供测试运行之外的视觉检查。
@@ -135,7 +71,7 @@ func TestTitlebarAppearancePersistsAndDismisses(t *testing.T) {
 		<-r.lookSaving
 	}
 	tr.Frame()
-	if !hasColor(tr.Image(), viewTheme(ui.LightTheme(), "dark").Background) {
+	if !hasColor(tr.Image(), widget.ViewTheme(ui.LightTheme(), "dark").Background) {
 		t.Fatal("dark selection did not change the rendered palette")
 	}
 	if err := tr.Click("亚克力"); err != nil {
@@ -176,17 +112,17 @@ func TestPlatformMaterialsDeduplicatedAndOpacityScalesSurface(t *testing.T) {
 			t.Fatal("macOS material list kept duplicate micaAlt alongside mica")
 		}
 	}
-	if got := normalizeMaterialForOS("windows", "liquidGlass"); got != "acrylic" {
+	if got := widget.NormalizeMaterialForOS("windows", "liquidGlass"); got != "acrylic" {
 		t.Fatalf("normalizeMaterialForOS(windows, liquidGlass) = %q, want acrylic", got)
 	}
-	if got := normalizeMaterialForOS("darwin", "micaAlt"); got != "mica" {
+	if got := widget.NormalizeMaterialForOS("darwin", "micaAlt"); got != "mica" {
 		t.Fatalf("normalizeMaterialForOS(darwin, micaAlt) = %q, want mica", got)
 	}
 
-	base := viewTheme(ui.LightTheme(), "dark")
-	dense := materialTheme(base, 20)
-	def := materialTheme(base, 72)
-	clear := materialTheme(base, 85)
+	base := widget.ViewTheme(ui.LightTheme(), "dark")
+	dense := widget.MaterialTheme(base, 20)
+	def := widget.MaterialTheme(base, 72)
+	clear := widget.MaterialTheme(base, 85)
 	if !(dense.Surface.A > def.Surface.A && def.Surface.A > clear.Surface.A) {
 		t.Fatalf("materialTheme surface alpha did not scale monotonically with translucency: dense=%d def=%d clear=%d",
 			dense.Surface.A, def.Surface.A, clear.Surface.A)
@@ -256,5 +192,38 @@ func TestPlatformMaterialsDeduplicatedAndOpacityScalesSurface(t *testing.T) {
 		trDark := ui.NewTester(func(c *ui.Context) { rDark.nativePopupView(c, hostDark) }, 304, 416)
 		fitPopupTester(trDark, hostDark, 304)
 		savePNG("popup-appearance-dark", trDark)
+	}
+}
+
+func TestWindowAndNativePopupShareThemeTokens(t *testing.T) {
+	for _, appearance := range []string{"light", "dark"} {
+		for _, material := range []string{"none", "mica"} {
+			r, svc := newRoot(t)
+			svc.State().Update(func(sn *app.Snapshot) {
+				sn.Settings.Theme, sn.Settings.Material, sn.Settings.Accent = appearance, material, "#187348"
+			})
+			var mainTheme, popupTheme ui.Theme
+			main := ui.NewTester(func(c *ui.Context) { r.View(c); mainTheme = *c.Theme() }, 1120, 760)
+			main.SetVibrancy(true)
+			r.importOpen = true
+			host := &nativePopup{kind: "添加订阅", material: material, modal: true}
+			popup := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host); popupTheme = *c.Theme() }, 440, 360)
+			popup.SetVibrancy(true)
+			if mainTheme != popupTheme {
+				t.Fatalf("%s/%s: main and popup theme tokens differ", appearance, material)
+			}
+		}
+	}
+}
+
+func TestHighContrastDisablesTranslucentSurfaces(t *testing.T) {
+	r, svc := newRoot(t)
+	svc.State().Update(func(sn *app.Snapshot) { sn.Settings.Material = "mica" })
+	var theme ui.Theme
+	tr := ui.NewTester(func(c *ui.Context) { r.View(c); theme = *c.Theme() }, 1120, 760)
+	tr.SetVibrancy(true)
+	tr.SetPreferences(ui.Preferences{HighContrast: true})
+	if r.materialVisible || theme.Surface.A != 255 {
+		t.Fatal("high contrast still uses translucent surfaces")
 	}
 }

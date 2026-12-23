@@ -12,6 +12,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app/probe"
 	xcore "github.com/sbgayhub/vray/internal/core"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/regions"
 )
 
 type policyBrowser struct {
@@ -169,7 +170,7 @@ var countryNameHints = map[string][]string{
 
 // excludedDriftNodes 找出名称疑似目标国家、但实测出口 IP 落在其他国家而被自动拦截剔除的漂移节点。
 func excludedDriftNodes(snap app.Snapshot, g store.PolicyGroup) []app.ProfileView {
-	code := resolveCountryCode(g.ExitCountry)
+	code := regions.Code(g.ExitCountry)
 	hints := countryNameHints[code]
 	if code == "UN" || len(hints) == 0 {
 		return nil

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/data"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
@@ -64,7 +63,7 @@ func newLogsRoot(t *testing.T) (*Root, *memLogs) {
 	svc.AttachLogs(src)
 
 	r.cur, r.route = PageLogs, pageRoutes[PageLogs].ID
-	r.logRaw = true
+	r.logPage.Raw = true
 	return r, src
 }
 
@@ -98,7 +97,7 @@ func TestLogsPageEmptyState(t *testing.T) {
 // 级别过滤器隐藏较低级别的行，并保留其余行。
 func TestLogsPageLevelFilter(t *testing.T) {
 	r, _ := newLogsRoot(t)
-	r.logLevel = logs.LevelWarning
+	r.logPage.Level = logs.LevelWarning
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -116,7 +115,7 @@ func TestLogsPageLevelFilter(t *testing.T) {
 // 文本过滤器匹配消息。
 func TestLogsPageTextFilter(t *testing.T) {
 	r, _ := newLogsRoot(t)
-	r.logQuery = "refused"
+	r.logPage.Query = "refused"
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -131,7 +130,7 @@ func TestLogsPageTextFilter(t *testing.T) {
 // 无匹配项的过滤器会明确提示。
 func TestLogsPageNoMatch(t *testing.T) {
 	r, _ := newLogsRoot(t)
-	r.logQuery = "definitely-not-present"
+	r.logPage.Query = "definitely-not-present"
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -151,58 +150,6 @@ func TestLogsPageReportsDropped(t *testing.T) {
 	tr.Frame()
 	if !tr.HasText("7 行") {
 		t.Fatal("dropped lines are not reported")
-	}
-}
-
-// filterLogs 只保留最新的行，因此长时间会话不会拖慢帧渲染。
-func TestFilterLogsBounded(t *testing.T) {
-	lines := make([]logs.Entry, logPageMax+50)
-	for i := range lines {
-		lines[i] = logs.Entry{Level: logs.LevelInfo, Text: "line"}
-	}
-	got := filterLogs(lines, "", logs.LevelDebug)
-	if len(got) != logPageMax {
-		t.Fatalf("filtered to %d lines, want %d", len(got), logPageMax)
-	}
-}
-
-// filterLogs 不得返回调用方的切片：环形缓冲区的副本是只读的。
-func TestFilterLogsCopies(t *testing.T) {
-	lines := []logs.Entry{{Level: logs.LevelInfo, Text: "one"}}
-	got := filterLogs(lines, "", logs.LevelDebug)
-	got[0].Text = "changed"
-	if lines[0].Text != "one" {
-		t.Fatal("filterLogs returned the caller's slice")
-	}
-}
-
-// 计数标签区分“全部”和“已过滤”。
-func TestLogCountLabel(t *testing.T) {
-	if got := logCountLabel(4, 4); got != "4 行" {
-		t.Fatalf("logCountLabel(4,4) = %q", got)
-	}
-	if got := logCountLabel(2, 7); got != "显示 2 / 7 行" {
-		t.Fatalf("logCountLabel(2,7) = %q", got)
-	}
-}
-
-// toLogLines 保留时间、文本和级别，并将控件会因此崩溃的级别限制到有效范围。
-func TestToLogLines(t *testing.T) {
-	at := time.Date(2026, 10, 27, 13, 45, 6, 0, time.UTC)
-	in := []logs.Entry{
-		{At: at, Level: logs.LevelDebug, Text: "d"},
-		{At: at, Level: logs.LevelError, Text: "e"},
-		{At: at, Level: logs.Level(99), Text: "out-of-range"},
-	}
-	got := toLogLines(in)
-	if len(got) != 3 {
-		t.Fatalf("got %d lines", len(got))
-	}
-	if got[0].Time != "13:45:06" {
-		t.Fatalf("time = %q", got[0].Time)
-	}
-	if got[2].Level != data.LevelError {
-		t.Fatalf("an out-of-range level was not clamped: %v", got[2].Level)
 	}
 }
 

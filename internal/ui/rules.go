@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -10,8 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/core/configgen"
+	"github.com/sbgayhub/vray/internal/devnet"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // ruleForm 是规则编辑器自身的状态，由根视图持有。
@@ -154,24 +158,24 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 				{"直连", "直连 (DIRECT)", "direct"},
 				{"拦截", "拦截 (BLOCK)", "block"},
 			} {
-				opts := []buttonOption{}
+				opts := []widget.ButtonOption{}
 				if r.ruleFilter == item.filter {
-					opts = append(opts, tinted())
+					opts = append(opts, widget.Tinted())
 				}
-				if textButton(c, item.display, opts...).Label("筛选规则 " + item.label).Height(30).FontSize(11.5).Clicked() {
+				if widget.Button(c, item.display, opts...).Label("筛选规则 " + item.label).Height(30).FontSize(11.5).Clicked() {
 					r.ruleFilter = item.filter
 				}
 			}
 			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf(tr(c, "共 %d 条，从上到下依次匹配"), len(snap.Rules))).
+			ui.Text(c, fmt.Sprintf(widget.Tr(c, "共 %d 条，从上到下依次匹配"), len(snap.Rules))).
 				TextColor(t.TextMuted).FontSize(11.5)
 			ui.Box(c).Width(264).Children(func() {
-				searchInput(c, "搜索规则", &r.ruleSearch, "搜索名称、域名、IP 或进程").Height(30)
+				widget.SearchInput(c, "搜索规则", &r.ruleSearch, "搜索名称、域名、IP 或进程").Height(30)
 			})
 		})
 
 		if len(snap.Rules) == 0 {
-			r.emptyState(c, "还没有规则",
+			widget.EmptyState(c, "还没有规则",
 				"尚无自定义规则，仍按上方内置路由分流。可以从 Geo 模板开始，或新建自己的规则。")
 			return
 		}
@@ -205,13 +209,13 @@ func (r *Root) rulesPage(c *ui.Context, snap app.Snapshot) {
 		}
 
 		if len(visible) == 0 {
-			r.emptyState(c, "没有匹配的分流规则", "可以切换出口筛选或清空搜索关键词。")
+			widget.EmptyState(c, "没有匹配的分流规则", "可以切换出口筛选或清空搜索关键词。")
 			return
 		}
 
 		ui.Column(c).
 			FillWidth().
-			Radius(cardRadius).
+			Radius(widget.CardRadius).
 			Background(t.Surface).
 			Border(1, t.Border).
 			Children(func() {
@@ -239,14 +243,14 @@ func (r *Root) ruleRow(c *ui.Context, snap app.Snapshot, idx, total int, rule ap
 		ui.Text(c, "#"+strconv.Itoa(idx+1)).FontFeatures("tnum").Bold().TextColor(t.TextMuted).
 			FontSize(12).Width(28).Shrink(0)
 
-		if toggleSwitch(c, "启用规则 "+rule.Name, rule.Enabled, false) {
+		if widget.Toggle(c, "启用规则 "+rule.Name, rule.Enabled, false) {
 			r.svc.SetRuleEnabled(rule.ID, !rule.Enabled)
 		}
 
 		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 			nameText := rule.Name
 			if strings.TrimSpace(nameText) == "" {
-				nameText = tr(c, "未命名规则")
+				nameText = widget.Tr(c, "未命名规则")
 			}
 			ui.Text(c, nameText).Bold().FontSize(13.5).SingleLine().Tooltip(nameText)
 			r.ruleMatcherChips(c, rule)
@@ -256,10 +260,10 @@ func (r *Root) ruleRow(c *ui.Context, snap app.Snapshot, idx, total int, rule ap
 		})
 
 		if rule.Enabled && !geoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: rule.Domains, IPs: rule.IPs, Sources: rule.Sources}) {
-			pillBadge(c, "等待规则库", t.Warning)
+			widget.Badge(c, "等待规则库", t.Warning)
 		}
 
-		obInk := accentForeground(t)
+		obInk := widget.AccentForeground(t)
 		obText := "代理 PROXY"
 		if rule.Outbound == configgen.TagDirect {
 			obInk = t.Success
@@ -272,26 +276,26 @@ func (r *Root) ruleRow(c *ui.Context, snap app.Snapshot, idx, total int, rule ap
 			obInk = res.Ink
 			obText = res.Text
 		}
-		pillBadge(c, obText, obInk)
+		widget.Badge(c, obText, obInk)
 
-		upOptions := []buttonOption{withIcon(lucide.ArrowUp())}
-		downOptions := []buttonOption{withIcon(lucide.ArrowDown())}
+		upOptions := []widget.ButtonOption{widget.WithIcon(lucide.ArrowUp())}
+		downOptions := []widget.ButtonOption{widget.WithIcon(lucide.ArrowDown())}
 		if idx == 0 {
-			upOptions = append(upOptions, disabled())
+			upOptions = append(upOptions, widget.Disabled())
 		}
 		if idx == total-1 {
-			downOptions = append(downOptions, disabled())
+			downOptions = append(downOptions, widget.Disabled())
 		}
-		if textButton(c, "", upOptions...).Label("↑").Tooltip(tr(c, "上移优先级")).Size(28, 28).Padding(0).Clicked() {
+		if widget.Button(c, "", upOptions...).Label("↑").Tooltip(widget.Tr(c, "上移优先级")).Size(28, 28).Padding(0).Clicked() {
 			r.svc.MoveRule(rule.ID, true)
 		}
-		if textButton(c, "", downOptions...).Label("↓").Tooltip(tr(c, "下移优先级")).Size(28, 28).Padding(0).Clicked() {
+		if widget.Button(c, "", downOptions...).Label("↓").Tooltip(widget.Tr(c, "下移优先级")).Size(28, 28).Padding(0).Clicked() {
 			r.svc.MoveRule(rule.ID, false)
 		}
-		if textButton(c, "编辑", withIcon(lucide.SquarePen())).Height(28).Padding(0, 10).FontSize(11).Clicked() {
+		if widget.Button(c, "编辑", widget.WithIcon(lucide.SquarePen())).Height(28).Padding(0, 10).FontSize(11).Clicked() {
 			r.editRule(rule)
 		}
-		if textButton(c, "删除", dangerous(), withIcon(lucide.Trash2())).Height(28).Padding(0, 10).FontSize(11).Clicked() {
+		if widget.Button(c, "删除", widget.Danger(), widget.WithIcon(lucide.Trash2())).Height(28).Padding(0, 10).FontSize(11).Clicked() {
 			r.svc.DeleteRule(rule.ID)
 		}
 	})
@@ -323,14 +327,14 @@ func (r *Root) ruleMatcherChips(c *ui.Context, rule app.RuleView) {
 		chips = append(chips, chip{"协议", strings.ToUpper(strings.Join(rule.Networks, "/"))})
 	}
 	if len(chips) == 0 {
-		ui.Text(c, tr(c, "没有匹配条件，不会生效")).FontSize(11).TextColor(t.Warning)
+		ui.Text(c, widget.Tr(c, "没有匹配条件，不会生效")).FontSize(11).TextColor(t.Warning)
 		return
 	}
 	ui.Row(c).FillWidth().Gap(5).Wrap().Children(func() {
 		for _, ch := range chips {
 			ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
 				Background(t.Background.Alpha(0.55)).Border(1, t.Border.Alpha(0.75)).Children(func() {
-				ui.Text(c, tr(c, ch.tag)).Bold().FontSize(10.5).TextColor(t.TextMuted)
+				ui.Text(c, widget.Tr(c, ch.tag)).Bold().FontSize(10.5).TextColor(t.TextMuted)
 				ui.Text(c, ch.val).FontSize(10.5).FontFeatures("tnum").SingleLine().TextColor(t.Text)
 			})
 		}
@@ -427,9 +431,9 @@ func (r *Root) ruleDialog(c *ui.Context) {
 	r.modal(c, title, &f.open, func() {
 		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
 			if !r.svc.State().Snapshot().GeoReady && configgen.RuleNeedsGeo(configgen.Rule{Domains: lines(f.domains), IPs: lines(f.ips), Sources: lines(f.sources)}) {
-				ui.Text(c, tr(c, "规则库未就绪：下载完成后重新连接，Geo 规则才会生效。")).FontSize(11).TextColor(t.Warning)
+				ui.Text(c, widget.Tr(c, "规则库未就绪：下载完成后重新连接，Geo 规则才会生效。")).FontSize(11).TextColor(t.Warning)
 			}
-			ui.Text(c, tr(c, "同一字段内任意一项匹配；不同字段需同时满足。")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, widget.Tr(c, "同一字段内任意一项匹配；不同字段需同时满足。")).FontSize(11).TextColor(t.TextMuted)
 			// 可滚动的字段区域。MaxHeight 使其保持在窗口内；
 			// 外围面板也不会超出该高度。
 			_, height := c.Size()
@@ -438,43 +442,43 @@ func (r *Root) ruleDialog(c *ui.Context) {
 				height = r.popupLayoutHeight
 				fieldHeight = max(130, height-220)
 			}
-			r.vScroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
+			r.scroll.Scroll(c).FillWidth().MaxHeight(fieldHeight).Children(func() {
 				ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-					form.FieldGroup(c, tr(c, "名称"), form.FieldGroupOptions{Help: tr(c, "只用于列表显示")},
+					form.FieldGroup(c, widget.Tr(c, "名称"), form.FieldGroupOptions{Help: widget.Tr(c, "只用于列表显示")},
 						func() {
 							ui.TextInput(c, &f.name).FillWidth()
 						})
 
-					form.FieldGroup(c, tr(c, "域名"), form.FieldGroupOptions{
-						Help:  tr(c, "每行一条：example.com / domain:example.com / keyword:ads / geosite:cn"),
+					form.FieldGroup(c, widget.Tr(c, "域名"), form.FieldGroupOptions{
+						Help:  widget.Tr(c, "每行一条：example.com / domain:example.com / keyword:ads / geosite:cn"),
 						Error: f.problemFor(configgen.RuleFieldDomains),
 					}, func() {
 						ui.TextArea(c, &f.domains).FillWidth().Height(72)
 					})
 
-					form.FieldGroup(c, tr(c, "IP / 网段"), form.FieldGroupOptions{
-						Help:  tr(c, "每行一条：10.0.0.0/8 / geoip:private"),
+					form.FieldGroup(c, widget.Tr(c, "IP / 网段"), form.FieldGroupOptions{
+						Help:  widget.Tr(c, "每行一条：10.0.0.0/8 / geoip:private"),
 						Error: f.problemFor(configgen.RuleFieldIPs),
 					}, func() {
 						ui.TextArea(c, &f.ips).FillWidth().Height(72)
 					})
 
-					form.FieldGroup(c, tr(c, "来源设备 IP / 网段"), form.FieldGroupOptions{
-						Help:  tr(c, "按局域网来源设备分流，每行一条：192.168.1.50 / 192.168.1.0/24 / geoip:private"),
+					form.FieldGroup(c, widget.Tr(c, "来源设备 IP / 网段"), form.FieldGroupOptions{
+						Help:  widget.Tr(c, "按局域网来源设备分流，每行一条：192.168.1.50 / 192.168.1.0/24 / geoip:private"),
 						Error: f.problemFor(configgen.RuleFieldSources),
 					}, func() {
 						ui.TextArea(c, &f.sources).Label("来源地址").FillWidth().Height(64)
 					})
 
-					form.FieldGroup(c, tr(c, "端口"), form.FieldGroupOptions{
-						Help:  tr(c, "如 80,443,8000-8100；留空表示任意端口"),
+					form.FieldGroup(c, widget.Tr(c, "端口"), form.FieldGroupOptions{
+						Help:  widget.Tr(c, "如 80,443,8000-8100；留空表示任意端口"),
 						Error: f.problemFor(configgen.RuleFieldPorts),
 					}, func() {
 						ui.TextInput(c, &f.ports).FillWidth()
 					})
 
-					form.FieldGroup(c, tr(c, "进程"), form.FieldGroupOptions{
-						Help:  tr(c, "每行一条；仅在支持进程匹配的平台生效"),
+					form.FieldGroup(c, widget.Tr(c, "进程"), form.FieldGroupOptions{
+						Help:  widget.Tr(c, "每行一条；仅在支持进程匹配的平台生效"),
 						Error: f.problemFor(configgen.RuleFieldProcess),
 					}, func() {
 						ui.TextArea(c, &f.process).FillWidth().Height(72)
@@ -483,10 +487,10 @@ func (r *Root) ruleDialog(c *ui.Context) {
 					ui.Row(c).Gap(t.Space(4)).AlignItems(ui.Center).Children(func() {
 						ui.Checkbox(c, &f.tcp, "TCP")
 						ui.Checkbox(c, &f.udp, "UDP")
-						ui.Checkbox(c, &f.enabled, tr(c, "启用"))
+						ui.Checkbox(c, &f.enabled, widget.Tr(c, "启用"))
 					})
 
-					form.FieldGroup(c, tr(c, "出口"), form.FieldGroupOptions{}, func() {
+					form.FieldGroup(c, widget.Tr(c, "出口"), form.FieldGroupOptions{}, func() {
 						snapNow := r.svc.State().Snapshot()
 						ui.Column(c).FillWidth().Gap(6).Children(func() {
 							ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Wrap().Children(func() {
@@ -495,7 +499,7 @@ func (r *Root) ruleDialog(c *ui.Context) {
 								r.outboundChoice(c, &f.outbound, configgen.TagBlock, "拦截")
 							})
 							if len(snapNow.Groups) > 0 {
-								ui.Text(c, tr(c, "或指定策略组：")).FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, widget.Tr(c, "或指定策略组：")).FontSize(11).TextColor(t.TextMuted)
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 									for _, g := range snapNow.Groups {
 										r.outboundChoice(c, &f.outbound, configgen.PolicyTargetPrefix+g.ID, g.Name)
@@ -503,7 +507,7 @@ func (r *Root) ruleDialog(c *ui.Context) {
 								})
 							}
 							if len(snapNow.Profiles) > 0 && len(snapNow.Profiles) <= 16 {
-								ui.Text(c, tr(c, "或固定到单个节点：")).FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, widget.Tr(c, "或固定到单个节点：")).FontSize(11).TextColor(t.TextMuted)
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 									for _, p := range snapNow.Profiles {
 										r.outboundChoice(c, &f.outbound, configgen.NodeTargetPrefix+p.ID, p.Name)
@@ -516,15 +520,15 @@ func (r *Root) ruleDialog(c *ui.Context) {
 			})
 
 			if !f.hasMatcher() {
-				ui.Text(c, tr(c, "至少需要一个匹配条件，否则这条规则不会生效")).
+				ui.Text(c, widget.Tr(c, "至少需要一个匹配条件，否则这条规则不会生效")).
 					TextColor(t.Warning).FontSize(t.Rem(0.85))
 			}
 
 			// 始终显示在屏幕上：位于滚动区外，固定在对话框底部。
 			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 				if !canSave {
-					textButton(c, "保存", disabled(), withIcon(lucide.Save()))
-				} else if textButton(c, "保存", primary(), withIcon(lucide.Save())).Clicked() {
+					widget.Button(c, "保存", widget.Disabled(), widget.WithIcon(lucide.Save()))
+				} else if widget.Button(c, "保存", widget.Primary(), widget.WithIcon(lucide.Save())).Clicked() {
 					rule := f.rule()
 					if rule.ID == "" {
 						rule.ID = nextRuleID(r.svc.State().Snapshot().Rules)
@@ -532,7 +536,7 @@ func (r *Root) ruleDialog(c *ui.Context) {
 					r.svc.SaveRule(rule)
 					f.open = false
 				}
-				if textButton(c, "取消").Clicked() {
+				if widget.Button(c, "取消").Clicked() {
 					f.open = false
 				}
 			})
@@ -551,11 +555,239 @@ func (r *Root) outboundChoice(c *ui.Context, current *string, value, label strin
 	if chosen {
 		text = "✓ " + label
 	}
-	opts := []buttonOption{}
+	opts := []widget.ButtonOption{}
 	if chosen {
-		opts = append(opts, tinted())
+		opts = append(opts, widget.Tinted())
 	}
-	if textButton(c, text, opts...).Clicked() {
+	if widget.Button(c, text, opts...).Clicked() {
 		*current = value
 	}
+}
+
+func (r *Root) geoRules(c *ui.Context, snap app.Snapshot) {
+	t := c.Theme()
+	widget.Panel(c, func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.Globe()).Size(15, 15).TextColor(widget.AccentForeground(t))
+				ui.Text(c, widget.Tr(c, "Geo 规则库 (geoip.dat / geosite.dat)")).Bold().FontSize(13.5)
+			})
+			switch {
+			case snap.GeoReady:
+				widget.Badge(c, "✓ 已就绪 · SHA-256 已校验", t.Success)
+			case snap.GeoState == "downloading":
+				widget.Badge(c, widget.Tr(c, "下载中 ")+bytesLabel(snap.GeoDone, snap.GeoTotal), widget.AccentForeground(t))
+			default:
+				widget.Badge(c, "未下载", t.Warning)
+			}
+			ui.Spacer(c)
+			if snap.GeoState != "downloading" {
+				btnLabel := "检查更新规则库"
+				btnIcon := lucide.RefreshCw()
+				if !snap.GeoReady {
+					btnLabel = "下载规则库"
+					btnIcon = lucide.Download()
+				}
+				if widget.Button(c, btnLabel, widget.WithIcon(btnIcon)).Height(27).FontSize(11).Clicked() {
+					r.svc.RetryGeo()
+				}
+			}
+		})
+
+		ui.Row(c).FillWidth().Padding(8, 11).Radius(9).Background(t.Background.Alpha(0.5)).
+			Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, widget.Tr(c, "路由匹配顺序：")).Bold().FontSize(11.5).TextColor(t.Text)
+			devBtn := ui.ButtonBase(c).Label("跳转开发者网络放行").
+				Tooltip(widget.Tr(c, "点击前往设置页配置开发者网络直连放行")).
+				Height(20).Padding(0, 7).Radius(5).Background(t.Success.Alpha(0.14))
+			if devBtn.Hovered() {
+				devBtn.Background(t.Success.Alpha(0.22))
+			}
+			devBtn.Children(func() {
+				label := "1. 开发者网络放行 (局域网直连 ↗)"
+				if !snap.Settings.DevNet.Enabled {
+					label = "1. 开发者网络放行 (已关闭 ↗)"
+				}
+				ui.Text(c, widget.Tr(c, label)).FontSize(10.5).Bold().SingleLine().TextColor(t.Success)
+			})
+			if devBtn.Clicked() {
+				r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+				r.settingsF.Tab = "devnet"
+				r.settingsF.Search = ""
+			}
+			ui.Text(c, "→").FontSize(11).TextColor(t.TextMuted)
+			widget.Badge(c, "2. 自定义规则 #1 ~ #N", widget.AccentForeground(t))
+			ui.Text(c, "→").FontSize(11).TextColor(t.TextMuted)
+			widget.Badge(c, "3. 场景出口分流", widget.AccentForeground(t))
+			ui.Text(c, "→").FontSize(11).TextColor(t.TextMuted)
+			widget.Badge(c, "4. 国内域名直连 (geosite:cn)", t.TextMuted)
+			ui.Text(c, "→").FontSize(11).TextColor(t.TextMuted)
+			widget.Badge(c, "5. 其他流量默认出口", t.Success)
+		})
+
+		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, widget.Tr(c, "从 Geo 模板快速新建：")).FontSize(11.5).TextColor(t.TextMuted)
+			for _, item := range []struct {
+				svg  *ui.SVG
+				rule store.Rule
+			}{
+				{lucide.ShieldBan(), store.Rule{Name: "广告拦截", Domains: []string{"geosite:category-ads-all"}, Outbound: "block", Enabled: true}},
+				{lucide.Bot(), store.Rule{Name: "AI 与开发平台代理", Domains: []string{"geosite:openai", "domain:claude.ai", "domain:github.com"}, Outbound: "proxy", Enabled: true}},
+				{lucide.Globe(), store.Rule{Name: "国内 IP 直连", IPs: []string{"geoip:cn"}, Outbound: "direct", Enabled: true}},
+				{lucide.Film(), store.Rule{Name: "流媒体解锁代理", Domains: []string{"geosite:netflix", "geosite:youtube"}, Outbound: "proxy", Enabled: true}},
+				{lucide.Layers(), store.Rule{Name: "域名分组代理", Domains: []string{"geosite:geolocation-!cn"}, Outbound: "proxy", Enabled: true}},
+				{lucide.Laptop(), store.Rule{Name: "指定进程直连", Process: []string{"WeChat.exe", "steamwebhelper.exe"}, Outbound: "direct", Enabled: true}},
+			} {
+				if widget.Button(c, item.rule.Name, widget.WithIcon(item.svg)).Height(27).FontSize(11).Clicked() {
+					r.ruleF.loadRule(item.rule)
+				}
+			}
+		})
+
+		// 路由去向模拟测试器：标签、输入框、示例按钮全部严格 28 DIP 等高居中对齐
+		_, simLabel, simInk := r.simulateRouteTarget(c, snap)
+		ui.Row(c).FillWidth().Padding(10, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().
+			BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.75)).Children(func() {
+			ui.Row(c).Height(28).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Icon(c, lucide.Search()).Size(13.5, 13.5).TextColor(t.TextMuted)
+				ui.Text(c, widget.Tr(c, "路由模拟测试：")).Bold().FontSize(11.5).TextColor(t.TextMuted)
+			})
+			ui.Box(c).Width(276).Shrink(0).Children(func() {
+				widget.SearchInput(c, "路由模拟目标", &r.ruleSimTarget, "输入域名、IP 或进程验证去向").
+					Height(28).Radius(7).Background(t.Background.Alpha(0.45))
+			})
+			ui.Row(c).Height(28).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+				for _, sample := range []struct{ label, target string }{
+					{"EasyTier IP", "10.144.144.8"},
+					{"claude.ai", "api.claude.ai"},
+					{"bilibili.com", "bilibili.com"},
+				} {
+					if widget.Button(c, sample.label).Height(28).Padding(0, 9).Radius(7).FontSize(11).Clicked() {
+						r.ruleSimTarget = sample.target
+					}
+				}
+			})
+			ui.Row(c).Height(28).Grow(1).Basis(180).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, simLabel).FontSize(11.5).TextColor(simInk).SingleLine().Tooltip(simLabel)
+			})
+		})
+
+		if !snap.GeoReady {
+			ui.Text(c, widget.Tr(c, "规则库未就绪时，含 Geo 条件的整条规则暂不启用；普通规则仍可使用。")).FontSize(11).TextColor(t.Warning)
+			if snap.GeoError != "" {
+				ui.Text(c, snap.GeoError).FontSize(11).TextColor(t.Warning).MaxLines(2)
+			}
+		}
+	}).Padding(16, 18).Gap(10).Border(1, t.Border)
+}
+
+func (r *Root) simulateRouteTarget(c *ui.Context, snap app.Snapshot) (hitRuleID string, summary string, ink ui.Color) {
+	t := c.Theme()
+	raw := strings.TrimSpace(r.ruleSimTarget)
+	if raw == "" {
+		return "", widget.Tr(c, "输入目标域名、IP 或进程即可实时查看命中的分流层级"), t.TextMuted
+	}
+	if snap.Settings.RoutingMode == "direct" {
+		return "", widget.Tr(c, "全局直连模式 → 直接连接目标"), t.Success
+	}
+	lower := strings.ToLower(raw)
+	parsedIP, err := netip.ParseAddr(lower)
+	hasIP := err == nil
+
+	for idx, rule := range snap.Rules {
+		if !rule.Enabled || rule.Problem != "" {
+			continue
+		}
+		if matchSimulatedRule(rule, lower, parsedIP, hasIP) {
+			res := resolveOutboundSummary(c, snap, rule.Outbound, false)
+			return rule.ID, widget.Tr(c, "命中自定义规则 #") + intString(idx+1) + "「" + rule.Name + "」→ " + res.Text, res.Ink
+		}
+	}
+
+	if sceneSpec, sceneTarget, matchedScene := policy.MatchSceneTarget(snap.Settings.SceneRoutes, lower, parsedIP, hasIP); matchedScene {
+		res := resolveOutboundSummary(c, snap, sceneTarget, false)
+		return "", widget.Tr(c, "命中第 3 层：场景出口分流「") + widget.Tr(c, sceneSpec.Name) + "」→ " + res.Text, res.Ink
+	}
+
+	if snap.Settings.DevNet.Enabled {
+		plan := devnet.Compile(snap.Settings.DevNet, nil)
+		if hasIP {
+			for _, item := range plan.XrayIPs {
+				if pfx, err := netip.ParsePrefix(item); err == nil && pfx.Contains(parsedIP) {
+					return "", widget.Tr(c, "命中第 1 层：开发者网络放行 (") + item + ") → " + widget.Tr(c, "直连"), t.Success
+				}
+			}
+		} else {
+			for _, dom := range plan.XrayDomains {
+				if matchDomainExpr(dom, lower) {
+					return "", widget.Tr(c, "命中第 1 层：开发者网络放行 (") + dom + ") → " + widget.Tr(c, "直连"), t.Success
+				}
+			}
+		}
+	}
+
+	if snap.Settings.RoutingMode == "global" {
+		return "", widget.Tr(c, "全局代理模式 → 走当前节点 / 策略出站"), widget.AccentForeground(t)
+	}
+	if !hasIP && (strings.HasSuffix(lower, ".cn") || strings.HasSuffix(lower, ".bilibili.com") || lower == "bilibili.com" || strings.HasSuffix(lower, ".qq.com") || strings.HasSuffix(lower, ".baidu.com")) && snap.GeoReady {
+		return "", widget.Tr(c, "命中第 4 层：内置国内直连 (geosite:cn) → 直连"), t.Success
+	}
+	defRes := resolveOutboundSummary(c, snap, "proxy", false)
+	return "", widget.Tr(c, "命中第 5 层：其他流量默认出口 → ") + defRes.Text, defRes.Ink
+}
+
+func matchSimulatedRule(rule app.RuleView, lower string, ip netip.Addr, hasIP bool) bool {
+	for _, proc := range rule.Process {
+		if strings.EqualFold(strings.TrimSpace(proc), lower) {
+			return true
+		}
+	}
+	if hasIP {
+		for _, raw := range rule.IPs {
+			if pfx, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil && pfx.Contains(ip) {
+				return true
+			}
+			if addr, err := netip.ParseAddr(strings.TrimSpace(raw)); err == nil && addr == ip {
+				return true
+			}
+		}
+	} else {
+		for _, dom := range rule.Domains {
+			if matchDomainExpr(dom, lower) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchDomainExpr(expr, host string) bool {
+	expr = strings.ToLower(strings.TrimSpace(expr))
+	switch {
+	case strings.HasPrefix(expr, "full:"):
+		return host == strings.TrimPrefix(expr, "full:")
+	case strings.HasPrefix(expr, "keyword:"):
+		return strings.Contains(host, strings.TrimPrefix(expr, "keyword:"))
+	case strings.HasPrefix(expr, "domain:"):
+		d := strings.TrimPrefix(expr, "domain:")
+		return host == d || strings.HasSuffix(host, "."+d)
+	case strings.HasPrefix(expr, "geosite:") || strings.HasPrefix(expr, "regexp:"):
+		return false
+	default:
+		return host == expr || strings.HasSuffix(host, "."+expr)
+	}
+}
+
+func intString(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }

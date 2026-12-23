@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/store"
 )
@@ -258,7 +259,7 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 func TestDevNetMergedLoopbackAndExactEqualCardWidths(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
-	r.settingsF.tab = "devnet"
+	r.settingsF.Tab = "devnet"
 	tr := ui.NewTester(r.View, 1140, 1080)
 	tr.Frame()
 
@@ -289,11 +290,11 @@ func TestDevNetMergedLoopbackAndExactEqualCardWidths(t *testing.T) {
 	}
 
 	// 验证奇数项（7 项）的「环境自检」两列网格尾卡宽度也与首卡完全一致
-	r.settingsF.tab = "storage"
-	r.checks = svc.SelfCheck()
+	r.settingsF.Tab = "storage"
+	r.settingsF.Checks = svc.SelfCheck()
 	tr.Frame()
 	var checkW float32
-	for i, chk := range r.checks {
+	for i, chk := range r.settingsF.Checks {
 		box, ok := tr.Find("自检项卡片 " + chk.Name)
 		if !ok {
 			t.Fatalf("missing self-check card %q", chk.Name)
@@ -318,12 +319,12 @@ func TestDevNetMergedLoopbackAndExactEqualCardWidths(t *testing.T) {
 			}
 		}
 		<-svc.SaveAppearanceWithOpacity("dark", "none", "#2563eb", 72)
-		r.settingsF.tab = "devnet"
+		r.settingsF.Tab = "devnet"
 		tr.SetSize(1140, 880)
 		tr.Frame()
 		save("settings-devnet", tr)
 
-		r.settingsF.tab = "telemetry"
+		r.settingsF.Tab = "telemetry"
 		tr.SetSize(1140, 760)
 		tr.Frame()
 		save("settings-telemetry", tr)
@@ -404,17 +405,17 @@ func TestPolicyExitCountryOnlyShowsCountriesPresentInNodes(t *testing.T) {
 func TestSettingsAutoLatencyIntervalDefault5MinAndValidation(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
-	r.settingsF.tab = "telemetry"
+	r.settingsF.Tab = "telemetry"
 	tr := ui.NewTester(r.View, 1140, 900)
 	tr.Frame()
 
-	if !r.settingsF.autoLatency || r.settingsF.latencyIntervalMin != "5" {
+	if !r.settingsF.AutoLatency || r.settingsF.LatencyIntervalMin != "5" {
 		t.Fatalf("initial autoLatency draft = (%v, %q), want (true, \"5\")",
-			r.settingsF.autoLatency, r.settingsF.latencyIntervalMin)
+			r.settingsF.AutoLatency, r.settingsF.LatencyIntervalMin)
 	}
 	for _, bad := range []string{"", "abc", "0", "1441"} {
-		r.settingsF.latencyIntervalMin = bad
-		if r.settingsF.latencyIntervalProblem() == "" {
+		r.settingsF.LatencyIntervalMin = bad
+		if r.settingsF.LatencyIntervalProblem() == "" {
 			t.Fatalf("invalid interval %q was accepted", bad)
 		}
 	}
@@ -422,10 +423,10 @@ func TestSettingsAutoLatencyIntervalDefault5MinAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Frame()
-	if r.settingsF.latencyIntervalMin != "10" || r.settingsF.latencyIntervalProblem() != "" {
-		t.Fatalf("preset click resulted in %q (%s)", r.settingsF.latencyIntervalMin, r.settingsF.latencyIntervalProblem())
+	if r.settingsF.LatencyIntervalMin != "10" || r.settingsF.LatencyIntervalProblem() != "" {
+		t.Fatalf("preset click resulted in %q (%s)", r.settingsF.LatencyIntervalMin, r.settingsF.LatencyIntervalProblem())
 	}
-	<-svc.SaveSettings(r.settingsF.view())
+	<-svc.SaveSettings(r.settingsF.View())
 	got := svc.State().Snapshot().Settings
 	if !got.AutoLatencyTest || got.LatencyIntervalMinutes != 10 {
 		t.Fatalf("saved auto latency settings = (%v, %d), want (true, 10)",
@@ -577,13 +578,13 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 
 	// 8. 设置页（全部 5 个分页）：顶栏保存/还原 32 DIP 对齐，输入框与同行操作按钮 32 DIP 对齐
 	r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
-	r.settingsF.tab = "general"
+	r.settingsF.Tab = "general"
 	tr.Frame()
 	assertSameRowAndHeight("Settings/header", 32, "保存", "取消")
 	assertSameMidline("Settings/tabs+search", "设置分类 常规与代理", "搜索设置")
 	saveAudit("08-settings-general")
 
-	r.settingsF.tab = "devnet"
+	r.settingsF.Tab = "devnet"
 	tr.Frame()
 	saveAudit("09a-settings-devnet-top")
 	tr.Scroll(600, 420, 0, 620)
@@ -592,16 +593,16 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	assertSameMidline("Settings/devnetShell", "切换终端类型 PowerShell", "复制命令")
 	saveAudit("09b-settings-devnet-bottom")
 
-	r.settingsF.tab = "telemetry"
+	r.settingsF.Tab = "telemetry"
 	tr.Frame()
 	assertSameRowAndHeight("Settings/lookupKey", 32, "IP 查询密钥", "保存查询密钥")
 	saveAudit("10-settings-telemetry")
 
-	r.settingsF.tab = "storage"
+	r.settingsF.Tab = "storage"
 	tr.Frame()
 	saveAudit("11-settings-storage")
 
-	r.settingsF.tab = "about"
+	r.settingsF.Tab = "about"
 	tr.Frame()
 	assertSameRowAndHeight("Settings/aboutActions", 30, "导出诊断包", "免责声明与使用协议", "GitHub")
 	saveAudit("12-settings-about")

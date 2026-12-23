@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // 浮动细滚动条默认完全隐藏（Alpha == 0），滚动时显现半透明细长条（4 DIP 宽），停止后自动淡出归零。
@@ -32,8 +34,8 @@ func TestFloatingScrollbarHiddenAtRestAndVisibleOnScroll(t *testing.T) {
 	}, 900, 560)
 	tr.Frame()
 
-	if barWidth != overlayScrollbarWidth {
-		t.Fatalf("scrollbar width = %v, want %v", barWidth, overlayScrollbarWidth)
+	if barWidth != widget.ScrollbarWidth {
+		t.Fatalf("scrollbar width = %v, want %v", barWidth, widget.ScrollbarWidth)
 	}
 	if scrollbar.A != 0 {
 		t.Fatalf("resting scrollbar alpha = %d, want 0 (hidden at rest)", scrollbar.A)

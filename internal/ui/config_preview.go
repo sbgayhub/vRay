@@ -5,6 +5,8 @@ import (
 
 	"github.com/Cyenoch/mygoicons/lucide"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 // configPreviewState 保存实时 Xray config.json 预览弹窗的本地状态。
@@ -55,12 +57,12 @@ func (r *Root) configPreviewDialog(c *ui.Context) {
 			// 顶部状态与脱敏提示条
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if p.redact {
-					pillBadge(c, "凭据已脱敏（可安全截图或分享）", t.Success)
+					widget.Badge(c, "凭据已脱敏（可安全截图或分享）", t.Success)
 				} else {
-					pillBadge(c, "当前为明文模式（仅限本机排查，请勿外传）", t.Warning)
+					widget.Badge(c, "当前为明文模式（仅限本机排查，请勿外传）", t.Warning)
 				}
 				ui.Spacer(c)
-				if textButton(c, "刷新", withIcon(lucide.RefreshCw())).Height(26).FontSize(11).Clicked() {
+				if widget.Button(c, "刷新", widget.WithIcon(lucide.RefreshCw())).Height(26).FontSize(11).Clicked() {
 					r.refreshConfigPreview()
 				}
 				toggleLabel := "显示明文"
@@ -69,7 +71,7 @@ func (r *Root) configPreviewDialog(c *ui.Context) {
 					toggleLabel = "恢复脱敏"
 					toggleIcon = lucide.Lock()
 				}
-				if textButton(c, toggleLabel, withIcon(toggleIcon)).Label("切换配置脱敏").Height(26).FontSize(11).Clicked() {
+				if widget.Button(c, toggleLabel, widget.WithIcon(toggleIcon)).Label("切换配置脱敏").Height(26).FontSize(11).Clicked() {
 					p.redact = !p.redact
 					r.refreshConfigPreview()
 				}
@@ -85,11 +87,11 @@ func (r *Root) configPreviewDialog(c *ui.Context) {
 					{"dns", "DNS"},
 					{"observatory", "观测"},
 				} {
-					opts := []buttonOption{}
+					opts := []widget.ButtonOption{}
 					if p.section == sec.id {
-						opts = append(opts, tinted())
+						opts = append(opts, widget.Tinted())
 					}
-					if textButton(c, sec.label, opts...).Label("预览分段 " + sec.label).Height(26).FontSize(11).Clicked() {
+					if widget.Button(c, sec.label, opts...).Label("预览分段 " + sec.label).Height(26).FontSize(11).Clicked() {
 						if p.section != sec.id {
 							p.section = sec.id
 							r.refreshConfigPreview()
@@ -105,7 +107,7 @@ func (r *Root) configPreviewDialog(c *ui.Context) {
 				codeH = max(float32(200), r.popupLayoutHeight-220)
 			}
 			ui.Box(c).FillWidth().Radius(10).Background(t.Background.Alpha(0.75)).Border(1, t.Border).Children(func() {
-				r.vScrollKeyed(c, "config-preview-code").FillWidth().Height(codeH).Padding(10, 12).Children(func() {
+				r.scroll.Keyed(c, "config-preview-code").FillWidth().Height(codeH).Padding(10, 12).Children(func() {
 					if p.errMsg != "" {
 						ui.Text(c, p.errMsg).FontSize(12).TextColor(t.Warning)
 					} else {
@@ -121,11 +123,11 @@ func (r *Root) configPreviewDialog(c *ui.Context) {
 				if copied && p.copiedLabel == "redacted" {
 					redactCopyLabel = "已复制脱敏配置"
 				}
-				optsRedact := []buttonOption{primary(), withIcon(lucide.Copy())}
+				optsRedact := []widget.ButtonOption{widget.Primary(), widget.WithIcon(lucide.Copy())}
 				if p.errMsg != "" {
-					optsRedact = append(optsRedact, disabled())
+					optsRedact = append(optsRedact, widget.Disabled())
 				}
-				if textButton(c, redactCopyLabel, optsRedact...).Height(30).FontSize(11.5).Clicked() {
+				if widget.Button(c, redactCopyLabel, optsRedact...).Height(30).FontSize(11.5).Clicked() {
 					if safeText, err := r.svc.PreviewXrayConfig(p.section, true); err == nil {
 						c.WriteClipboard(safeText)
 						p.copiedUntil = c.Now().Add(2 * time.Second)
@@ -137,18 +139,18 @@ func (r *Root) configPreviewDialog(c *ui.Context) {
 				if copied && p.copiedLabel == "current" {
 					curCopyLabel = "已复制"
 				}
-				optsCur := []buttonOption{withIcon(lucide.Copy())}
+				optsCur := []widget.ButtonOption{widget.WithIcon(lucide.Copy())}
 				if p.content == "" || p.errMsg != "" {
-					optsCur = append(optsCur, disabled())
+					optsCur = append(optsCur, widget.Disabled())
 				}
-				if textButton(c, curCopyLabel, optsCur...).Height(30).FontSize(11.5).Clicked() {
+				if widget.Button(c, curCopyLabel, optsCur...).Height(30).FontSize(11.5).Clicked() {
 					c.WriteClipboard(p.content)
 					p.copiedUntil = c.Now().Add(2 * time.Second)
 					p.copiedLabel = "current"
 				}
 
 				ui.Spacer(c)
-				if textButton(c, "关闭").Height(30).FontSize(11.5).Clicked() {
+				if widget.Button(c, "关闭").Height(30).FontSize(11.5).Clicked() {
 					p.open = false
 				}
 			})

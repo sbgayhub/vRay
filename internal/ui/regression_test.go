@@ -296,7 +296,7 @@ func TestPageActionsBelongToPageHeading(t *testing.T) {
 }
 func TestLogsDefaultToConfiguredThreshold(t *testing.T) {
 	r, _ := newLogsRoot(t)
-	r.logRaw = false
+	r.logPage.Raw = false
 	r.svc.State().Update(func(sn *app.Snapshot) { sn.Settings.LogLevel = "warning" })
 	tr := ui.NewTester(r.View, 1120, 760)
 	tr.Frame()
@@ -314,7 +314,7 @@ func TestLogsDefaultToConfiguredThreshold(t *testing.T) {
 }
 func TestChineseLogSearchAndOriginalToggle(t *testing.T) {
 	r, _ := newLogsRoot(t)
-	r.logRaw, r.logQuery = false, "连接被拒绝"
+	r.logPage.Raw, r.logPage.Query = false, "连接被拒绝"
 	tr := ui.NewTester(r.View, 1120, 760)
 	tr.Advance(time.Second)
 	if !tr.HasText("连接被拒绝") || tr.HasText("拨号失败") {

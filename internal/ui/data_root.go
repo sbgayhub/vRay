@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/settings"
+	"github.com/sbgayhub/vray/internal/ui/widget"
 	"github.com/sbgayhub/vray/locales"
 )
 
@@ -140,18 +142,18 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 	t := c.Theme()
 	f := &r.dataRoot
 	busy := r.dataRootBusy.Load() || snap.DataRootSaving
-	copied := c.Now().Before(r.settingsF.pathCopiedUntil)
+	copied := c.Now().Before(r.settingsF.PathCopiedUntil)
 
-	settingsCard(c, "file-text", "数据目录", func() {
+	settings.Card(c, "file-text", "数据目录", func() {
 		mode := "标准用户目录"
 		if !snap.DataRootEditable {
 			mode = "固定目录"
 		} else if snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
 			mode = "自定义目录"
 		}
-		pillBadge(c, mode, t.TextMuted)
+		widget.Badge(c, mode, t.TextMuted)
 	}, func() {
-		ui.Text(c, tr(c, "节点、订阅、凭据、日志和规则库都保存在这个目录中。")).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, widget.Tr(c, "节点、订阅、凭据、日志和规则库都保存在这个目录中。")).FontSize(12).TextColor(t.TextMuted)
 
 		ui.Row(c).FillWidth().Padding(9, 12).Radius(9).Gap(10).AlignItems(ui.Center).Wrap().
 			Background(t.Background.Alpha(0.5)).Border(1, t.Border).Children(func() {
@@ -162,23 +164,23 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 				copyText = "已复制"
 				copyIcon = lucide.Check()
 			}
-			if textButton(c, copyText, withIcon(copyIcon)).Height(28).FontSize(11).Clicked() && snap.DataRoot != "" {
+			if widget.Button(c, copyText, widget.WithIcon(copyIcon)).Height(28).FontSize(11).Clicked() && snap.DataRoot != "" {
 				c.WriteClipboard(snap.DataRoot)
-				r.settingsF.pathCopiedUntil = c.Now().Add(2 * time.Second)
+				r.settingsF.PathCopiedUntil = c.Now().Add(2 * time.Second)
 			}
 			label := "选择数据目录"
 			if busy {
 				label = "正在切换…"
 			}
-			opts := []buttonOption{withIcon(lucide.FolderOpen())}
+			opts := []widget.ButtonOption{widget.WithIcon(lucide.FolderOpen())}
 			if !snap.DataRootEditable || busy {
-				opts = append(opts, disabled())
+				opts = append(opts, widget.Disabled())
 			}
-			if textButton(c, label, opts...).Height(28).FontSize(11).Clicked() {
+			if widget.Button(c, label, opts...).Height(28).FontSize(11).Clicked() {
 				r.chooseDataRoot()
 			}
 			if snap.DataRootEditable && !busy && snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
-				if textButton(c, "恢复默认目录", withIcon(lucide.RotateCcw())).Height(28).FontSize(11).Clicked() {
+				if widget.Button(c, "恢复默认目录", widget.WithIcon(lucide.RotateCcw())).Height(28).FontSize(11).Clicked() {
 					r.resetDataRoot()
 				}
 			}
@@ -194,25 +196,25 @@ func (r *Root) dataDirectorySection(c *ui.Context, snap app.Snapshot) {
 				ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
 					Background(t.Background.Alpha(0.55)).Border(1, t.Border.Alpha(0.75)).Children(func() {
 					ui.Text(c, item.file).Bold().FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted)
-					ui.Text(c, tr(c, item.desc)).FontSize(10.5)
+					ui.Text(c, widget.Tr(c, item.desc)).FontSize(10.5)
 				})
 			}
 		})
 
 		if snap.DataRootDefault != "" && snap.DataRoot != snap.DataRootDefault {
-			ui.Text(c, tr(c, "默认目录：")+snap.DataRootDefault).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, widget.Tr(c, "默认目录：")+snap.DataRootDefault).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		}
 		if snap.DataRootNotice != "" {
 			ui.Text(c, snap.DataRootNotice).FontSize(11).TextColor(t.Warning).MaxLines(2)
 		}
-		ui.Text(c, tr(c, "选择新目录后应用会自动重启，把现有文件复制到新目录；原目录保留，目标目录中的同名文件不会被覆盖。在程序旁放置空文件 portable 可切换为便携模式。")).
+		ui.Text(c, widget.Tr(c, "选择新目录后应用会自动重启，把现有文件复制到新目录；原目录保留，目标目录中的同名文件不会被覆盖。在程序旁放置空文件 portable 可切换为便携模式。")).
 			FontSize(11).TextColor(t.TextMuted).MaxLines(3)
 
 		if snap.DataRootPending && f.result == "" {
-			ui.Text(c, tr(c, "数据目录设置已保存，将在下次启动时迁移。")).FontSize(11).TextColor(t.Success).MaxLines(2)
+			ui.Text(c, widget.Tr(c, "数据目录设置已保存，将在下次启动时迁移。")).FontSize(11).TextColor(t.Success).MaxLines(2)
 		}
 		if f.result != "" {
-			ui.Text(c, tr(c, f.result)).FontSize(11).TextColor(t.Success).MaxLines(2)
+			ui.Text(c, widget.Tr(c, f.result)).FontSize(11).TextColor(t.Success).MaxLines(2)
 		}
 		errorText := f.errText
 		if errorText == "" {
