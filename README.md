@@ -16,47 +16,28 @@
   <img src="https://img.shields.io/badge/Xray-Embedded-16A34A" alt="Embedded Xray">
 </p>
 
-## 目录
-
-- [界面预览](#界面预览)
-- [特性](#特性)
-- [快速开始](#快速开始)
-- [数据目录](#数据目录)
-- [运行要求](#运行要求)
-- [开发](#开发)
-- [安全与隐私](#安全与隐私)
-- [免责声明](#免责声明)
-- [第三方组件](#第三方组件)
-
 ## 界面预览
 
-### 首页：深色 / 浅色
+### 首页：浅色 / 深色
 
 <p align="center">
-  <a href="docs/images/readme-home-dark.png"><img src="docs/images/readme-home-dark.png" width="49%" alt="vRay 首页（深色主题）：连接状态与出口、实时上传下载速率、出站与代理方式、本地代理、订阅概览、节点质量、运行内存与流量统计"></a>
-  <a href="docs/images/readme-home-light.png"><img src="docs/images/readme-home-light.png" width="49%" alt="vRay 首页（浅色主题）：连接状态与出口、实时上传下载速率、出站与代理方式、本地代理、订阅概览、节点质量、运行内存与流量统计"></a>
+  <a href="docs/images/readme-home-themes.png"><img src="docs/images/readme-home-themes.png" alt="vRay 首页浅色与深色主题对照：同一首页画面沿斜线分为左侧浅色与右侧深色两部分，展示连接状态与出口、实时上传下载速率、出站与代理方式、本地代理、订阅概览、节点质量、运行内存与流量统计"></a>
 </p>
 
-### 节点页：深色 / 浅色
+### 节点页：列表与详情抽屉
 
 <p align="center">
-  <a href="docs/images/readme-nodes-dark.png"><img src="docs/images/readme-nodes-dark.png" width="49%" alt="vRay 节点页（深色主题）：搜索、延迟测速与下载测速工具栏，以及合成数据的分组节点列表"></a>
-  <a href="docs/images/readme-nodes-light.png"><img src="docs/images/readme-nodes-light.png" width="49%" alt="vRay 节点页（浅色主题）：搜索、延迟测速与下载测速工具栏，以及合成数据的分组节点列表"></a>
+  <a href="docs/images/readme-nodes-list.png"><img src="docs/images/readme-nodes-list.png" alt="vRay 节点页（合成数据）：搜索、延迟测速与下载测速工具栏，协议与出口筛选，以及带出口国家国旗、出口地址、最近 10 次延迟迷你图、下载速度和正在用标记的节点列表"></a>
 </p>
-
-### 材质与外观：浅色纯色 / 深色亚克力
-
 <p align="center">
-  <a href="docs/images/readme-material-light.png"><img src="docs/images/readme-material-light.png" width="304" alt="个性化外观弹窗：浅色主题搭配纯色材质，控件通透度在纯色下不可用"></a>
-  <a href="docs/images/readme-material-dark-acrylic.png"><img src="docs/images/readme-material-dark-acrylic.png" width="304" alt="个性化外观弹窗：深色主题搭配亚克力材质，控件通透度 82%"></a>
+  <a href="docs/images/readme-nodes-detail.png"><img src="docs/images/readme-nodes-detail.png" alt="vRay 节点详情抽屉（合成数据）：出口 IP 信息、国家地区、ASN 与运营商、网络类型与评分、建连延迟与最近 10 次迷你图、下载速度以及连接参数与流量累计"></a>
 </p>
 
 > **关于这些截图**
 >
-> - 以上画面均由仓库内现有 Go UI 测试导出（`TestHomeDashboardLayoutAndPreview`、`TestAppearanceRendersEveryPage`、`TestPlatformMaterialsDeduplicatedAndOpacityScalesSurface`），使用测试夹具中的合成数据，不含真实订阅、订阅 URL、账户、节点凭据或个人路径。
-> - 截图是应用原生 UI 在测试渲染器中的画面，不包含操作系统桌面合成背景。
-> - “材质与外观”展示的是应用内“个性化外观”设置弹窗（左侧浅色主题 + 纯色材质，右侧深色主题 + 亚克力材质与通透度调节），并非桌面真实合成效果；实际 DWM/系统窗口材质效果以所在平台为准。
-> - 首页与节点页截图为 1120×760，外观弹窗截图为 304×422 与 304×424；点击图片可查看原图。
+> - 以上画面均由仓库内 Go UI 测试渲染真实 `Root` 视图导出（首页来自 `TestHomeDashboardLayoutAndPreview`，节点页来自临时预览夹具），使用测试夹具中的合成数据，不含真实订阅、订阅 URL、账户、节点凭据或个人路径。
+> - 节点名称、出口地址（均为保留示例网段）、延迟历史与下载测速数值均为合成数据，不代表真实网络查询结果。
+> - 本页图片均为应用原生 UI 的测试渲染图（首页为同一首页浅色/深色渲染的左右斜切合成，节点页为 1120×760 的列表主视图与详情抽屉两张图），不含 Windows 桌面实拍；点击图片可查看原图。
 
 ## 特性
 
