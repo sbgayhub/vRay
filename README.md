@@ -5,39 +5,54 @@
 <h1 align="center">vRay</h1>
 
 <p align="center">
-  原生、轻盈、自由。<br>
   基于 MyGO + CrychicUI 构建，并将 Xray-core 直接嵌入进程的桌面客户端。
 </p>
 
-<p align="center">
-  <a href="https://github.com/sbgayhub/vray/actions/workflows/ci.yml"><img src="https://github.com/sbgayhub/vray/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go" alt="Go 1.27.5">
-  <img src="https://img.shields.io/badge/UI-Native-2563EB" alt="Native UI">
-  <img src="https://img.shields.io/badge/Xray-Embedded-16A34A" alt="Embedded Xray">
-</p>
+<div align="center">
+
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/vray)
+
+[![CI](https://github.com/sbgayhub/vray/actions/workflows/ci.yml/badge.svg)](https://github.com/sbgayhub/vray/actions/workflows/ci.yml) ![Go 1.27.5](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go) ![Native UI](https://img.shields.io/badge/UI-Native-2563EB) ![Embedded Xray](https://img.shields.io/badge/Xray-Embedded-16A34A) [![License: MIT-NC](https://img.shields.io/badge/License-MIT--NC-blue.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
+</div>
 
 ## 界面预览
 
-### 首页：浅色 / 深色
+### 首页：主题与窗口材质
 
 <p align="center">
-  <a href="docs/images/readme-home-themes.png"><img src="docs/images/readme-home-themes.png" alt="vRay 首页浅色与深色主题对照：同一首页画面沿斜线分为左侧浅色与右侧深色两部分，展示连接状态与出口、实时上传下载速率、出站与代理方式、本地代理、订阅概览、节点质量、运行内存与流量统计"></a>
+  <a href="docs/images/readme-home-themes.png"><img src="docs/images/readme-home-themes.png" alt="vRay 首页五等分对照：从左到右依次为浅色纯色、云母、深层云母、亚克力与深色纯色"></a>
 </p>
 
-### 节点页：列表与详情抽屉
+<details>
+<summary>查看更多界面截图</summary>
 
 <p align="center">
-  <a href="docs/images/readme-nodes-list.png"><img src="docs/images/readme-nodes-list.png" alt="vRay 节点页（合成数据）：搜索、延迟测速与下载测速工具栏，协议与出口筛选，以及带出口国家国旗、出口地址、最近 10 次延迟迷你图、下载速度和正在用标记的节点列表"></a>
+  <a href="docs/images/readme-nodes-list.png"><img src="docs/images/readme-nodes-list.png" alt="vRay 节点页（合成数据）：节点列表、出口地址、最近 10 次延迟迷你图与下载速度"></a>
 </p>
 <p align="center">
-  <a href="docs/images/readme-nodes-detail.png"><img src="docs/images/readme-nodes-detail.png" alt="vRay 节点详情抽屉（合成数据）：出口 IP 信息、国家地区、ASN 与运营商、网络类型与评分、建连延迟与最近 10 次迷你图、下载速度以及连接参数与流量累计"></a>
+  <a href="docs/images/readme-nodes-detail.png"><img src="docs/images/readme-nodes-detail.png" alt="vRay 节点详情抽屉（合成数据）：出口 IP、国家地区、ASN 与运营商、延迟迷你图与连接参数"></a>
+</p>
+<p align="center">
+  <a href="docs/images/readme-policies.png"><img src="docs/images/readme-policies.png" alt="vRay 策略页（合成数据）：策略组列表、当前出口、成员节点与选路方式"></a>
+</p>
+<p align="center">
+  <a href="docs/images/readme-rules.png"><img src="docs/images/readme-rules.png" alt="vRay 规则页（合成数据）：场景出口分流、Geo 规则库、路由模拟测试与规则列表"></a>
+</p>
+<p align="center">
+  <a href="docs/images/readme-sources.png"><img src="docs/images/readme-sources.png" alt="vRay 订阅页（合成数据）：订阅统计与订阅卡片"></a>
+</p>
+<p align="center">
+  <a href="docs/images/readme-connections.png"><img src="docs/images/readme-connections.png" alt="vRay 连接页（合成数据）：活动连接列表、进程追踪与连接详情"></a>
+</p>
+<p align="center">
+  <a href="docs/images/readme-logs.png"><img src="docs/images/readme-logs.png" alt="vRay 日志页（合成数据）：级别过滤、原始日志开关与日志列表"></a>
+</p>
+<p align="center">
+  <a href="docs/images/readme-settings.png"><img src="docs/images/readme-settings.png" alt="vRay 设置页（合成数据）：设置分类、代理接管与本地监听、桌面窗口与开机启动"></a>
 </p>
 
-> **关于这些截图**
->
-> - 以上画面均由仓库内 Go UI 测试渲染真实 `Root` 视图导出（首页来自 `TestHomeDashboardLayoutAndPreview`，节点页来自临时预览夹具），使用测试夹具中的合成数据，不含真实订阅、订阅 URL、账户、节点凭据或个人路径。
-> - 节点名称、出口地址（均为保留示例网段）、延迟历史与下载测速数值均为合成数据，不代表真实网络查询结果。
-> - 本页图片均为应用原生 UI 的测试渲染图（首页为同一首页浅色/深色渲染的左右斜切合成，节点页为 1120×760 的列表主视图与详情抽屉两张图），不含 Windows 桌面实拍；点击图片可查看原图。
+</details>
 
 ## 特性
 
@@ -155,4 +170,4 @@ vRay 仅提供本地客户端能力，不提供任何网络服务。使用者需
 
 ## 第三方组件
 
-vRay 内嵌 Xray-core，并使用 MyGO 与 CrychicUI 构建原生界面，Xray-core 使用 MPL-2.0，Wintun 使用 MIT 许可证。完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+vRay 项目自身采用 [MITNC-1.0（MIT + NO CLAUDE）许可证](https://github.com/the-shop/mitnc/blob/main/LICENSE)。项目内嵌 Xray-core，并使用 MyGO 与 CrychicUI 构建原生界面；Xray-core 使用 MPL-2.0，Wintun 使用 MIT 许可证，MITNC 不适用于这些第三方组件。完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
