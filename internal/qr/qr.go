@@ -89,7 +89,6 @@ func Encode(content string) ([][]bool, error) {
 	placeFunctionPatterns(base, isFunc, spec)
 	placeDataBits(base, isFunc, codewords)
 
-	bestMask := 0
 	bestPenalty := -1
 	var bestGrid [][]bool
 
@@ -103,11 +102,9 @@ func Encode(content string) ([][]bool, error) {
 		p := evaluatePenalty(candidate)
 		if bestPenalty < 0 || p < bestPenalty {
 			bestPenalty = p
-			bestMask = mask
 			bestGrid = candidate
 		}
 	}
-	_ = bestMask
 
 	return addQuietZone(bestGrid, quietZone), nil
 }
