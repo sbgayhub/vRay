@@ -421,7 +421,7 @@ func (r *Root) quickSwitchPopover(c *ui.Context, snap app.Snapshot) {
 								regions.Flag(c, info.Country, 16, 11)
 								ui.Text(c, p.Name).FontSize(12).SingleLine().Grow(1).Basis(0)
 								if lat := probe.Label(latencies[p.ID]); lat != "" {
-									ui.Text(c, lat).FontSize(10.5).FontFeatures("tnum").TextColor(latencyColor(t, latencies[p.ID]))
+									ui.Text(c, lat).FontSize(10.5).FontFeatures("tnum").TextColor(widget.LatencyColor(t, latencies[p.ID]))
 								}
 							})
 						})

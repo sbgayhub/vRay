@@ -231,8 +231,8 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 		tr.Frame()
 		save("nodes-minichart", tr)
 
-		r.selectedNode = "p1"
-		r.nodeDrawerOpen = true
+		r.nodes.Selected = "p1"
+		r.nodes.DrawerOpen = true
 		tr.Frame()
 		save("nodes-detail-drawer-dark", tr)
 

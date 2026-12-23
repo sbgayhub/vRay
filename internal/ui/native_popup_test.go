@@ -109,11 +109,11 @@ func TestNativePopupsFitTheirContent(t *testing.T) {
 			case "删除订阅":
 				r.sources.Deleting = "s1"
 			case "编辑节点":
-				r.editF.load(profileForTest())
+				r.nodes.Edit.Load(profileForTest())
 			case "新建规则":
 				r.rules.Form.BlankRule()
 			case "节点操作":
-				r.nodeMore, r.selectedNode = true, r.svc.State().Snapshot().Profiles[0].ID
+				r.nodes.More, r.nodes.Selected = true, r.svc.State().Snapshot().Profiles[0].ID
 			}
 			host := &nativePopup{kind: tc.kind, modal: tc.padding == 20, height: tc.initial, maxHeight: 712}
 			tr := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, tc.width, tc.initial)

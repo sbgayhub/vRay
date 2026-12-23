@@ -14,6 +14,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/ui/connview"
 	"github.com/sbgayhub/vray/internal/ui/logview"
+	"github.com/sbgayhub/vray/internal/ui/nodes"
 	"github.com/sbgayhub/vray/internal/ui/policies"
 	"github.com/sbgayhub/vray/internal/ui/rules"
 	"github.com/sbgayhub/vray/internal/ui/settings"
@@ -85,21 +86,6 @@ type Root struct {
 	lookSaveAfter                       time.Time
 	lookAnchor                          ui.Element
 	lookSaving                          <-chan struct{}
-	selectedNode                        string
-	nodeDrawerOpen                      bool
-	nodeSort                            string
-	nodeMore                            bool
-	nodeSource                          string
-	nodeProtoFilter                     string
-	nodeCountryFilter                   string
-	nodeDedupeMsg                       string
-	nodeDedupeUntil                     time.Time
-	nodeQR                              nodeQRState
-	nodeCollapsed                       map[string]bool
-	nodeListState                       ui.ListState
-	shareLinkCh                         <-chan string
-	shareLinkNodeID                     string
-	shareCopiedUntil                    time.Time
 	chartIndex                          int
 	homeCopiedUntil                     time.Time
 	homeInspectionID                    string
@@ -107,11 +93,9 @@ type Root struct {
 	navCollapsed                        bool
 	policies                            policies.Page
 	sources                             sources.Page
+	nodes                               nodes.Page
 
-	// search、nodeSel 和日志筛选条件均为视图本地 UI 状态：
-	// 输入时不会访问服务。
-	search         string
-	nodeSel        int
+	// 日志筛选条件等视图本地 UI 状态：输入时不会访问服务。
 	tunProblemOpen bool
 	tunProblemSeen time.Time
 	updateOpen     bool
@@ -121,12 +105,6 @@ type Root struct {
 
 	logPage logview.Page
 
-	// deleting 是等待确认删除的节点 ID；没有时为 ""。一次只处理一个，
-	// 以免与另一行的确认混淆。
-	deleting string
-
-	// editF 是节点编辑对话框的状态；参见 edit.go。
-	editF editForm
 	rules rules.Page
 	// settingsF 是设置草稿；configPreview 是实时配置预览弹窗状态。
 	settingsF     settings.Draft
@@ -137,7 +115,8 @@ type Root struct {
 // NewRoot 返回基于服务的根视图，初始位于首页。
 func NewRoot(svc *app.Service) *Root {
 	r := &Root{
-		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID, nodeSel: -1, chartIndex: -1,
+		svc: svc, cur: PageHome, route: pageRoutes[PageHome].ID,
+		nodes:       nodes.Page{Sel: -1},
 		consentOpen: svc.State().Snapshot().ConsentRequired,
 		dataRoot:    settings.NewDataRoot(func() { mygo.App.Relaunch() }),
 	}
@@ -153,11 +132,7 @@ func (r *Root) sourcesHost() sources.Host {
 		SidebarWidth:   r.sidebarWidth(),
 		OpenNodesForSource: func(sourceID string) {
 			r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
-			r.nodeSource = sourceID
-			r.nodeSel = -1
-			if r.nodeCollapsed != nil {
-				r.nodeCollapsed[sourceID] = false
-			}
+			r.nodes.OpenForSource(sourceID)
 		},
 	}
 }
@@ -172,8 +147,7 @@ func (r *Root) policiesHost() policies.Host {
 			r.cur, r.route = PageSources, pageRoutes[PageSources].ID
 		},
 		OpenNode: func(id string) {
-			r.selectedNode = id
-			r.nodeDrawerOpen = true
+			r.nodes.OpenNode(id)
 			r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
 			r.svc.InspectSelectedNode(id)
 		},
@@ -207,6 +181,19 @@ func (r *Root) rulesHost() rules.Host {
 	}
 }
 
+// nodesHost 汇集节点页与节点弹窗需要的滚动容器、弹窗与标签能力。
+func (r *Root) nodesHost() nodes.Host {
+	return nodes.Host{
+		Scroll:         &r.scroll,
+		RenderingPopup: r.renderingPopup,
+		PopupHeight:    r.popupLayoutHeight,
+		ImportOpen:     r.sources.ImportOpen,
+		Modal:          r.modal,
+		RateLabel:      rateLabel,
+		BytesLabel:     bytesLabel,
+	}
+}
+
 // togglePopup 在切换原生 Flyout 开关时忽略刚刚因失焦自动关闭后的同按钮穿透点击，避免“点一下关掉立刻又弹开”。
 func (r *Root) togglePopup(kind string, open *bool) bool {
 	if !*open && r.popupClosedKind == kind && time.Since(r.popupClosedAt) < 180*time.Millisecond {
@@ -230,18 +217,7 @@ func (r *Root) View(c *ui.Context) {
 		c.After(time.Second)
 		r.svc.RefreshDashboard()
 	}
-	if r.shareLinkCh != nil {
-		select {
-		case link := <-r.shareLinkCh:
-			r.shareLinkCh = nil
-			if link != "" {
-				c.WriteClipboard(link)
-				r.shareCopiedUntil = c.Now().Add(2 * time.Second)
-			}
-		default:
-			c.After(30 * time.Millisecond)
-		}
-	}
+	r.nodes.PollShareLink(c)
 	snap := r.svc.State().Snapshot()
 	r.dataRoot.Poll()
 	if r.cur == PageSettings {
@@ -312,8 +288,8 @@ func (r *Root) View(c *ui.Context) {
 	// 最后绘制，使对话框覆盖页面而不是位于其下方。
 	r.quickSwitchPopover(c, snap)
 	r.rules.ScenePickerPopover(c, snap, r.svc, r.rulesHost())
-	r.editDialog(c)
-	r.nodeQRDialog(c)
+	r.nodes.EditDialog(c, r.svc, r.nodesHost())
+	r.nodes.QRDialog(c, r.nodesHost())
 	r.rules.Dialog(c, snap, r.svc, r.rulesHost())
 	r.policies.EditorDialog(c, snap, r.svc, r.policiesHost())
 	r.sources.SourceDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
@@ -508,7 +484,7 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot, fitHome bool) {
 	case PageHome:
 		r.home(c, snap, fitHome)
 	case PageNodes:
-		r.nodes(c, snap)
+		r.nodes.View(c, snap, r.svc, r.nodesHost())
 	case PageConnections:
 		r.connections.View(c, snap, &r.scroll, r.setTrackProcesses, r.rules.Form.LoadRule)
 	case PageSources:

@@ -98,7 +98,7 @@ func TestAllLongListsScrollInCompactWindow(t *testing.T) {
 	}
 	tr.Advance(500 * time.Millisecond)
 	if !tr.HasText("节点条目-39") {
-		f, l := r.nodeListState.Visible()
+		f, l := r.nodes.ListState.Visible()
 		t.Fatalf("nodes list did not scroll to the bottom item: list=%+v visible=%d..%d", list, f, l)
 	}
 

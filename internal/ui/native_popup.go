@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/ui/popup"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
@@ -42,11 +41,11 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "场景出口选择":
 		return r.rules.ScenePickerOpen
 	case "节点操作":
-		return r.nodeMore
+		return r.nodes.More
 	case "编辑节点":
-		return r.editF.open
+		return r.nodes.Edit.Open
 	case "节点二维码":
-		return r.nodeQR.open
+		return r.nodes.QR.Open
 	case "策略组编辑":
 		return r.policies.HasActivePopup()
 	case "新建规则", "编辑规则":
@@ -81,11 +80,11 @@ func (r *Root) dismissPopup(kind string) {
 	case "场景出口选择":
 		r.rules.ScenePickerOpen = false
 	case "节点操作":
-		r.nodeMore = false
+		r.nodes.More = false
 	case "编辑节点":
-		r.editF.open = false
+		r.nodes.Edit.Open = false
 	case "节点二维码":
-		r.nodeQR.open = false
+		r.nodes.QR.Open = false
 	case "策略组编辑":
 		r.policies.ClosePopups()
 	case "新建规则", "编辑规则":
@@ -302,9 +301,9 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "场景出口选择":
 			r.rules.ScenePickerPopover(c, snap, r.svc, r.rulesHost())
 		case "编辑节点":
-			r.editDialog(c)
+			r.nodes.EditDialog(c, r.svc, r.nodesHost())
 		case "节点二维码":
-			r.nodeQRDialog(c)
+			r.nodes.QRDialog(c, r.nodesHost())
 		case "策略组编辑":
 			r.policies.EditorDialog(c, snap, r.svc, r.policiesHost())
 		case "新建规则", "编辑规则":
@@ -321,7 +320,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "编辑订阅", "删除订阅":
 			r.sources.SourceDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 		case "节点操作":
-			r.nativeNodeMenu(c, snap)
+			r.nodes.Menu(c, snap, r.svc)
 		}
 	})
 	if host.kind != "免责声明与使用协议" && c.Shortcut(0, ui.KeyEscape) {
@@ -359,14 +358,4 @@ func (host *nativePopup) fitContent() {
 	bounds.Y += (bounds.Height - target) / 2
 	bounds.Height = target
 	host.window.SetContentBounds(bounds)
-}
-
-func (r *Root) nativeNodeMenu(c *ui.Context, snap app.Snapshot) {
-	for _, profile := range snap.Profiles {
-		if profile.ID == r.selectedNode {
-			r.nodeActions(c, snap, profile)
-			return
-		}
-	}
-	r.nodeMore = false
 }

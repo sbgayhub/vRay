@@ -12,6 +12,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/nodes"
 )
 
 // 节点页默认全宽列出节点，右侧详情抽屉默认收起，点击节点后滑出显示服务器地址等详情。
@@ -133,7 +134,7 @@ func TestNodesEmptyState(t *testing.T) {
 func TestNodesSearchNoMatch(t *testing.T) {
 	r, _ := newRoot(t)
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
-	r.search = "osaka"
+	r.nodes.Search = "osaka"
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -146,7 +147,7 @@ func TestNodesSearchNoMatch(t *testing.T) {
 	}
 }
 
-// filterProfiles 以不区分大小写的方式匹配名称、地址和协议。
+// nodes.FilterProfiles 以不区分大小写的方式匹配名称、地址和协议。
 func TestFilterProfiles(t *testing.T) {
 	list := []app.ProfileView{
 		{ID: "a", Name: "Tokyo 01", Address: "jp.example.com", Protocol: "vless", SourceName: "Sub Alpha"},
@@ -167,8 +168,8 @@ func TestFilterProfiles(t *testing.T) {
 		{"nowhere", 0},
 	}
 	for _, c := range cases {
-		if got := len(filterProfiles(list, c.query)); got != c.want {
-			t.Fatalf("filterProfiles(%q) = %d rows, want %d", c.query, got, c.want)
+		if got := len(nodes.FilterProfiles(list, c.query)); got != c.want {
+			t.Fatalf("nodes.FilterProfiles(%q) = %d rows, want %d", c.query, got, c.want)
 		}
 	}
 }
@@ -220,23 +221,23 @@ func TestGroupProfilesSeparatesSubscriptionsAndManualNodes(t *testing.T) {
 		{ID: "c", SourceID: "s1", SourceName: "订阅一"},
 		{ID: "d", SourceName: "手动导入"},
 	}
-	groups := groupProfiles(snap, profiles, "")
-	if len(groups) != 3 || groups[0].id != "s1" || groups[1].id != "s2" || groups[2].id != "manual" {
+	groups := nodes.GroupProfiles(snap, profiles, "")
+	if len(groups) != 3 || groups[0].ID != "s1" || groups[1].ID != "s2" || groups[2].ID != "manual" {
 		t.Fatalf("unexpected groups: %+v", groups)
 	}
-	if len(groups[0].profiles) != 2 || groups[0].total != 2 || len(groups[2].profiles) != 1 {
+	if len(groups[0].Profiles) != 2 || groups[0].Total != 2 || len(groups[2].Profiles) != 1 {
 		t.Fatalf("source counts are wrong: %+v", groups)
 	}
-	filtered := groupProfiles(snap, profiles, "s2")
-	if len(filtered) != 1 || filtered[0].id != "s2" || len(filtered[0].profiles) != 1 {
+	filtered := nodes.GroupProfiles(snap, profiles, "s2")
+	if len(filtered) != 1 || filtered[0].ID != "s2" || len(filtered[0].Profiles) != 1 {
 		t.Fatalf("source-scoped groups = %+v", filtered)
 	}
 }
 
-// filterProfiles 绝不返回调用方的切片，因此视图不会意外修改快照。
+// nodes.FilterProfiles 绝不返回调用方的切片，因此视图不会意外修改快照。
 func TestFilterProfilesCopies(t *testing.T) {
 	list := []app.ProfileView{{ID: "a", Name: "tokyo"}}
-	got := filterProfiles(list, "")
+	got := nodes.FilterProfiles(list, "")
 	got[0].Name = "changed"
 	if list[0].Name != "tokyo" {
 		t.Fatal("filterProfiles returned the caller's slice")
@@ -249,7 +250,7 @@ func TestFilterProfilesKeepsAllMatches(t *testing.T) {
 	for i := range list {
 		list[i] = app.ProfileView{ID: fmt.Sprint(i), Name: "node"}
 	}
-	if got := len(filterProfiles(list, "node")); got != len(list) {
+	if got := len(nodes.FilterProfiles(list, "node")); got != len(list) {
 		t.Fatalf("filtered length = %d, want %d", got, len(list))
 	}
 }
@@ -274,13 +275,13 @@ func TestNodesHandlesManyRows(t *testing.T) {
 	}
 }
 
-// countLabel 指明哪些数字重要：未过滤时显示总数，过滤时两者都显示。
+// nodes.CountLabel 指明哪些数字重要：未过滤时显示总数，过滤时两者都显示。
 func TestCountLabel(t *testing.T) {
-	if got := countLabel(3, 3); got != "共 3 个节点" {
-		t.Fatalf("countLabel(3,3) = %q", got)
+	if got := nodes.CountLabel(3, 3); got != "共 3 个节点" {
+		t.Fatalf("nodes.CountLabel(3,3) = %q", got)
 	}
-	if got := countLabel(2, 5); got != "显示 2 / 5 个节点" {
-		t.Fatalf("countLabel(2,5) = %q", got)
+	if got := nodes.CountLabel(2, 5); got != "显示 2 / 5 个节点" {
+		t.Fatalf("nodes.CountLabel(2,5) = %q", got)
 	}
 }
 
@@ -301,8 +302,8 @@ func TestNodeSearchAcceptsTyping(t *testing.T) {
 	tr.Type("zo")
 	tr.Frame()
 
-	if r.search != "zo" {
-		t.Fatalf("search = %q, want the typed text", r.search)
+	if r.nodes.Search != "zo" {
+		t.Fatalf("search = %q, want the typed text", r.nodes.Search)
 	}
 }
 
@@ -330,12 +331,12 @@ func TestNodeSearchBoxLooksLikeAControl(t *testing.T) {
 	hits, total := 0, 0
 	for dy := float32(2); dy < count.H-2; dy += 2 {
 		total++
-		r.search = ""
+		r.nodes.Search = ""
 		tr.ClickAt(count.X+count.W/2, count.Y+dy)
 		tr.Frame()
 		tr.Type("x")
 		tr.Frame()
-		if r.search == "x" {
+		if r.nodes.Search == "x" {
 			hits++
 		}
 	}

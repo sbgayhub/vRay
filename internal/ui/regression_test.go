@@ -98,7 +98,7 @@ func TestNodeSelectionOpensInspectorAndListUsesHeight(t *testing.T) {
 	if err := tr.Click("Singapore"); err != nil {
 		t.Fatal(err)
 	}
-	if r.selectedNode != "p2" || !tr.HasText("Backup subscription") {
+	if r.nodes.Selected != "p2" || !tr.HasText("Backup subscription") {
 		t.Fatal("node selection did not update the inspector")
 	}
 	if tr.HasText("编辑节点") || tr.HasText("删除节点") || tr.HasText("使用") {

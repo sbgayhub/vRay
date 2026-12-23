@@ -1,4 +1,4 @@
-package ui
+package nodes
 
 import (
 	"fmt"
@@ -14,9 +14,11 @@ import (
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
-func (r *Root) nodeDetailDrawer(
+func (pg *Page) nodeDetailDrawer(
 	c *ui.Context,
 	snap app.Snapshot,
+	svc *app.Service,
+	host Host,
 	latencies map[string]probe.Latency,
 	usedBy []rules.NodeUsageTag,
 	width float32,
@@ -24,13 +26,13 @@ func (r *Root) nodeDetailDrawer(
 	t := c.Theme()
 	var selected *app.ProfileView
 	for i := range snap.Profiles {
-		if snap.Profiles[i].ID == r.selectedNode {
+		if snap.Profiles[i].ID == pg.Selected {
 			selected = &snap.Profiles[i]
 			break
 		}
 	}
 	if selected == nil {
-		r.nodeDrawerOpen = false
+		pg.DrawerOpen = false
 		return
 	}
 	p := *selected
@@ -68,17 +70,17 @@ func (r *Root) nodeDetailDrawer(
 			if widget.IconButton(c, widget.Action{
 				Label: "抽屉收藏节点", Glyph: starGlyph, Hint: starHint, Active: p.Favorite,
 			}) {
-				r.svc.SetProfileFavorite(p.ID, !p.Favorite)
+				svc.SetProfileFavorite(p.ID, !p.Favorite)
 			}
 			if widget.IconButton(c, widget.Action{
 				Label: "收起节点详情", Glyph: "x", Hint: "收起节点详情抽屉 (Esc)",
 			}) {
-				r.nodeDrawerOpen = false
-				r.deleting = ""
+				pg.DrawerOpen = false
+				pg.Deleting = ""
 			}
 		})
 
-		r.scroll.Scroll(c).Grow(1).Basis(0).FillWidth().Padding(11, 16).Children(func() {
+		host.Scroll.Scroll(c).Grow(1).Basis(0).FillWidth().Padding(11, 16).Children(func() {
 			ui.Column(c).FillWidth().Gap(9).Children(func() {
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -92,7 +94,7 @@ func (r *Root) nodeDetailDrawer(
 								btnLabel = "更新出口 IP 信息"
 							}
 							if widget.Button(c, btnLabel, widget.WithIcon(lucide.RefreshCw())).Height(23).FontSize(10.5).Clicked() {
-								r.svc.InspectNode(p.ID)
+								svc.InspectNode(p.ID)
 							}
 						}
 					})
@@ -136,7 +138,7 @@ func (r *Root) nodeDetailDrawer(
 
 				ui.Divider(c)
 
-				r.nodeDownloadDetails(c, snap, p, latencies[p.ID])
+				pg.nodeDownloadDetails(c, snap, svc, host, p, latencies[p.ID])
 
 				ui.Divider(c)
 
@@ -173,19 +175,19 @@ func (r *Root) nodeDetailDrawer(
 					}
 				})
 
-				if r.deleting == p.ID {
+				if pg.Deleting == p.ID {
 					ui.Column(c).FillWidth().Padding(10).Radius(10).Background(t.Danger.Alpha(0.08)).
 						Border(1, t.Danger.Alpha(0.3)).Gap(8).Children(func() {
 						ui.Text(c, widget.Tr(c, "确定删除此节点？")).Bold().TextColor(t.Danger).FontSize(12)
 						ui.Row(c).Gap(8).Children(func() {
 							if widget.Button(c, "确认删除", widget.Danger(), widget.WithIcon(lucide.Trash2())).Height(28).FontSize(11).Clicked() {
-								r.svc.DeleteProfiles([]string{p.ID})
-								r.deleting = ""
-								r.selectedNode = ""
-								r.nodeDrawerOpen = false
+								svc.DeleteProfiles([]string{p.ID})
+								pg.Deleting = ""
+								pg.Selected = ""
+								pg.DrawerOpen = false
 							}
 							if widget.Button(c, "取消").Height(28).FontSize(11).Clicked() {
-								r.deleting = ""
+								pg.Deleting = ""
 							}
 						})
 					})
@@ -193,20 +195,20 @@ func (r *Root) nodeDetailDrawer(
 			})
 		})
 
-		shareCopied := r.shareLinkNodeID == p.ID && c.Now().Before(r.shareCopiedUntil)
+		shareCopied := pg.ShareLinkNodeID == p.ID && c.Now().Before(pg.ShareCopiedUntil)
 		ui.Row(c).FillWidth().Padding(11, 14, 13, 14).Gap(6).AlignItems(ui.Center).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
 			if connected {
 				if widget.Button(c, "断开连接", widget.WithIcon(lucide.Power())).Grow(1).Height(32).FontSize(11.5).Clicked() {
-					r.svc.Disconnect()
+					svc.Disconnect()
 				}
 			} else if busy {
 				widget.Button(c, "连接处理中…", widget.Disabled(), widget.WithIcon(lucide.Power())).Grow(1).Height(32).FontSize(11.5)
 			} else if widget.Button(c, "连接此节点", widget.Primary(), widget.WithIcon(lucide.Power())).Grow(1).Height(32).FontSize(11.5).Clicked() {
 				if snap.Settings.ActiveGroup != "" {
-					r.svc.SetPolicy("", "", false)
+					svc.SetPolicy("", "", false)
 				}
-				r.svc.UseProfile(p.ID)
+				svc.UseProfile(p.ID)
 			}
 			shareLabel := "分享链接"
 			shareIcon := lucide.Share2()
@@ -219,16 +221,16 @@ func (r *Root) nodeDetailDrawer(
 			shareOpts = append(shareOpts, widget.WithIcon(shareIcon))
 			if widget.Button(c, shareLabel, shareOpts...).Label("复制节点分享链接").
 				Tooltip(widget.Tr(c, "复制节点通用分享链接到剪贴板")).Height(32).Padding(0, 10).FontSize(11).Clicked() {
-				r.shareLinkNodeID = p.ID
-				r.shareLinkCh = r.svc.ProfileShareLink(p.ID)
+				pg.ShareLinkNodeID = p.ID
+				pg.ShareLinkCh = svc.ProfileShareLink(p.ID)
 			}
 			if widget.Button(c, "", widget.WithIcon(lucide.QRCode())).Label("节点二维码分享").
 				Tooltip(widget.Tr(c, "显示节点二维码")).Size(32, 32).Padding(0).Clicked() {
-				r.openNodeQR(p.ID, p.Name)
+				pg.OpenQR(svc, p.ID, p.Name)
 			}
 			if widget.Button(c, "", widget.WithIcon(lucide.SquarePen())).Label("编辑当前节点").
 				Tooltip(widget.Tr(c, "编辑")).Size(32, 32).Padding(0).Clicked() {
-				r.openEdit(p.ID)
+				pg.OpenEdit(svc, p.ID)
 			}
 			delOpts := []widget.ButtonOption{widget.Danger(), widget.WithIcon(lucide.Trash2())}
 			if connected {
@@ -240,7 +242,7 @@ func (r *Root) nodeDetailDrawer(
 			}
 			if widget.Button(c, "", delOpts...).Label("删除当前节点").Size(32, 32).Padding(0).
 				Tooltip(delTip).Clicked() {
-				r.deleting = p.ID
+				pg.Deleting = p.ID
 			}
 		})
 	})
@@ -272,7 +274,7 @@ func nonEmptySlice(items ...string) []string {
 	return out
 }
 
-func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.ProfileView, lat probe.Latency) {
+func (pg *Page) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, svc *app.Service, host Host, p app.ProfileView, lat probe.Latency) {
 	t := c.Theme()
 	id := p.ID
 	result := snap.NodeSpeeds[id]
@@ -285,11 +287,11 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 				pingOpts = append(pingOpts, widget.Disabled())
 			}
 			if widget.Button(c, "测延迟", pingOpts...).Height(23).Padding(0, 7).FontSize(10.5).Clicked() {
-				r.svc.TestNode(id)
+				svc.TestNode(id)
 			}
 			if result.Running {
 				if widget.Button(c, "停止本次测速", widget.Warning(), widget.WithIcon(lucide.Square())).Height(23).FontSize(10.5).Clicked() {
-					r.svc.CancelDownload()
+					svc.CancelDownload()
 				}
 			} else {
 				label := "开始下载测速"
@@ -297,12 +299,12 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 					label = "重新测试下载速度"
 				}
 				if widget.Button(c, label, widget.WithIcon(lucide.Download())).Height(23).FontSize(10.5).Clicked() {
-					r.svc.TestDownload(id)
+					svc.TestDownload(id)
 				}
 			}
 		})
 		latencyText := probe.Label(lat)
-		latInk := latencyColor(t, lat)
+		latInk := widget.LatencyColor(t, lat)
 		if latencyText == "" {
 			latencyText = widget.Tr(c, "未测速")
 		}
@@ -311,7 +313,7 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 			latencyKey = "代理延迟 (HTTP TTFB)"
 		}
 		drawerKV(c, latencyKey, widget.Tr(c, latencyText), latInk, true)
-		if hist := r.svc.LatencyHistoryOf(id); len(hist) > 0 {
+		if hist := svc.LatencyHistoryOf(id); len(hist) > 0 {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, widget.Tr(c, "最近 10 次")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 				ui.Spacer(c)
@@ -319,13 +321,13 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 			})
 		}
 
-		speedVal := widget.Tr(c, nodeDownloadLabel(result))
+		speedVal := widget.Tr(c, nodeDownloadLabel(result, host.RateLabel))
 		speedInk := t.TextMuted
 		if result.Running {
 			speedInk = widget.AccentForeground(t)
 		} else if !result.CheckedAt.IsZero() {
 			mbps := float64(result.BytesPerSecond) * 8 / 1e6
-			speedVal = fmt.Sprintf("%s (%.0f Mbps)", rateLabel(result.BytesPerSecond), mbps)
+			speedVal = fmt.Sprintf("%s (%.0f Mbps)", host.RateLabel(result.BytesPerSecond), mbps)
 			speedInk = widget.AccentForeground(t)
 		}
 		drawerKV(c, "下载速度", speedVal, speedInk, true)
@@ -343,17 +345,17 @@ func (r *Root) nodeDownloadDetails(c *ui.Context, snap app.Snapshot, p app.Profi
 	})
 }
 
-func (r *Root) nodeActions(c *ui.Context, snap app.Snapshot, p app.ProfileView) {
+func (pg *Page) nodeActions(c *ui.Context, snap app.Snapshot, svc *app.Service, p app.ProfileView) {
 	if widget.Button(c, "编辑节点").FillWidth().Clicked() {
-		r.openEdit(p.ID)
-		r.nodeMore = false
+		pg.OpenEdit(svc, p.ID)
+		pg.More = false
 	}
 	opts := []widget.ButtonOption{widget.Danger()}
 	if snap.Phase == app.PhaseConnected && snap.Active == p.ID {
 		opts = append(opts, widget.Disabled())
 	}
 	if widget.Button(c, "删除节点", opts...).FillWidth().Tooltip(widget.Tr(c, "正在使用的节点需先断开")).Clicked() {
-		r.deleting = p.ID
-		r.nodeMore = false
+		pg.Deleting = p.ID
+		pg.More = false
 	}
 }

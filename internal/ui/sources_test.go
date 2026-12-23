@@ -156,8 +156,8 @@ func TestSourceCardOpensItsNodeGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Frame()
-	if r.cur != PageNodes || r.nodeSource != "source-a" {
-		t.Fatalf("source action navigated to page=%v source=%q", r.cur, r.nodeSource)
+	if r.cur != PageNodes || r.nodes.Source != "source-a" {
+		t.Fatalf("source action navigated to page=%v source=%q", r.cur, r.nodes.Source)
 	}
 	if !tr.HasText("节点A") {
 		t.Fatal("the source node is not shown after navigation")

@@ -89,31 +89,31 @@ func TestEditProblemsNamesEachField(t *testing.T) {
 
 // 对话框打开时，字段中已填入节点的值。
 func TestEditDialogLoadsStoredValues(t *testing.T) {
-	r, _ := newRoot(t)
-	r.openEdit("p1")
+	r, svc := newRoot(t)
+	r.nodes.OpenEdit(svc, "p1")
 
-	if !r.editF.open {
+	if !r.nodes.Edit.Open {
 		t.Fatal("dialog did not open for an existing node")
 	}
-	if r.editF.name != "tokyo" || r.editF.address != "jp.example.com" || r.editF.port != "443" {
-		t.Fatalf("form = %+v", r.editF)
+	if r.nodes.Edit.Name != "tokyo" || r.nodes.Edit.Address != "jp.example.com" || r.nodes.Edit.Port != "443" {
+		t.Fatalf("form = %+v", r.nodes.Edit)
 	}
 }
 
 // 打开不存在的节点时，对话框保持关闭。
 func TestEditDialogIgnoresUnknownNode(t *testing.T) {
-	r, _ := newRoot(t)
-	r.openEdit("nope")
-	if r.editF.open {
+	r, svc := newRoot(t)
+	r.nodes.OpenEdit(svc, "nope")
+	if r.nodes.Edit.Open {
 		t.Fatal("dialog opened for a node that is not in the store")
 	}
 }
 
 // 对话框在屏幕上渲染其标题和节点值。
 func TestEditDialogRenders(t *testing.T) {
-	r, _ := newRoot(t)
+	r, svc := newRoot(t)
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
-	r.openEdit("p1")
+	r.nodes.OpenEdit(svc, "p1")
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -140,7 +140,7 @@ func TestEditDialogBlocksSaveWhenKeyMissing(t *testing.T) {
 
 	r := NewRoot(svc)
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
-	r.openEdit("p1")
+	r.nodes.OpenEdit(svc, "p1")
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -149,12 +149,12 @@ func TestEditDialogBlocksSaveWhenKeyMissing(t *testing.T) {
 		t.Fatal("the reason for the blocked save is not on screen")
 	}
 	// 对话框仍处于打开状态：它没有自行保存后关闭。
-	if !r.editF.open {
+	if !r.nodes.Edit.Open {
 		t.Fatal("dialog closed, so something saved")
 	}
 	// 而且原因在编辑后仍然存在：它会被重新计算，而不是只显示一次。
-	r.editF.problems = profiles.EditProblems(r.editF.edit(), r.editF.stored)
-	if len(r.editF.problems) == 0 {
+	r.nodes.Edit.Problems = profiles.EditProblems(r.nodes.Edit.Edit(), r.nodes.Edit.Stored)
+	if len(r.nodes.Edit.Problems) == 0 {
 		t.Fatal("problems became empty without the node changing")
 	}
 }
@@ -163,14 +163,14 @@ func TestEditDialogBlocksSaveWhenKeyMissing(t *testing.T) {
 func TestEditDialogSavesTypedValues(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
-	r.openEdit("p1")
+	r.nodes.OpenEdit(svc, "p1")
 
-	r.editF.name = "osaka"
-	r.editF.port = "8443"
-	if len(profiles.EditProblems(r.editF.edit(), r.editF.stored)) != 0 {
+	r.nodes.Edit.Name = "osaka"
+	r.nodes.Edit.Port = "8443"
+	if len(profiles.EditProblems(r.nodes.Edit.Edit(), r.nodes.Edit.Stored)) != 0 {
 		t.Fatal("a complete edit was reported as invalid")
 	}
-	svc.SaveProfile(r.editF.edit())
+	svc.SaveProfile(r.nodes.Edit.Edit())
 
 	deadline := 0
 	for deadline < 600 {

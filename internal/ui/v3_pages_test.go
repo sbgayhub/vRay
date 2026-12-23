@@ -39,7 +39,7 @@ func TestNodesProtoFilterDedupeAndQRDialog(t *testing.T) {
 		t.Fatalf("click trojan filter: %v", err)
 	}
 	tr.Frame()
-	if got := r.visibleProfilesForNodes(svc.State().Snapshot()); len(got) != 1 || got[0].ID != "p-trojan" {
+	if got := r.nodes.VisibleProfiles(svc.State().Snapshot()); len(got) != 1 || got[0].ID != "p-trojan" {
 		t.Fatalf("proto filter got %+v", got)
 	}
 	if err := tr.Click("筛选协议 全部"); err != nil {
@@ -58,10 +58,10 @@ func TestNodesProtoFilterDedupeAndQRDialog(t *testing.T) {
 
 	// 打开存活节点的二维码弹窗并验证矩阵生成
 	survivor := svc.State().Snapshot().Profiles[0]
-	r.openNodeQR(survivor.ID, survivor.Name)
+	r.nodes.OpenQR(svc, survivor.ID, survivor.Name)
 	tr.Frame()
-	if !r.nodeQR.open || len(r.nodeQR.matrix) < 21 || r.nodeQR.link == "" {
-		t.Fatalf("invalid QR state: open=%v matrix=%d link=%q err=%q", r.nodeQR.open, len(r.nodeQR.matrix), r.nodeQR.link, r.nodeQR.errMsg)
+	if !r.nodes.QR.Open || len(r.nodes.QR.Matrix) < 21 || r.nodes.QR.Link == "" {
+		t.Fatalf("invalid QR state: open=%v matrix=%d link=%q err=%q", r.nodes.QR.Open, len(r.nodes.QR.Matrix), r.nodes.QR.Link, r.nodes.QR.ErrMsg)
 	}
 	if !tr.HasText("节点二维码") {
 		t.Fatal("QR modal title not visible")

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/nodes"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
@@ -28,7 +29,7 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 			case PageConnections:
 				ui.Text(c, fmt.Sprintf(widget.Tr(c, "共 %d 条连接"), r.connections.Count())).FontSize(12).TextColor(t.TextMuted)
 			case PageNodes:
-				ui.Text(c, widget.Tr(c, countLabel(len(r.visibleProfilesForNodes(snap)), len(snap.Profiles)))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, widget.Tr(c, nodes.CountLabel(len(r.nodes.VisibleProfiles(snap)), len(snap.Profiles)))).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			case PageSources:
 				enabledCnt := 0
 				for _, s := range snap.Sources {
@@ -117,15 +118,15 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 						r.svc.CancelDownload()
 					}
 				} else {
-					visible := r.visibleProfilesForNodes(snap)
+					visible := r.nodes.VisibleProfiles(snap)
 					opts := []widget.ButtonOption{widget.WithIcon(lucide.Download())}
 					if len(visible) == 0 {
 						opts = append(opts, widget.Disabled())
 					}
 					if widget.Button(c, "下载测速", opts...).
 						Tooltip(widget.Tr(c, "顺序测试当前列表节点的单连接下载速度，可随时点击停止")).Clicked() {
-						if r.nodeDrawerOpen && r.selectedNode != "" {
-							r.svc.TestDownload(r.selectedNode)
+						if r.nodes.DrawerOpen && r.nodes.Selected != "" {
+							r.svc.TestDownload(r.nodes.Selected)
 						} else if len(visible) == 1 {
 							r.svc.TestDownload(visible[0].ID)
 						} else {
@@ -150,7 +151,7 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 							r.svc.CancelNodeLookup()
 						}
 					} else {
-						visible := r.visibleProfilesForNodes(snap)
+						visible := r.nodes.VisibleProfiles(snap)
 						var missing []string
 						for _, p := range visible {
 							if snap.NodeDetails[p.ID].IP == "" {
@@ -257,7 +258,7 @@ func browserHeaderHeight(width float32) float32 {
 
 func (r *Root) browserSearch(c *ui.Context) {
 	if r.cur == PageNodes {
-		r.searchBox(c)
+		r.nodes.SearchBox(c)
 		return
 	}
 	widget.SearchInput(c, "搜索连接", &r.connections.Query, "搜索目标、来源或协议")
