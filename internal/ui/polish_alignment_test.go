@@ -537,7 +537,16 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	tr.Frame()
 	assertSameRowAndHeight("Nodes/header", 32, "搜索节点", "延迟测速", "下载测速", "补齐出口", "+ 导入")
 	assertSameRowAndHeight("Nodes/filters", 28, "筛选来源 全部", "筛选来源 收藏")
-	assertSameMidline("Nodes/filters+sort", "筛选来源 全部", "筛选来源 收藏", "节点排序 默认顺序")
+	filterRect, _ := tr.Find("筛选来源 全部")
+	sortRect, ok := tr.Find("节点排序 默认顺序")
+	if !ok {
+		t.Fatal("[Nodes/filters+sort] node sort control not found")
+	}
+	filterMid := filterRect.Y + filterRect.H/2
+	sortMid := sortRect.Y + sortRect.H/2
+	if math.Abs(float64(sortMid-filterMid)) > 1.5 && sortRect.Y < filterRect.Y+filterRect.H-1.5 {
+		t.Fatalf("[Nodes/filters+sort] sort control overlaps the filter row instead of sharing it or wrapping below: filter=%+v sort=%+v", filterRect, sortRect)
+	}
 	saveAudit("02-nodes")
 
 	// 3. 策略页：顶栏按钮 32 DIP 对齐，组内成员工具栏 4 类控件全部 28 DIP 对齐

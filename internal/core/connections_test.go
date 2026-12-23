@@ -268,6 +268,10 @@ func TestConnectionWriterPreservesVisionAndUserCounter(t *testing.T) {
 }
 
 func TestConnectionsRemainDuringTCPHalfClose(t *testing.T) {
+	// On Linux, Xray's splice path can deliver the short response before
+	// it updates Download. Use the buffered path for the live counter check.
+	t.Setenv("xray.buf.splice", "disable")
+
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -363,6 +363,8 @@ func TestSettingsLogLevelButtonKeepsTheChoice(t *testing.T) {
 		t.Fatalf("open telemetry tab: %v", err)
 	}
 	tr.Frame()
+	tr.Scroll(480, 700, 0, 600)
+	tr.Frame()
 	if got := r.settingsF.LogLevel; got != "warning" {
 		t.Fatalf("log level starts as %q", got)
 	}
@@ -404,6 +406,8 @@ func TestSettingsSaveWritesTheDraft(t *testing.T) {
 	if err := tr.Click("设置分类 观测与测速"); err != nil {
 		t.Fatalf("open telemetry tab: %v", err)
 	}
+	tr.Frame()
+	tr.Scroll(480, 700, 0, 600)
 	tr.Frame()
 	if err := tr.Click("调试"); err != nil {
 		t.Fatalf("click 调试: %v", err)
