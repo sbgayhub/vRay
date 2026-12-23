@@ -41,10 +41,6 @@ type policyGroupEditor struct {
 	lastQueried, lastSelectedOnly bool
 }
 
-func policyGroupOwned(g store.PolicyGroup) bool {
-	return strings.HasPrefix(g.ID, "custom:") || strings.HasPrefix(g.SourceID, "local:")
-}
-
 func (r *Root) openNewPolicyGroup(snap app.Snapshot) {
 	f := &r.policyEditor
 	*f = policyGroupEditor{
@@ -90,7 +86,7 @@ func (r *Root) syncPolicyEditor(snap app.Snapshot) {
 			return
 		}
 		for _, g := range snap.Groups {
-			if g.Name == name && policyGroupOwned(g) {
+			if g.Name == name && policy.Editable(g) {
 				r.selectedGroup = g.ID
 				break
 			}

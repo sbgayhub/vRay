@@ -305,7 +305,7 @@ func (r *Root) policyDetail(
 	effID := effectivePolicyExitNode(snap, g, pool)
 	effNode, hasEffNode := index.nodes[effID]
 	effInfo := snap.NodeDetails[effID]
-	owned := policyGroupOwned(g)
+	owned := policy.Editable(g)
 
 	widget.Panel(c, func() {
 		if n := len(r.groups.trail); n > 0 {
