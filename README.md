@@ -24,19 +24,19 @@
 </p>
 
 <p align="center">
-  <sub>首页连接概览与实时状态 · 节点列表、延迟和出口信息</sub>
+  <sub>以下为当前应用原生 UI 使用合成测试数据渲染的示例画面（由 UI 测试导出，不含真实订阅、节点或账户信息；不包含桌面合成背景）<br>首页连接概览与实时状态 · 节点列表、延迟和出口信息</sub>
 </p>
 
 ## 特性
 
 - **单进程运行**：Xray-core 以内嵌 Go 库方式启动，无需额外内核文件、IPC 或本地管理进程。
 - **原生桌面体验**：MyGO 原生窗口、自绘标题栏、系统托盘、深浅主题与多种窗口材质，没有 WebView 和前端构建链。
-- **广泛的节点支持**：VLESS（含 REALITY、Vision）、VMess、Trojan、Shadowsocks、Hysteria2，以及 TCP、WebSocket、gRPC、HTTPUpgrade、XHTTP、mKCP 等传输方式。
-- **订阅与策略组**：支持分享链接、Base64、Clash 订阅、定时更新，以及手动选择、最低延迟、故障转移和负载均衡策略。
-- **可解释的路由**：规则、全局、直连三种出站方式，支持域名、IP、端口、进程与 Geo 规则，并按顺序匹配。
-- **完整的运行观测**：实时上下行速率、历史曲线、活动连接、可配置并发与超时的节点 TCP 延迟、下载测速、出口 IP、ASN 与流量统计。
+- **Xray 出站与传输能力**：配置生成和内嵌内核支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria2、MASQUE、WireGuard、SOCKS、HTTP 出站；传输覆盖 TCP/raw、WebSocket、gRPC、HTTPUpgrade、XHTTP、mKCP、Hysteria、MASQUE 等，并支持 REALITY、Vision、uTLS、ECH、ML-DSA-65、Mux/XUDP、链式 `DialerProxy` 与 TCP Fragment、UDP Noise/Hop、Salamander、Sudoku 等选项。
+- **导入路径支持不同**：分享链接与纯文本/Base64 订阅支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria2、MASQUE、WireGuard、SOCKS、HTTP；Clash YAML 订阅当前只导入 VLESS、VMess、Trojan、Shadowsocks、Hysteria2 及 `select`、`url-test`、`fallback`、`load-balance` 策略组。订阅支持定时更新、拉取方式、包含/排除正则与刷新后自动测速/查出口；不实现完整 Clash 配置执行器、`proxy-providers`、`rule-providers` 或脚本。
+- **策略组与可解释路由**：支持手动选择、最低延迟、最稳负载、故障转移和负载均衡策略组，以及内置场景出口分流；出站支持规则、全局、直连三种方式，规则可按域名、IP、端口、进程、网络与来源地址/网段匹配，内置 Geo 规则与顺序匹配。
+- **完整的运行观测**：进程内读取真实流量计数，提供实时上下行速率、历史曲线、活动连接、可配置并发与超时的节点延迟检测（普通节点为 TCP 建连耗时，Hysteria2 为经节点的代理 HTTP TTFB）、下载测速、出口 IP、ASN 与流量统计。
 - **日常桌面集成**：系统代理与 TUN、开机自启、关闭到托盘、三语言界面，以及带签名校验的应用更新。
-- **本地优先**：节点、订阅、日志和凭据保存在本机；默认零遥测，诊断包不会包含数据库或凭据。
+- **本地优先**：节点、订阅、日志和凭据保存在本机；默认零遥测，配置预览默认脱敏，备份不携带明文凭据，诊断包不会包含数据库或凭据。
 
 ## 快速开始
 
@@ -56,14 +56,14 @@ cd vray
 go run .
 ```
 
-生成平台安装包需要 MyGO CLI 0.7.1：
+生成平台安装包需要 MyGO CLI v0.11.1（`go.mod` 也通过 `replace` 将 MyGO 固定为该版本）：
 
 ```bash
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
 mygo build -platform "windows/amd64"
 ```
 
-其他平台可使用对应的 MyGO 目标，例如 `linux/amd64`、`darwin/arm64`。
+其他平台可使用对应的 MyGO 目标，例如 `linux/amd64`、`darwin/arm64`。发布步骤与 secret 说明见 [发布指南](docs/发布指南.md)。
 
 ## 数据目录
 
@@ -75,7 +75,7 @@ vRay 默认使用当前用户的标准数据目录：
 | macOS | `~/Library/Application Support/vRay` |
 | Linux | `~/.config/vRay` |
 
-可在设置页迁移数据目录，也可以通过环境变量临时覆盖：
+可在设置页切换数据目录（重启后复制迁移，旧目录保留），也可以通过环境变量临时覆盖：
 
 ```powershell
 $env:VRAY_DATA = "D:\vRayData"
@@ -86,44 +86,51 @@ go run .
 
 ## 运行要求
 
-- Windows 10/11、macOS 或 Linux。
-- 系统代理模式无需特权，适合大多数桌面应用。
-- Windows 的 TUN 模式需要管理员权限与 `wintun.dll`。
-- macOS/Linux 的 TUN 模式需要 root 权限，或由外部提供已授权的 `XRAY_TUN_FD`。
+- 当前主要实机验证平台为 Windows 10/11。macOS 与 Linux 提供构建和打包路径，但当前自动化与 CI 只验证交叉编译/打包；系统代理后端在 macOS/Linux 上尚未实现（会明确提示不支持），托盘、TUN 等系统集成在这些平台未做当前仓库内的实机验证。
+- Windows 系统代理模式与本地混合端口模式无需管理员权限，适合大多数桌面应用。
+- Windows 的 TUN 模式需要管理员权限与程序旁的 `wintun.dll`。
+- macOS/Linux 的 TUN 代码路径需要 root 权限，或由外部提供已授权的 `XRAY_TUN_FD`；当前仓库未对其实际接管流量做实机验证。
 - Geo 规则依赖 `geoip.dat` 与 `geosite.dat`；首次启动同意条款后会在后台下载，下载完成前普通规则仍可使用。
+- 交叉编译与打包通过不等于实机支持；各平台职责和限制详见 [架构说明](docs/架构说明.md)。
 
 ## 开发
 
 ```bash
-# 单元测试
-go test ./...
+# 功能回归测试（与 CI 一致，包含真实内嵌内核的集成用例）
+go test -shuffle=on -p 1 ./... -count=1 -timeout=180s
 
-# 竞态检查
-go test -race ./...
+# 竞态检查：需要 CGO 工具链。CI 仅对 internal/app、internal/core、internal/ui 之外的包运行 -race；
+# 这三个目录及其子包包含真实内嵌 Xray 或集成依赖，且第三方 observatory/router 有已知数据竞争。
+CGO_ENABLED=1 go test -race -shuffle=on -p 1 \
+  $(go list ./... | grep -Ev '^github\.com/sbgayhub/vray/internal/(app|core|ui)(/|$)') \
+  -count=1 -timeout=180s
 
 # 静态检查
 go vet ./...
 ```
 
+CI 还会在 `linux`、`windows`、`darwin` 的 `amd64`/`arm64` 上做 `CGO_ENABLED=0` 交叉编译检查；这只是编译验证，不等同于各平台实机支持。
+
 主要代码结构：
 
 | 目录 | 职责 |
 |---|---|
-| `internal/app` | 服务入口、状态快照、持久化与内核调度 |
-| `internal/app/policy`、`profiles`、`probe` | 策略与路由计算、节点配置转换、延迟探测与历史 |
-| `internal/app/prefs`、`backup`、`updates`、`telemetry` | 设置校验与自检、备份格式、更新适配、流量采样 |
-| `internal/core` | Xray 生命周期、配置生成、统计、日志和系统副作用 |
-| `internal/ui` | 主窗口、页面路由、跨页交互与对话框 |
-| `internal/ui/settings`、`connview`、`logview` | 设置草稿与分区、实时连接、日志筛选与显示缓存 |
-| `internal/ui/widget`、`popup`、`regions` | 主题与通用控件、原生弹窗激活状态、地区与国旗 |
-| `internal/store` | 本地 JSON 数据与版本迁移 |
-| `docs` | 产品规划、详细设计、实现计划与实作笔记 |
-
+| `main.go` | 进程入口：单实例、数据目录、服务/内核/UI/托盘接线、退出清理 |
+| `internal/app` | 应用 facade：状态快照、连接生命周期、持久化编排、订阅/策略/规则/测速/统计/备份/诊断 |
+| `internal/app/backup`、`policy`、`prefs`、`probe`、`profiles`、`telemetry`、`updates` | 备份净化与格式、策略与场景解析、设置校验/自检、延迟探测、节点转换、流量采样、更新适配 |
+| `internal/core` | 进程内 Xray 生命周期、配置生成与脱敏、精确组件注册、统计读取、日志、证书固定、连接跟踪与副作用日志 |
+| `internal/ui` 与 `home`、`nodes`、`policies`、`sources`、`rules`、`connview`、`logview`、`settings` | 原生窗口外壳、标题栏/导航/弹窗与 8 个页面子包 |
+| `internal/ui/widget`、`popup`、`regions` | 通用控件与主题/滚动、原生弹窗外观与激活、地区与国旗 |
+| `internal/store`、`paths`、`secrets` | JSON 数据与版本迁移、数据目录选择与迁移、系统凭据存储与加密回退 |
+| `internal/devnet`、`sysproxy`、`shell` | 开发者网络放行与 DNS 分流编译、Windows 系统代理后端、托盘/生命周期/开机自启 |
+| `internal/geo`、`suburl`、`qr`、`stealth`、`diag`、`logging` | Geo 下载、订阅与链接解析、二维码、抗审查伪装、诊断归档、控制台日志 |
+| `locales`、`resources`、`tools`、`scripts` | 内嵌语言目录与生成工具、应用图标与 Wintun 资源、开发/冒烟工具、CI 校验脚本 |
+| `docs` | [架构说明](docs/架构说明.md)、[发布指南](docs/发布指南.md) 与界面示例图 |
 
 ## 安全与隐私
 
 - vRay 不内置代理服务器、节点或订阅内容，也不附带遥测或商业导流。
-- 节点凭据存放于系统凭据存储；日志与诊断信息会经过脱敏处理。
+- 节点凭据存放于系统凭据存储（超限值加密保存到本地数据目录）；日志、诊断信息与配置预览会经过脱敏处理，配置备份不读取或导出凭据库。
 - 出口 IP 查询会访问 `ipapi.is`，失败时回退到 `ipwho.is`。Geo 数据来自 GitHub 上的 `Loyalsoldier/v2ray-rules-dat`，应用更新会访问 GitHub Releases。
 - 系统代理和 TUN 会改变应用或系统的网络路径。vRay 会记录已修改的系统设置，并在正常退出或下次启动时尝试恢复。
 
@@ -133,4 +140,4 @@ vRay 仅提供本地客户端能力，不提供任何网络服务。使用者需
 
 ## 第三方组件
 
-vRay 内嵌 Xray-core，并使用 MyGO 与 CrychicUI 构建原生界面，Xray-core 使用 MPL-2.0，Wintun 使用 MIT 许可证。
+vRay 内嵌 Xray-core，并使用 MyGO 与 CrychicUI 构建原生界面，Xray-core 使用 MPL-2.0，Wintun 使用 MIT 许可证。完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
