@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/sources"
 )
 
 // waitImport 轮询直到最后一次导入产生结果。
@@ -58,7 +59,7 @@ func TestImportBoxIsUsablyTall(t *testing.T) {
 	}
 	tr.Advance(time.Second)
 	box, ok := tr.Find("订阅链接或分享内容")
-	if !ok || box.H < importBoxHeight {
+	if !ok || box.H < sources.ImportBoxHeight {
 		t.Fatalf("import box bounds = %+v", box)
 	}
 }
@@ -82,8 +83,8 @@ func TestImportBoxAcceptsTyping(t *testing.T) {
 	tr.Type("vless://abc")
 	tr.Frame()
 
-	if r.importText != "vless://abc" {
-		t.Fatalf("importText = %q, want the typed text", r.importText)
+	if r.sources.ImportText != "vless://abc" {
+		t.Fatalf("importText = %q, want the typed text", r.sources.ImportText)
 	}
 }
 
@@ -92,8 +93,8 @@ func TestSourcesReportsImportResult(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageSources, pageRoutes[PageSources].ID
 
-	r.importText = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp#osaka"
-	svc.ImportText(r.importText)
+	r.sources.ImportText = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp#osaka"
+	svc.ImportText(r.sources.ImportText)
 	sn := waitImport(t, svc)
 
 	tr := ui.NewTester(r.View, 960, 640)

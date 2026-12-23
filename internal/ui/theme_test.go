@@ -205,7 +205,7 @@ func TestWindowAndNativePopupShareThemeTokens(t *testing.T) {
 			var mainTheme, popupTheme ui.Theme
 			main := ui.NewTester(func(c *ui.Context) { r.View(c); mainTheme = *c.Theme() }, 1120, 760)
 			main.SetVibrancy(true)
-			r.importOpen = true
+			r.sources.ImportOpen = true
 			host := &nativePopup{kind: "添加订阅", material: material, modal: true}
 			popup := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host); popupTheme = *c.Theme() }, 440, 360)
 			popup.SetVibrancy(true)

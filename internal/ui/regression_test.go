@@ -17,6 +17,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/core/logs"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/sources"
 )
 
 func TestMaterialSurfacesAreTranslucent(t *testing.T) {
@@ -144,10 +145,10 @@ func TestSourceEditorAndDeleteThroughUI(t *testing.T) {
 	}
 	tr.Frame()
 	tr.Advance(time.Second)
-	if !r.sourceF.open || r.sourceF.draft.URL != server.URL {
+	if !r.sources.Form.Open || r.sources.Form.Draft.URL != server.URL {
 		t.Fatal("source editor did not load the saved link")
 	}
-	r.sourceF.draft.Name = "Renamed subscription"
+	r.sources.Form.Draft.Name = "Renamed subscription"
 	if err := tr.Click("保存订阅"); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestSourceEditorAndDeleteThroughUI(t *testing.T) {
 	}
 	tr.Frame()
 	tr.Advance(time.Second)
-	if r.sourceF.open || !tr.HasText("Renamed subscription") {
+	if r.sources.Form.Open || !tr.HasText("Renamed subscription") {
 		t.Fatal("source edit was not reflected on the card")
 	}
 	if err := tr.Click("删除订阅 Renamed subscription"); err != nil {
@@ -244,8 +245,8 @@ func TestReworkRichPreviews(t *testing.T) {
 									t.Fatal(err)
 								}
 							} else {
-								r.importOpen = false
-								r.sourceF = sourceForm{open: true, draft: app.SourceEdit{Name: "主力订阅", URL: "https://subscription.example.com/link", Enabled: true}, interval: "180"}
+								r.sources.ImportOpen = false
+								r.sources.Form = sources.Form{Open: true, Draft: app.SourceEdit{Name: "主力订阅", URL: "https://subscription.example.com/link", Enabled: true}, Interval: "180"}
 								tr.Frame()
 							}
 							tr.Advance(time.Second)
@@ -401,7 +402,7 @@ func TestPopupsShareWindowMaterial(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					r.sourceF = sourceForm{open: true, draft: app.SourceEdit{Name: "Test", URL: "https://example.com"}, interval: "0"}
+					r.sources.Form = sources.Form{Open: true, Draft: app.SourceEdit{Name: "Test", URL: "https://example.com"}, Interval: "0"}
 					tr.Frame()
 				}
 				tr.Advance(time.Second)

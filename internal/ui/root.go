@@ -15,6 +15,7 @@ import (
 	"github.com/sbgayhub/vray/internal/ui/connview"
 	"github.com/sbgayhub/vray/internal/ui/logview"
 	"github.com/sbgayhub/vray/internal/ui/settings"
+	"github.com/sbgayhub/vray/internal/ui/sources"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
@@ -111,27 +112,20 @@ type Root struct {
 	policyEditor                        policyGroupEditor
 	// 组页与编辑弹窗每帧各构建一次策略索引；索引只取决于已提交的状态，
 	// 以状态版本号为键缓存后，空闲帧直接复用。
-	policyIndexVer    uint64
-	policyIndexCache  policyIndex
-	sourceF           sourceForm
-	sourceDeleting    string
-	sourceRemoveNodes bool
+	policyIndexVer   uint64
+	policyIndexCache policyIndex
+	sources          sources.Page
 
-	// search、nodeSel、importText 和日志筛选条件均为视图本地 UI 状态：
+	// search、nodeSel 和日志筛选条件均为视图本地 UI 状态：
 	// 输入时不会访问服务。
-	search                                   string
-	nodeSel                                  int
-	importText                               string
-	importOpen                               bool
-	importName                               string
-	importAttempted                          bool
-	importSubmittedText, importSubmittedName string
-	tunProblemOpen                           bool
-	tunProblemSeen                           time.Time
-	updateOpen                               bool
-	legalOpen                                bool
-	consentOpen                              bool
-	consentSaving                            <-chan struct{}
+	search         string
+	nodeSel        int
+	tunProblemOpen bool
+	tunProblemSeen time.Time
+	updateOpen     bool
+	legalOpen      bool
+	consentOpen    bool
+	consentSaving  <-chan struct{}
 
 	logPage logview.Page
 
@@ -160,6 +154,24 @@ func NewRoot(svc *app.Service) *Root {
 		dataRoot:    settings.NewDataRoot(func() { mygo.App.Relaunch() }),
 	}
 	return r
+}
+
+// sourcesHost 汇集订阅页需要的弹窗、布局与导航回调。
+func (r *Root) sourcesHost() sources.Host {
+	return sources.Host{
+		Modal:          r.modal,
+		RenderingPopup: r.renderingPopup,
+		PopupHeight:    r.popupLayoutHeight,
+		SidebarWidth:   r.sidebarWidth(),
+		OpenNodesForSource: func(sourceID string) {
+			r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
+			r.nodeSource = sourceID
+			r.nodeSel = -1
+			if r.nodeCollapsed != nil {
+				r.nodeCollapsed[sourceID] = false
+			}
+		},
+	}
 }
 
 // togglePopup 在切换原生 Flyout 开关时忽略刚刚因失焦自动关闭后的同按钮穿透点击，避免“点一下关掉立刻又弹开”。
@@ -216,10 +228,7 @@ func (r *Root) View(c *ui.Context) {
 	} else {
 		r.connections.Clear()
 	}
-	if !r.sourceF.open && snap.SourceDraft != nil {
-		r.svc.CloseSourceEditor()
-		r.sourceF.draft.URL = ""
-	}
+	r.sources.Sync(r.svc, snap)
 	if r.lookSaving != nil {
 		select {
 		case <-r.lookSaving:
@@ -274,8 +283,8 @@ func (r *Root) View(c *ui.Context) {
 	r.nodeQRDialog(c)
 	r.ruleDialog(c)
 	r.policyGroupEditorDialog(c, snap)
-	r.sourceDialog(c, snap)
-	r.importDialog(c, snap)
+	r.sources.SourceDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
+	r.sources.ImportDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 	r.appearancePopover(c, snap)
 	r.languagePopover(c, snap)
 	r.tunProblemDialog(c, snap)
@@ -470,7 +479,7 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot, fitHome bool) {
 	case PageConnections:
 		r.connections.View(c, snap, &r.scroll, r.setTrackProcesses, r.ruleF.loadRule)
 	case PageSources:
-		r.sources(c, snap)
+		r.sources.View(c, snap, r.svc, r.sourcesHost())
 	case PageRules:
 		r.rulesPage(c, snap)
 	case PageSettings:

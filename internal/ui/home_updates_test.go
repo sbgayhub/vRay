@@ -123,7 +123,7 @@ func TestImportDialogNamesSourceAndPreventsDuplicateSubmit(t *testing.T) {
 	defer server.Close()
 	r, svc := newRoot(t)
 	r.cur, r.route = PageSources, pageRoutes[PageSources].ID
-	r.importOpen, r.importText, r.importName = true, server.URL, "我的新订阅"
+	r.sources.ImportOpen, r.sources.ImportText, r.sources.ImportName = true, server.URL, "我的新订阅"
 	tester := ui.NewTester(r.View, 1120, 760)
 	tester.Frame()
 	tester.Advance(time.Second)
@@ -156,7 +156,7 @@ func TestImportDialogNamesSourceAndPreventsDuplicateSubmit(t *testing.T) {
 	if err := tester.Click("完成"); err != nil {
 		t.Fatal(err)
 	}
-	if r.importOpen || r.importText != "" {
+	if r.sources.ImportOpen || r.sources.ImportText != "" {
 		t.Fatal("completed import did not close and clear the form")
 	}
 }
@@ -176,8 +176,8 @@ func TestHomeUpdatesPreviews(t *testing.T) {
 					r, svc := homeDashboardFixture(t)
 					svc.State().Update(func(sn *app.Snapshot) { sn.Settings.Theme = theme })
 					if dialog == "import" {
-						r.importOpen = true
-						r.importName = "我的订阅"
+						r.sources.ImportOpen = true
+						r.sources.ImportName = "我的订阅"
 					}
 					if dialog == "permission" {
 						svc.State().SetPhase(app.PhaseFailed, &app.Problem{

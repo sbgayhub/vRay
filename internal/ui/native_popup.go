@@ -52,11 +52,11 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "新建规则", "编辑规则":
 		return r.ruleF.open
 	case "添加订阅":
-		return r.importOpen
+		return r.sources.ImportOpen
 	case "编辑订阅":
-		return r.sourceF.open
+		return r.sources.Form.Open
 	case "删除订阅":
-		return r.sourceDeleting != ""
+		return r.sources.Deleting != ""
 	case "软件更新":
 		return r.updateOpen
 	case "Xray 配置预览":
@@ -91,12 +91,12 @@ func (r *Root) dismissPopup(kind string) {
 	case "新建规则", "编辑规则":
 		r.ruleF.open = false
 	case "添加订阅":
-		r.importOpen = false
+		r.sources.ImportOpen = false
 	case "编辑订阅":
-		r.sourceF.open, r.sourceF.draft.URL = false, ""
+		r.sources.Form.Open, r.sources.Form.Draft.URL = false, ""
 		r.svc.CloseSourceEditor()
 	case "删除订阅":
-		r.sourceDeleting = ""
+		r.sources.Deleting = ""
 	case "软件更新":
 		r.updateOpen = false
 	case "Xray 配置预览":
@@ -310,7 +310,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "新建规则", "编辑规则":
 			r.ruleDialog(c)
 		case "添加订阅":
-			r.importDialog(c, snap)
+			r.sources.ImportDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 		case "软件更新":
 			r.updateDialog(c, snap)
 		case "Xray 配置预览":
@@ -319,7 +319,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 			r.legalDialog(c)
 			r.consentDialog(c, snap)
 		case "编辑订阅", "删除订阅":
-			r.sourceDialog(c, snap)
+			r.sources.SourceDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 		case "节点操作":
 			r.nativeNodeMenu(c, snap)
 		}

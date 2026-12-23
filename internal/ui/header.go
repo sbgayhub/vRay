@@ -167,8 +167,8 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 						}
 					}
 					if widget.Button(c, "导入", widget.Primary(), widget.WithIcon(lucide.Plus())).Label("+ 导入").Clicked() {
-						r.importOpen = true
-						r.importAttempted = false
+						r.sources.ImportOpen = true
+						r.sources.ImportAttempted = false
 					}
 				}
 			case PageSources:
@@ -188,8 +188,8 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 					}
 				}
 				if widget.Button(c, "添加订阅", widget.Primary(), widget.WithIcon(lucide.Plus())).Clicked() {
-					r.importOpen = true
-					r.importAttempted = false
+					r.sources.ImportOpen = true
+					r.sources.ImportAttempted = false
 				}
 			case PageRules:
 				if widget.Button(c, "新建规则", widget.Primary(), widget.WithIcon(lucide.Plus())).Clicked() {
@@ -227,8 +227,8 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 					r.connectionFilters(c)
 				} else if r.cur == PageNodes {
 					if widget.Button(c, "导入", widget.Primary(), widget.WithIcon(lucide.Plus())).Label("+ 导入").Height(32).Clicked() {
-						r.importOpen = true
-						r.importAttempted = false
+						r.sources.ImportOpen = true
+						r.sources.ImportAttempted = false
 					}
 				}
 			})

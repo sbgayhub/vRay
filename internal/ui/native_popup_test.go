@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/app"
+	"github.com/sbgayhub/vray/internal/ui/sources"
 )
 
 func TestNativePopupContentLeavesSystemMaterialVisible(t *testing.T) {
@@ -21,7 +22,7 @@ func TestNativePopupContentLeavesSystemMaterialVisible(t *testing.T) {
 					svc.State().Update(func(sn *app.Snapshot) { sn.Settings.Material = material })
 					r.lookOpen = kind == "外观设置"
 					r.lookTheme, r.lookMaterial, r.lookAccent = "light", material, "system"
-					r.sourceF = sourceForm{open: kind == "编辑订阅", draft: app.SourceEdit{Name: "测试订阅", URL: "https://example.com/sub"}, interval: "180"}
+					r.sources.Form = sources.Form{Open: kind == "编辑订阅", Draft: app.SourceEdit{Name: "测试订阅", URL: "https://example.com/sub"}, Interval: "180"}
 					host := &nativePopup{kind: kind, material: material, modal: kind == "编辑订阅"}
 					tr := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, 440, 440)
 					tr.SetVibrancy(available)
@@ -47,7 +48,7 @@ func TestNativePopupContentLeavesSystemMaterialVisible(t *testing.T) {
 							t.Fatal("native editor content is absent")
 						}
 						tr.Key(0, ui.KeyEscape)
-						if r.sourceF.open || r.sourceF.draft.URL != "" {
+						if r.sources.Form.Open || r.sources.Form.Draft.URL != "" {
 							t.Fatal("Escape did not dismiss and clear the editor")
 						}
 					}
@@ -102,11 +103,11 @@ func TestNativePopupsFitTheirContent(t *testing.T) {
 			case "外观设置":
 				r.lookOpen, r.lookTheme, r.lookMaterial, r.lookAccent = true, "light", "none", "system"
 			case "添加订阅":
-				r.importOpen = true
+				r.sources.ImportOpen = true
 			case "编辑订阅":
-				r.sourceF = sourceForm{open: true, interval: "180", draft: app.SourceEdit{Name: "订阅", URL: "https://example.com/sub"}}
+				r.sources.Form = sources.Form{Open: true, Interval: "180", Draft: app.SourceEdit{Name: "订阅", URL: "https://example.com/sub"}}
 			case "删除订阅":
-				r.sourceDeleting = "s1"
+				r.sources.Deleting = "s1"
 			case "编辑节点":
 				r.editF.load(profileForTest())
 			case "新建规则":
@@ -128,7 +129,7 @@ func TestNativePopupsFitTheirContent(t *testing.T) {
 
 func TestNativePopupGrowsAfterAsyncLoadAndShrinksAfterError(t *testing.T) {
 	r, svc := newRoot(t)
-	r.sourceF = sourceForm{open: true, waiting: "s1"}
+	r.sources.Form = sources.Form{Open: true, Waiting: "s1"}
 	host := &nativePopup{kind: "编辑订阅", modal: true, height: 440, maxHeight: 472}
 	tr := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, 440, 440)
 	fitPopupTester(tr, host, 440)
@@ -155,7 +156,7 @@ func TestNativePopupGrowsAfterAsyncLoadAndShrinksAfterError(t *testing.T) {
 
 func TestNativeSourceEditorShowsFieldsWhenRoomIsAvailable(t *testing.T) {
 	r, _ := newRoot(t)
-	r.sourceF = sourceForm{open: true, interval: "180", draft: app.SourceEdit{Name: "订阅", URL: "https://example.com/sub"}}
+	r.sources.Form = sources.Form{Open: true, Interval: "180", Draft: app.SourceEdit{Name: "订阅", URL: "https://example.com/sub"}}
 	host := &nativePopup{kind: "编辑订阅", modal: true, height: 440, maxHeight: 712}
 	tr := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, 440, 440)
 	fitPopupTester(tr, host, 440)

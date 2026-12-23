@@ -142,7 +142,7 @@ func (r *Root) nodes(c *ui.Context, snap app.Snapshot) {
 			r.selectedNode = ""
 		}
 	}
-	if r.nodeDrawerOpen && !r.nodeMore && !r.editF.open && !r.importOpen && c.Shortcut(0, ui.KeyEscape) {
+	if r.nodeDrawerOpen && !r.nodeMore && !r.editF.open && !r.sources.ImportOpen && c.Shortcut(0, ui.KeyEscape) {
 		r.nodeDrawerOpen = false
 	}
 
