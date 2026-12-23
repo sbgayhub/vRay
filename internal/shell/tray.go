@@ -16,12 +16,6 @@ import (
 	"github.com/sbgayhub/vray/locales"
 )
 
-// IconIdle 返回未连接托盘图标在嵌入文件系统中的路径，供探测命令使用。
-func IconIdle() string { return iconIdle }
-
-// IconBytes 读取一个内嵌图标。
-func IconBytes(path string) ([]byte, error) { return readIcon(path) }
-
 // Icons 是内嵌的托盘图标；即使可执行文件被移动，图标依然可用。
 //
 //go:embed icons/*.png
