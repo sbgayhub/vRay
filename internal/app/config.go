@@ -229,6 +229,19 @@ func (s *Service) effectiveStealthConfig() store.StealthConfig {
 	return store.DefaultStealthConfig()
 }
 
+// requiresPolicyInput 判断配置是否引用了策略组或固定节点目标。
+func requiresPolicyInput(activeGroup string, rules []configgen.Rule) bool {
+	if activeGroup != "" {
+		return true
+	}
+	for _, r := range rules {
+		if strings.HasPrefix(r.Outbound, configgen.PolicyTargetPrefix) || strings.HasPrefix(r.Outbound, configgen.NodeTargetPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // PreviewXrayConfig 基于当前活动节点、设置、规则与策略组实时生成 Xray JSON 配置预览。
 // section 支持 all / dns / inbounds / outbounds / routing / observatory；
 // 当 redact 为 true 时先对完整配置执行脱敏，再提取分段（fail-closed）。
@@ -270,15 +283,7 @@ func (s *Service) PreviewXrayConfig(section string, redact bool) (string, error)
 	}
 
 	in := s.buildInputWithRulesWithPortAlloc(*prof, secret, d.Settings, d.Rules, false)
-	needsPolicyEngine := d.Settings.ActiveGroup != ""
-	if !needsPolicyEngine {
-		for _, r := range in.Rules {
-			if strings.HasPrefix(r.Outbound, configgen.PolicyTargetPrefix) || strings.HasPrefix(r.Outbound, configgen.NodeTargetPrefix) {
-				needsPolicyEngine = true
-				break
-			}
-		}
-	}
+	needsPolicyEngine := requiresPolicyInput(d.Settings.ActiveGroup, in.Rules)
 	if needsPolicyEngine && d.Settings.RoutingMode != "direct" {
 		if err := s.populatePolicyInputForPreview(&in, d); err != nil {
 			return "", fmt.Errorf("准备策略组配置失败：%w", err)

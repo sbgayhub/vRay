@@ -383,15 +383,7 @@ func (s *Service) connectLocked(profileID string) error {
 	}
 
 	in := s.buildInputWithRules(*prof, secret, d.Settings, d.Rules)
-	needsPolicyEngine := d.Settings.ActiveGroup != ""
-	if !needsPolicyEngine {
-		for _, r := range in.Rules {
-			if strings.HasPrefix(r.Outbound, configgen.PolicyTargetPrefix) || strings.HasPrefix(r.Outbound, configgen.NodeTargetPrefix) {
-				needsPolicyEngine = true
-				break
-			}
-		}
-	}
+	needsPolicyEngine := requiresPolicyInput(d.Settings.ActiveGroup, in.Rules)
 	if needsPolicyEngine && d.Settings.RoutingMode != "direct" {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		err = s.preparePolicyInput(ctx, &in, d)
