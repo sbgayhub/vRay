@@ -12,7 +12,7 @@
 # 用法：
 #   scripts/check-size.ps1                # 检查
 #   scripts/check-size.ps1 -Report        # 打印数值，始终不失败
-#   $env:VRAY_SIZE_BUDGET_MB = 45; scripts/check-size.ps1
+#   $env:VRAY_SIZE_BUDGET_MB = 72; scripts/check-size.ps1
 
 [CmdletBinding()]
 param(

@@ -1,4 +1,4 @@
-﻿#!/bin/sh
+#!/bin/sh
 # 二进制文件超出约定预算时使构建失败。
 #
 # vRay 在进程中内嵌完整的 Xray 核心，这一决定有代价：可执行文件
@@ -14,7 +14,7 @@
 # 用法：
 #   scripts/check-size.sh              # 检查当前平台
 #   scripts/check-size.sh --report     # 打印数值，始终不失败
-#   VRAY_SIZE_BUDGET_MB=40 scripts/check-size.sh
+#   VRAY_SIZE_BUDGET_MB=72 scripts/check-size.sh
 #
 # 预算单位为 MiB（1024*1024），即计划中使用的单位。
 set -eu
