@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/rules"
 )
 
 func TestNodesProtoFilterDedupeAndQRDialog(t *testing.T) {
@@ -68,16 +69,16 @@ func TestNodesProtoFilterDedupeAndQRDialog(t *testing.T) {
 }
 
 func TestRuleFormSupportsSourceMatchers(t *testing.T) {
-	var f ruleForm
-	f.blankRule()
-	if f.hasMatcher() {
+	var f rules.Form
+	f.BlankRule()
+	if f.HasMatcher() {
 		t.Fatal("blank rule should not have matcher")
 	}
-	f.sources = "192.168.1.50\n10.0.0.0/24"
-	if !f.hasMatcher() {
+	f.Sources = "192.168.1.50\n10.0.0.0/24"
+	if !f.HasMatcher() {
 		t.Fatal("source-only rule should be considered valid matcher")
 	}
-	got := f.rule()
+	got := f.Rule()
 	if len(got.Sources) != 2 || got.Sources[0] != "192.168.1.50" || got.Sources[1] != "10.0.0.0/24" {
 		t.Fatalf("rule sources = %#v", got.Sources)
 	}

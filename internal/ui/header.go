@@ -193,7 +193,7 @@ func (r *Root) pageHeader(c *ui.Context, snap app.Snapshot) {
 				}
 			case PageRules:
 				if widget.Button(c, "新建规则", widget.Primary(), widget.WithIcon(lucide.Plus())).Clicked() {
-					r.ruleF.blankRule()
+					r.rules.Form.BlankRule()
 				}
 			case PageLogs:
 				copied := c.Now().Before(r.logPage.CopiedUntil)

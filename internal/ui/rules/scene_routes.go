@@ -1,4 +1,4 @@
-package ui
+package rules
 
 import (
 	"fmt"
@@ -11,21 +11,20 @@ import (
 	"github.com/sbgayhub/vray/internal/app/policy"
 	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/core/configgen"
-	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/ui/policies"
 	"github.com/sbgayhub/vray/internal/ui/regions"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
-type nodeUsageTag struct {
+type NodeUsageTag struct {
 	Name  string
 	Color ui.Color
 }
 
-// nodeUsages 汇总每个节点当前被哪些场景分流、自定义规则或默认出口所使用，供节点列表「正在用」列展示。
-func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsageTag {
+// NodeUsages 汇总每个节点当前被哪些场景分流、自定义规则或默认出口所使用，供节点列表「正在用」列展示。
+func NodeUsages(c *ui.Context, snap app.Snapshot) map[string][]NodeUsageTag {
 	t := c.Theme()
-	out := map[string][]nodeUsageTag{}
+	out := map[string][]NodeUsageTag{}
 	groupExit := make(map[string]string, len(snap.Groups))
 	for _, g := range snap.Groups {
 		pool := policies.EffectiveMembers(snap, g)
@@ -42,7 +41,7 @@ func (r *Root) nodeUsages(c *ui.Context, snap app.Snapshot) map[string][]nodeUsa
 				return
 			}
 		}
-		out[nodeID] = append(out[nodeID], nodeUsageTag{Name: name, Color: color})
+		out[nodeID] = append(out[nodeID], NodeUsageTag{Name: name, Color: color})
 	}
 
 	for _, spec := range policy.SceneCatalog() {
@@ -176,7 +175,7 @@ func resolveOutboundSummary(c *ui.Context, snap app.Snapshot, target string, isS
 }
 
 // sceneRoutesPanel 渲染灵感源自 Bowel 路由组的「场景出口分流」矩阵，复用 vRay 策略组与固定节点。
-func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
+func (p *Page) sceneRoutesPanel(c *ui.Context, snap app.Snapshot, svc *app.Service, host Host) {
 	t := c.Theme()
 	w, _ := c.Size()
 	accentInk := widget.AccentForeground(t)
@@ -203,18 +202,20 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 			ui.Text(c, widget.Tr(c, "策略负责「怎么选节点」，此处负责「哪类服务走哪个策略或固定节点」")).
 				FontSize(11).TextColor(t.TextMuted).SingleLine()
 			if widget.Button(c, "管理策略", widget.WithIcon(lucide.Layers())).Height(26).FontSize(11).Clicked() {
-				r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
+				if host.OpenPolicies != nil {
+					host.OpenPolicies()
+				}
 			}
 		})
 
 		// 2×2 高频业务场景卡片
 		cols := 1
-		if w-r.sidebarWidth() >= 660 {
+		if w-host.SidebarWidth >= 660 {
 			cols = 2
 		}
 		ui.Grid(c).Columns(cols).Gap(10).FillWidth().Children(func() {
 			for _, spec := range scenes {
-				r.sceneRouteCard(c, snap, spec)
+				p.sceneRouteCard(c, snap, spec, host)
 			}
 		})
 
@@ -234,12 +235,12 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 				ui.Text(c, widget.Tr(c, "未命中上方自定义规则、场景分流与国内直连的所有流量（如最低延迟策略或主力节点）")).
 					FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 			})
-			r.sceneExitButton(c, "default", "其他流量", defSummary, true)
+			p.sceneExitButton(c, "default", "其他流量", defSummary, true, host)
 		})
 	}).Padding(15, 18).Gap(10).Border(1, t.Border)
 }
 
-func (r *Root) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec policy.SceneSpec) {
+func (p *Page) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec policy.SceneSpec, host Host) {
 	t := c.Theme()
 	brand := ui.Hex(spec.ColorHex)
 	rawTarget := strings.TrimSpace(snap.Settings.SceneRoutes[spec.ID])
@@ -265,15 +266,16 @@ func (r *Root) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec policy.Scen
 			})
 			ui.Text(c, spec.Subtitle).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Tooltip(spec.Subtitle)
 		})
-		r.sceneExitButton(c, spec.ID, spec.Name, summary, customized)
+		p.sceneExitButton(c, spec.ID, spec.Name, summary, customized, host)
 	})
 }
 
-func (r *Root) sceneExitButton(
+func (p *Page) sceneExitButton(
 	c *ui.Context,
 	sceneID, sceneName string,
 	summary resolvedOutboundSummary,
 	highlighted bool,
+	host Host,
 ) {
 	t := c.Theme()
 	btn := ui.ButtonBase(c).Label("场景出口 "+sceneName).
@@ -303,20 +305,20 @@ func (r *Root) sceneExitButton(
 		})
 	})
 	if btn.Clicked() {
-		if r.scenePickerOpen && r.scenePickerID == sceneID {
-			r.scenePickerOpen = false
+		if p.ScenePickerOpen && p.ScenePickerID == sceneID {
+			p.ScenePickerOpen = false
 		} else {
-			r.scenePickerID = sceneID
-			r.scenePickerQuery = ""
-			r.scenePickerAnchor = btn
-			r.scenePickerOpen = true
-			r.languageOpen = false
-			r.lookOpen = false
-			r.quickSwitchOpen = false
+			p.ScenePickerID = sceneID
+			p.ScenePickerQuery = ""
+			p.ScenePickerAnchor = btn
+			p.ScenePickerOpen = true
+			if host.CloseOtherPopovers != nil {
+				host.CloseOtherPopovers()
+			}
 		}
 	}
-	if r.scenePickerOpen && r.scenePickerID == sceneID {
-		r.scenePickerAnchor = btn
+	if p.ScenePickerOpen && p.ScenePickerID == sceneID {
+		p.ScenePickerAnchor = btn
 	}
 }
 
@@ -357,13 +359,13 @@ func quickPresetsForScene(sceneID string) []quickScenePolicyPreset {
 	}
 }
 
-func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
-	if !r.scenePickerOpen || r.scenePickerID == "" {
+func (p *Page) ScenePickerPopover(c *ui.Context, snap app.Snapshot, svc *app.Service, host Host) {
+	if !p.ScenePickerOpen || p.ScenePickerID == "" {
 		return
 	}
 	t := c.Theme()
 	accentInk := widget.AccentForeground(t)
-	sceneID := r.scenePickerID
+	sceneID := p.ScenePickerID
 	isDefault := sceneID == "default"
 	sceneTitle := widget.Tr(c, "其他流量")
 	currentTarget := ""
@@ -377,12 +379,12 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 		sceneTitle = widget.Tr(c, spec.Name)
 		currentTarget = strings.TrimSpace(snap.Settings.SceneRoutes[sceneID])
 	} else {
-		r.scenePickerOpen = false
+		p.ScenePickerOpen = false
 		return
 	}
-	latencies := r.svc.Latencies()
+	latencies := svc.Latencies()
 
-	r.popover(c, r.scenePickerAnchor, &r.scenePickerOpen, func() {
+	host.Popover(c, p.ScenePickerAnchor, &p.ScenePickerOpen, func() {
 		ui.Column(c).Width(304).Gap(8).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf(widget.Tr(c, "为「%s」选择出口"), sceneTitle)).Bold().FontSize(13.5)
@@ -390,7 +392,7 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 				widget.Badge(c, "即时生效", accentInk)
 			})
 
-			r.scroll.Scroll(c).FillWidth().MaxHeight(348).Children(func() {
+			host.Scroll.Scroll(c).FillWidth().MaxHeight(348).Children(func() {
 				ui.Column(c).FillWidth().Gap(7).Children(func() {
 					if !isDefault {
 						for _, opt := range []struct {
@@ -404,8 +406,8 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 						} {
 							active := currentTarget == opt.value || (opt.value == "" && currentTarget == "follow")
 							if scenePickerItem(c, "", opt.icon, widget.Tr(c, opt.label), "", opt.ink, active) {
-								r.svc.SetSceneOutbound(sceneID, opt.value)
-								r.scenePickerOpen = false
+								svc.SetSceneOutbound(sceneID, opt.value)
+								p.ScenePickerOpen = false
 							}
 						}
 					}
@@ -428,8 +430,8 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 							}
 						}
 						if scenePickerItem(c, country, policies.TypeGlyph(g.Type), g.Name, policies.TypeLabel(c, g.Type), accentInk, active) {
-							r.svc.SetSceneOutbound(sceneID, val)
-							r.scenePickerOpen = false
+							svc.SetSceneOutbound(sceneID, val)
+							p.ScenePickerOpen = false
 						}
 					}
 					if len(snap.Profiles) > 0 {
@@ -472,8 +474,8 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 								})
 							})
 							if btn.Clicked() {
-								r.svc.CreateAndBindScenePolicy(sceneID, preset.policyName, preset.kind, preset.exitCountry)
-								r.scenePickerOpen = false
+								svc.CreateAndBindScenePolicy(sceneID, preset.policyName, preset.kind, preset.exitCountry)
+								p.ScenePickerOpen = false
 							}
 						}
 					}
@@ -482,19 +484,19 @@ func (r *Root) scenePickerPopover(c *ui.Context, snap app.Snapshot) {
 					if len(snap.Profiles) > 0 {
 						ui.Divider(c)
 						ui.Text(c, widget.Tr(c, "或直接固定到单个节点")).Bold().FontSize(11).TextColor(t.TextMuted)
-						widget.SearchInput(c, "搜索分流节点", &r.scenePickerQuery, "搜索节点名、国家或出口 IP").Height(28)
-						nodes := filterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.scenePickerQuery)
-						for _, p := range nodes {
-							val := configgen.NodeTargetPrefix + p.ID
+						widget.SearchInput(c, "搜索分流节点", &p.ScenePickerQuery, "搜索节点名、国家或出口 IP").Height(28)
+						nodes := FilterProfilesWithDetails(snap.Profiles, snap.NodeDetails, p.ScenePickerQuery)
+						for _, profile := range nodes {
+							val := configgen.NodeTargetPrefix + profile.ID
 							active := currentTarget == val
-							info := snap.NodeDetails[p.ID]
-							meta := strings.ToUpper(p.Protocol)
-							if lat := probe.Label(latencies[p.ID]); lat != "" {
+							info := snap.NodeDetails[profile.ID]
+							meta := strings.ToUpper(profile.Protocol)
+							if lat := probe.Label(latencies[profile.ID]); lat != "" {
 								meta = lat
 							}
-							if scenePickerItem(c, info.Country, "server", p.Name, meta, accentInk, active) {
-								r.svc.SetSceneOutbound(sceneID, val)
-								r.scenePickerOpen = false
+							if scenePickerItem(c, info.Country, "server", profile.Name, meta, accentInk, active) {
+								svc.SetSceneOutbound(sceneID, val)
+								p.ScenePickerOpen = false
 							}
 						}
 						if len(nodes) == 0 {
@@ -551,4 +553,26 @@ func scenePickerItem(
 	return btn.Clicked()
 }
 
-var _ = store.PolicyGroup{}
+// FilterProfilesWithDetails 同时匹配节点名称、入口地址、协议、订阅来源以及已持久化的实测出口 IP 与国家地区。
+func FilterProfilesWithDetails(list []app.ProfileView, details map[string]app.IPDetails, query string) []app.ProfileView {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		out := make([]app.ProfileView, len(list))
+		copy(out, list)
+		return out
+	}
+	out := make([]app.ProfileView, 0, len(list))
+	for _, p := range list {
+		hay := strings.ToLower(p.Name + " " + p.Address + " " + p.Protocol + " " + p.SourceName)
+		if details != nil {
+			info := details[p.ID]
+			if info.IP != "" || info.Country != "" || info.Region != "" || info.City != "" {
+				hay += " " + strings.ToLower(info.IP+" "+info.Country+" "+info.Region+" "+info.City)
+			}
+		}
+		if strings.Contains(hay, q) {
+			out = append(out, p)
+		}
+	}
+	return out
+}

@@ -145,7 +145,7 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 
 	// 2. 规则页包含「场景出口分流」面板，且路由模拟器识别场景分流去向
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
-	r.ruleSimTarget = "api.claude.ai"
+	r.rules.SimTarget = "api.claude.ai"
 	tr.Frame()
 	for _, want := range []string{"场景出口分流", "AI 服务", "流媒体", "开发服务", "通讯社交", "其他流量", "美国固定出口", "全局最低延迟"} {
 		if !tr.HasText(want) {
@@ -159,7 +159,7 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 	if !tr.HasText("为「AI 服务」选择出口") || !tr.HasText("或直接固定到单个节点") {
 		t.Fatal("scene exit picker popover did not open with policy & single-node sections")
 	}
-	r.scenePickerOpen = false
+	r.rules.ScenePickerOpen = false
 
 	// 3. 个性化外观弹窗仅展示「控件通透度」，不再包含整窗通透度控件
 	if err := tr.Click("外观设置"); err != nil {
@@ -241,7 +241,7 @@ func TestNodesMiniChartInUseAndSceneExitRoutingUI(t *testing.T) {
 		save("nodes-detail-drawer-light", tr)
 
 		r.cur, r.route = PageRules, pageRoutes[PageRules].ID
-		r.ruleSimTarget = "api.openai.com"
+		r.rules.SimTarget = "api.openai.com"
 		tr.Frame()
 		save("rules-scenes", tr)
 

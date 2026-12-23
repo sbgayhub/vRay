@@ -111,7 +111,7 @@ func (r *Root) popover(c *ui.Context, anchor ui.Element, open *bool, body func()
 		if open == &r.quickSwitchOpen {
 			kind = "快捷切换"
 		}
-		if open == &r.scenePickerOpen {
+		if open == &r.rules.ScenePickerOpen {
 			kind = "场景出口选择"
 		}
 		r.showNativePopup(c, kind, anchor.Bounds(), false)
@@ -122,7 +122,7 @@ func (r *Root) popover(c *ui.Context, anchor ui.Element, open *bool, body func()
 		width = 216
 	} else if open == &r.lookOpen {
 		width = 304
-	} else if open == &r.scenePickerOpen {
+	} else if open == &r.rules.ScenePickerOpen {
 		width = 336
 	}
 	ui.PopoverBase(c, anchor, open, func(panel ui.Element) {

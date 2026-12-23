@@ -14,11 +14,12 @@ import (
 	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/store"
 	"github.com/sbgayhub/vray/internal/ui/regions"
+	"github.com/sbgayhub/vray/internal/ui/rules"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
 func (r *Root) visibleProfilesForNodes(snap app.Snapshot) []app.ProfileView {
-	profiles := filterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.search)
+	profiles := rules.FilterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.search)
 	if r.nodeSource == "fav" {
 		favs := make([]app.ProfileView, 0, len(profiles))
 		for _, p := range profiles {
@@ -107,8 +108,8 @@ func (r *Root) nodes(c *ui.Context, snap app.Snapshot) {
 	w, _ := c.Size()
 	latencies := r.svc.Latencies()
 	history := r.svc.LatencyHistory()
-	usages := r.nodeUsages(c, snap)
-	filteredAll := filterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.search)
+	usages := rules.NodeUsages(c, snap)
+	filteredAll := rules.FilterProfilesWithDetails(snap.Profiles, snap.NodeDetails, r.search)
 	profiles := r.sortNodeProfiles(r.visibleProfilesForNodes(snap), snap, latencies)
 	sourceScope := r.nodeSource
 	if sourceScope == "fav" {
@@ -508,7 +509,7 @@ func (r *Root) nodeRow(
 	p app.ProfileView,
 	latency probe.Latency,
 	hist []int64,
-	usedBy []nodeUsageTag,
+	usedBy []rules.NodeUsageTag,
 ) {
 	t := c.Theme()
 	w, _ := c.Size()
@@ -757,7 +758,7 @@ func latencyHistorySummary(c *ui.Context, hist []int64) string {
 	return fmt.Sprintf(widget.Tr(c, "最近 %d 次：失败 %d 次 · 平均 %d ms"), len(hist), failCount, avg)
 }
 
-func nodeUsedByCell(c *ui.Context, tags []nodeUsageTag) {
+func nodeUsedByCell(c *ui.Context, tags []rules.NodeUsageTag) {
 	t := c.Theme()
 	if len(tags) == 0 {
 		ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted.Alpha(0.5))
@@ -799,29 +800,5 @@ func countLabel(shown, total int) string {
 // filterProfiles 返回匹配查询的节点，匹配名称、地址、协议和订阅来源。
 // 查询为空时保留全部节点。
 func filterProfiles(list []app.ProfileView, query string) []app.ProfileView {
-	return filterProfilesWithDetails(list, nil, query)
-}
-
-// filterProfilesWithDetails 同时匹配节点名称、入口地址、协议、订阅来源以及已持久化的实测出口 IP 与国家地区。
-func filterProfilesWithDetails(list []app.ProfileView, details map[string]app.IPDetails, query string) []app.ProfileView {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		out := make([]app.ProfileView, len(list))
-		copy(out, list)
-		return out
-	}
-	out := make([]app.ProfileView, 0, len(list))
-	for _, p := range list {
-		hay := strings.ToLower(p.Name + " " + p.Address + " " + p.Protocol + " " + p.SourceName)
-		if details != nil {
-			info := details[p.ID]
-			if info.IP != "" || info.Country != "" || info.Region != "" || info.City != "" {
-				hay += " " + strings.ToLower(info.IP+" "+info.Country+" "+info.Region+" "+info.City)
-			}
-		}
-		if strings.Contains(hay, q) {
-			out = append(out, p)
-		}
-	}
-	return out
+	return rules.FilterProfilesWithDetails(list, nil, query)
 }

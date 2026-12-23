@@ -15,6 +15,7 @@ import (
 	"github.com/sbgayhub/vray/internal/ui/connview"
 	"github.com/sbgayhub/vray/internal/ui/logview"
 	"github.com/sbgayhub/vray/internal/ui/policies"
+	"github.com/sbgayhub/vray/internal/ui/rules"
 	"github.com/sbgayhub/vray/internal/ui/settings"
 	"github.com/sbgayhub/vray/internal/ui/sources"
 	"github.com/sbgayhub/vray/internal/ui/widget"
@@ -84,10 +85,6 @@ type Root struct {
 	lookSaveAfter                       time.Time
 	lookAnchor                          ui.Element
 	lookSaving                          <-chan struct{}
-	scenePickerOpen                     bool
-	scenePickerID                       string
-	scenePickerQuery                    string
-	scenePickerAnchor                   ui.Element
 	selectedNode                        string
 	nodeDrawerOpen                      bool
 	nodeSort                            string
@@ -130,11 +127,7 @@ type Root struct {
 
 	// editF 是节点编辑对话框的状态；参见 edit.go。
 	editF editForm
-	// ruleF 是规则编辑器的状态；参见 rules.go。
-	ruleF         ruleForm
-	ruleFilter    string
-	ruleSearch    string
-	ruleSimTarget string
+	rules rules.Page
 	// settingsF 是设置草稿；configPreview 是实时配置预览弹窗状态。
 	settingsF     settings.Draft
 	configPreview settings.ConfigPreview
@@ -185,6 +178,32 @@ func (r *Root) policiesHost() policies.Host {
 			r.svc.InspectSelectedNode(id)
 		},
 		ButtonLabel: buttonLabel,
+	}
+}
+
+// rulesHost 汇集规则页与场景出口选择器需要的滚动容器、弹窗与导航回调。
+func (r *Root) rulesHost() rules.Host {
+	return rules.Host{
+		Scroll:         &r.scroll,
+		SidebarWidth:   r.sidebarWidth(),
+		RenderingPopup: r.renderingPopup,
+		PopupHeight:    r.popupLayoutHeight,
+		Modal:          r.modal,
+		Popover:        r.popover,
+		OpenDevNetSettings: func() {
+			r.cur, r.route = PageSettings, pageRoutes[PageSettings].ID
+			r.settingsF.Tab = "devnet"
+			r.settingsF.Search = ""
+		},
+		OpenPolicies: func() {
+			r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
+		},
+		CloseOtherPopovers: func() {
+			r.languageOpen = false
+			r.lookOpen = false
+			r.quickSwitchOpen = false
+		},
+		BytesLabel: bytesLabel,
 	}
 }
 
@@ -292,10 +311,10 @@ func (r *Root) View(c *ui.Context) {
 
 	// 最后绘制，使对话框覆盖页面而不是位于其下方。
 	r.quickSwitchPopover(c, snap)
-	r.scenePickerPopover(c, snap)
+	r.rules.ScenePickerPopover(c, snap, r.svc, r.rulesHost())
 	r.editDialog(c)
 	r.nodeQRDialog(c)
-	r.ruleDialog(c)
+	r.rules.Dialog(c, snap, r.svc, r.rulesHost())
 	r.policies.EditorDialog(c, snap, r.svc, r.policiesHost())
 	r.sources.SourceDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 	r.sources.ImportDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
@@ -491,11 +510,11 @@ func (r *Root) drawPage(c *ui.Context, snap app.Snapshot, fitHome bool) {
 	case PageNodes:
 		r.nodes(c, snap)
 	case PageConnections:
-		r.connections.View(c, snap, &r.scroll, r.setTrackProcesses, r.ruleF.loadRule)
+		r.connections.View(c, snap, &r.scroll, r.setTrackProcesses, r.rules.Form.LoadRule)
 	case PageSources:
 		r.sources.View(c, snap, r.svc, r.sourcesHost())
 	case PageRules:
-		r.rulesPage(c, snap)
+		r.rules.View(c, snap, r.svc, r.rulesHost())
 	case PageSettings:
 		r.settingsF.Page(c, snap, r.svc, &r.scroll, r.sidebarWidth(), settings.PageHooks{
 			Win:               r.win,

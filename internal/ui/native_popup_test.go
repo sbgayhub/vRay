@@ -60,8 +60,8 @@ func TestNativePopupContentLeavesSystemMaterialVisible(t *testing.T) {
 
 func TestNativeGeoEditorKeepsSaveWithinSmallWindow(t *testing.T) {
 	r, _ := newRoot(t)
-	r.ruleF.blankRule()
-	r.ruleF.name, r.ruleF.domains = "广告拦截", "geosite:category-ads-all"
+	r.rules.Form.BlankRule()
+	r.rules.Form.Name, r.rules.Form.Domains = "广告拦截", "geosite:category-ads-all"
 	host := &nativePopup{kind: "新建规则", modal: true}
 	tr := ui.NewTester(func(c *ui.Context) { r.nativePopupView(c, host) }, 440, 472)
 	tr.Advance(time.Second)
@@ -111,7 +111,7 @@ func TestNativePopupsFitTheirContent(t *testing.T) {
 			case "编辑节点":
 				r.editF.load(profileForTest())
 			case "新建规则":
-				r.ruleF.blankRule()
+				r.rules.Form.BlankRule()
 			case "节点操作":
 				r.nodeMore, r.selectedNode = true, r.svc.State().Snapshot().Profiles[0].ID
 			}

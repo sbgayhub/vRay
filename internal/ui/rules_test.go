@@ -9,6 +9,7 @@ import (
 
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/store"
+	"github.com/sbgayhub/vray/internal/ui/rules"
 )
 
 // waitRules 轮询直到页面快照显示 n 条规则。
@@ -91,28 +92,28 @@ func TestRulesListFlagsBadRule(t *testing.T) {
 // 编辑器新建规则时为空，编辑已有规则时预填。
 func TestRuleDialogLoadsValues(t *testing.T) {
 	r, _ := newRoot(t)
-	r.ruleF.blankRule()
-	if r.ruleF.id != "" {
-		t.Fatalf("a new rule has an id: %q", r.ruleF.id)
+	r.rules.Form.BlankRule()
+	if r.rules.Form.ID != "" {
+		t.Fatalf("a new rule has an id: %q", r.rules.Form.ID)
 	}
-	if !r.ruleF.enabled || r.ruleF.outbound != "proxy" {
-		t.Fatalf("new rule defaults = %+v", r.ruleF)
+	if !r.rules.Form.Enabled || r.rules.Form.Outbound != "proxy" {
+		t.Fatalf("new rule defaults = %+v", r.rules.Form)
 	}
 
-	r.editRule(app.RuleView{
+	r.rules.EditRule(app.RuleView{
 		ID: "rule-1", Name: "内网", Enabled: true, Outbound: "direct",
 		Domains: []string{"a.com", "b.com"}, IPs: []string{"10.0.0.0/8"},
 		Ports: "80", Process: []string{"chrome.exe"}, Networks: []string{"tcp"},
 	})
-	if r.ruleF.id != "rule-1" || r.ruleF.name != "内网" {
-		t.Fatalf("form = %+v", r.ruleF)
+	if r.rules.Form.ID != "rule-1" || r.rules.Form.Name != "内网" {
+		t.Fatalf("form = %+v", r.rules.Form)
 	}
-	if got := r.ruleF.rule(); len(got.Domains) != 2 || len(got.IPs) != 1 ||
+	if got := r.rules.Form.Rule(); len(got.Domains) != 2 || len(got.IPs) != 1 ||
 		len(got.Process) != 1 || len(got.Networks) != 1 {
 		t.Fatalf("round trip lost values: %+v", got)
 	}
-	if !r.ruleF.tcp || r.ruleF.udp {
-		t.Fatalf("networks did not round trip: tcp=%v udp=%v", r.ruleF.tcp, r.ruleF.udp)
+	if !r.rules.Form.TCP || r.rules.Form.UDP {
+		t.Fatalf("networks did not round trip: tcp=%v udp=%v", r.rules.Form.TCP, r.rules.Form.UDP)
 	}
 }
 
@@ -120,7 +121,7 @@ func TestRuleDialogLoadsValues(t *testing.T) {
 func TestRuleDialogRenders(t *testing.T) {
 	r, _ := newRoot(t)
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
-	r.ruleF.blankRule()
+	r.rules.Form.BlankRule()
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -138,8 +139,8 @@ func TestRuleDialogRenders(t *testing.T) {
 func TestRuleDialogBlocksSaveOnBadValue(t *testing.T) {
 	r, _ := newRoot(t)
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
-	r.ruleF.blankRule()
-	r.ruleF.ips = "10.0.0.0/33"
+	r.rules.Form.BlankRule()
+	r.rules.Form.IPs = "10.0.0.0/33"
 
 	tr := ui.NewTester(r.View, 960, 640)
 	tr.Frame()
@@ -147,7 +148,7 @@ func TestRuleDialogBlocksSaveOnBadValue(t *testing.T) {
 		t.Fatal("the offending value is not named")
 	}
 	// 对话框保持打开，且没有存储任何内容。
-	if !r.ruleF.open {
+	if !r.rules.Form.Open {
 		t.Fatal("the dialog closed on its own")
 	}
 	if got := r.svc.State().Snapshot().Rules; len(got) != 0 {
@@ -159,12 +160,12 @@ func TestRuleDialogBlocksSaveOnBadValue(t *testing.T) {
 func TestRuleDialogSaves(t *testing.T) {
 	r, svc := newRoot(t)
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
-	r.ruleF.blankRule()
-	r.ruleF.name = "内网直连"
-	r.ruleF.ips = "10.0.0.0/8"
+	r.rules.Form.BlankRule()
+	r.rules.Form.Name = "内网直连"
+	r.rules.Form.IPs = "10.0.0.0/8"
 
-	rule := r.ruleF.rule()
-	rule.ID = nextRuleID(svc.State().Snapshot().Rules)
+	rule := r.rules.Form.Rule()
+	rule.ID = rules.NextRuleID(svc.State().Snapshot().Rules)
 	svc.SaveRule(rule)
 
 	got := waitRules(t, svc, 1)
@@ -178,11 +179,11 @@ func TestRuleDialogSaves(t *testing.T) {
 
 // 行是列表格式：空行会被忽略，不会转换为值。
 func TestLinesDropsBlanks(t *testing.T) {
-	got := lines("a.com\r\n\r\n  b.com  \n\n")
+	got := rules.Lines("a.com\r\n\r\n  b.com  \n\n")
 	if len(got) != 2 || got[0] != "a.com" || got[1] != "b.com" {
 		t.Fatalf("lines = %v", got)
 	}
-	if got := lines(""); len(got) != 0 {
+	if got := rules.Lines(""); len(got) != 0 {
 		t.Fatalf("empty text gave %v", got)
 	}
 }
@@ -190,17 +191,17 @@ func TestLinesDropsBlanks(t *testing.T) {
 // 新 ID 永远不会与已有 ID 冲突。
 func TestNextRuleID(t *testing.T) {
 	existing := []app.RuleView{{ID: "rule-1"}, {ID: "rule-3"}}
-	if got := nextRuleID(existing); got != "rule-2" {
+	if got := rules.NextRuleID(existing); got != "rule-2" {
 		t.Fatalf("id = %q, want rule-2", got)
 	}
-	if got := nextRuleID(nil); got != "rule-1" {
+	if got := rules.NextRuleID(nil); got != "rule-1" {
 		t.Fatalf("id = %q, want rule-1", got)
 	}
 }
 
 // 摘要会说明规则匹配什么，并在没有任何匹配时明确提示。
 func TestRuleSummary(t *testing.T) {
-	got := ruleSummary(app.RuleView{
+	got := rules.RuleSummary(app.RuleView{
 		Domains:  []string{"a.com", "b.com", "c.com"},
 		IPs:      []string{"10.0.0.0/8"},
 		Ports:    "80",
@@ -211,7 +212,7 @@ func TestRuleSummary(t *testing.T) {
 			t.Fatalf("summary = %q, missing %q", got, want)
 		}
 	}
-	if got := ruleSummary(app.RuleView{}); !strings.Contains(got, "不会生效") {
+	if got := rules.RuleSummary(app.RuleView{}); !strings.Contains(got, "不会生效") {
 		t.Fatalf("empty summary = %q", got)
 	}
 }

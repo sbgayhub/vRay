@@ -49,7 +49,7 @@ func (r *Root) titlebar(c *ui.Context, snap app.Snapshot) {
 				if r.togglePopup("外观设置", &r.lookOpen) {
 					r.languageOpen = false
 					r.quickSwitchOpen = false
-					r.scenePickerOpen = false
+					r.rules.ScenePickerOpen = false
 					r.initAppearanceDraft(r.svc.State().Snapshot().Settings)
 				} else {
 					r.flushLookSaveImmediate()

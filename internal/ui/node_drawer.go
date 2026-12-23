@@ -10,6 +10,7 @@ import (
 	"github.com/sbgayhub/vray/internal/app"
 	"github.com/sbgayhub/vray/internal/app/probe"
 	"github.com/sbgayhub/vray/internal/ui/regions"
+	"github.com/sbgayhub/vray/internal/ui/rules"
 	"github.com/sbgayhub/vray/internal/ui/widget"
 )
 
@@ -17,7 +18,7 @@ func (r *Root) nodeDetailDrawer(
 	c *ui.Context,
 	snap app.Snapshot,
 	latencies map[string]probe.Latency,
-	usedBy []nodeUsageTag,
+	usedBy []rules.NodeUsageTag,
 	width float32,
 ) {
 	t := c.Theme()

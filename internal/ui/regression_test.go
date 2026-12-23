@@ -366,7 +366,7 @@ func TestGeoTemplateOpensEditorAndSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Advance(time.Second)
-	if !r.ruleF.open || !tr.HasText("规则库未就绪") {
+	if !r.rules.Form.Open || !tr.HasText("规则库未就绪") {
 		t.Fatal("Geo template editor or missing-data notice absent")
 	}
 	if err := tr.Click("保存"); err != nil {
@@ -380,8 +380,8 @@ func TestGeoTemplateOpensEditorAndSaves(t *testing.T) {
 func TestGeoEditorFitsMinimumWindow(t *testing.T) {
 	r, _ := newRoot(t)
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
-	r.ruleF.blankRule()
-	r.ruleF.name, r.ruleF.domains = "广告拦截", "geosite:category-ads-all"
+	r.rules.Form.BlankRule()
+	r.rules.Form.Name, r.rules.Form.Domains = "广告拦截", "geosite:category-ads-all"
 	tr := ui.NewTester(r.View, 760, 520)
 	tr.Advance(time.Second)
 	bounds, ok := tr.Find("保存")

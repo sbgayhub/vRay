@@ -40,7 +40,7 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "快捷切换":
 		return r.quickSwitchOpen
 	case "场景出口选择":
-		return r.scenePickerOpen
+		return r.rules.ScenePickerOpen
 	case "节点操作":
 		return r.nodeMore
 	case "编辑节点":
@@ -50,7 +50,7 @@ func (r *Root) popupIsOpen(kind string) bool {
 	case "策略组编辑":
 		return r.policies.HasActivePopup()
 	case "新建规则", "编辑规则":
-		return r.ruleF.open
+		return r.rules.Form.Open
 	case "添加订阅":
 		return r.sources.ImportOpen
 	case "编辑订阅":
@@ -79,7 +79,7 @@ func (r *Root) dismissPopup(kind string) {
 	case "快捷切换":
 		r.quickSwitchOpen = false
 	case "场景出口选择":
-		r.scenePickerOpen = false
+		r.rules.ScenePickerOpen = false
 	case "节点操作":
 		r.nodeMore = false
 	case "编辑节点":
@@ -89,7 +89,7 @@ func (r *Root) dismissPopup(kind string) {
 	case "策略组编辑":
 		r.policies.ClosePopups()
 	case "新建规则", "编辑规则":
-		r.ruleF.open = false
+		r.rules.Form.Open = false
 	case "添加订阅":
 		r.sources.ImportOpen = false
 	case "编辑订阅":
@@ -300,7 +300,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "快捷切换":
 			r.quickSwitchPopover(c, snap)
 		case "场景出口选择":
-			r.scenePickerPopover(c, snap)
+			r.rules.ScenePickerPopover(c, snap, r.svc, r.rulesHost())
 		case "编辑节点":
 			r.editDialog(c)
 		case "节点二维码":
@@ -308,7 +308,7 @@ func (r *Root) nativePopupView(c *ui.Context, host *nativePopup) {
 		case "策略组编辑":
 			r.policies.EditorDialog(c, snap, r.svc, r.policiesHost())
 		case "新建规则", "编辑规则":
-			r.ruleDialog(c)
+			r.rules.Dialog(c, snap, r.svc, r.rulesHost())
 		case "添加订阅":
 			r.sources.ImportDialog(c, snap, r.svc, &r.scroll, r.sourcesHost())
 		case "软件更新":
