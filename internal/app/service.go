@@ -82,10 +82,9 @@ type Service struct {
 	// viewMu 只保护帧使用的指针，独立于 mu 下缓慢的内核操作。
 	viewMu sync.RWMutex
 
-	// apiPort 与 dnsPort 是本地辅助入站的端口。零值表示“连接时选一个
-	// 空闲端口”；测试会显式设置。
+	// apiPort 是本地辅助入站的端口。零值表示“连接时选一个空闲端口”；
+	// 测试会显式设置。
 	apiPort int
-	dnsPort int
 
 	// geo 下载 Xray 数据文件；不需要它的测试中为 nil。
 	geo *geo.Downloader

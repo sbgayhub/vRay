@@ -165,9 +165,6 @@ func (s *Service) buildInputWithRulesWithPortAlloc(
 			in.Settings.APIPort = s.apiPortLocked()
 		}
 	}
-	if s.dnsPort > 0 {
-		in.Settings.DNSPort = s.dnsPort
-	}
 	if set.DevNet != nil && set.DevNet.Enabled {
 		customNICs := devnet.CustomInterfacesFromExtras(set.DevNet.Extras)
 		plan := devnet.Compile(*set.DevNet, devnet.ProbeLocal(customNICs...))
@@ -188,17 +185,6 @@ func (s *Service) buildInputWithRulesWithPortAlloc(
 }
 
 func defaultTunName() string { return "utun7" }
-
-// dnsPortLocked 为本地 DNS 入站返回一个空闲端口。
-func (s *Service) dnsPortLocked() int {
-	if s.dnsPort != 0 {
-		return s.dnsPort
-	}
-	if p, err := freePortNumber(); err == nil {
-		s.dnsPort = p
-	}
-	return s.dnsPort
-}
 
 // defaultDNS 是用户选择之前使用的上游列表。
 func defaultDNS() []string {
