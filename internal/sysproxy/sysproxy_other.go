@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin && !linux
 
 package sysproxy
 
@@ -6,10 +6,8 @@ import "errors"
 
 // New 返回当前平台的后端。
 //
-// macOS 按网络服务使用 `networksetup`；Linux 桌面使用 gsettings。这里尚未实现
-// 二者：由从未在这些系统上运行过的程序写入系统设置，正是客户端破坏用户网络的
-// 方式；而一个报告“不支持”的未实现后端，比猜测更诚实。接口、日志和恢复路径均
-// 已就位，缺少的只是这两组命令序列。
+// macOS 与 Linux 已在各自平台文件中实现；其余非 Windows 平台没有统一的系统代理
+// 存储，继续明确报告不支持。
 func New() Backend { return unsupported{} }
 
 // unsupported 是 vRay 不设置代理的平台后端。

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0] - 2026-12-23
+
+### 新增
+
+- macOS 支持通过 `networksetup` 管理系统代理，Linux 在 GNOME 兼容桌面通过 `gsettings` 管理系统代理。
+
+### 注意
+
+- Linux 的 `<local>` 绕过标记由客户端解释，GLib `GSimpleProxyResolver` 不保证支持；macOS/Linux 系统代理尚未真机验证。
+
 ## [0.3.0] - 2026-12-22
 
 ### 新增

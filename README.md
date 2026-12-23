@@ -117,7 +117,8 @@ go run .
 
 ## 运行要求
 
-- 当前主要实机验证平台为 Windows 10/11。macOS 与 Linux 提供构建和打包路径，但当前自动化与 CI 只验证交叉编译/打包；系统代理后端在 macOS/Linux 上尚未实现（会明确提示不支持），托盘、TUN 等系统集成在这些平台未做当前仓库内的实机验证。
+- 当前实机验证以 Windows 10/11 为主；macOS 系统代理通过 `networksetup` 管理全部网络服务，遇认证代理会在启用前拒绝。
+- Linux 系统代理需 GNOME 兼容桌面与 `gsettings` 代理 schema，单标签主机名绕过取决于客户端；macOS/Linux 系统代理未实机验证。
 - **Windows**：系统代理模式与本地混合端口模式无需管理员权限，适合大多数桌面应用；TUN 模式需要管理员权限，并确保 `wintun.dll` 位于程序旁边。
 - **macOS / Linux**：TUN 代码路径需要 root 权限，或由外部提供已授权的 `XRAY_TUN_FD`；当前仓库未对其实际接管流量做实机验证。
 - **Geo 数据**：规则依赖 `geoip.dat` 与 `geosite.dat`；首次启动同意条款后会在后台下载，下载完成前普通规则仍可使用。
@@ -152,7 +153,7 @@ CI 还会在 `linux`、`windows`、`darwin` 的 `amd64`/`arm64` 上做 `CGO_ENAB
 | `internal/ui` 及 `home`、`nodes`、`policies`、`sources`、`rules`、`connview`、`logview`、`settings` 子包 | 原生窗口外壳、标题栏/导航/弹窗与 8 个页面子包 |
 | `internal/ui/widget`、`popup`、`regions` | 通用控件与主题/透明效果、原生弹窗宿主与外观、地区与国旗 |
 | `internal/store`、`paths`、`secrets` | JSON 数据与版本迁移、数据目录选择与迁移、系统凭据存储与加密回退 |
-| `internal/devnet`、`sysproxy`、`shell` | 开发者网络放行与 DNS 分流编译、Windows 系统代理后端、托盘/生命周期/开机自启 |
+| `internal/devnet`、`sysproxy`、`shell` | 开发者网络放行与 DNS 分流编译、系统代理后端（Windows/macOS/Linux）、托盘/生命周期/开机自启 |
 | `internal/geo`、`suburl`、`qr`、`stealth`、`diag`、`logging` | Geo 下载、订阅与链接解析、二维码、抗审查伪装、诊断归档、控制台日志 |
 | `locales`、`resources`、`tools`、`scripts` | 内嵌语言目录与生成工具、应用图标与 Wintun 资源、开发/冒烟工具、CI 校验脚本 |
 | `docs` | [架构说明](docs/架构说明.md)、[发布指南](docs/发布指南.md) 与 `docs/images` 界面示例图 |
