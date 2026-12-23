@@ -9,6 +9,8 @@
 # 编辑器
 .idea/
 .vscode/
+.openidea/
+.claude/
 /.pi/
 
 # 运行产生的本地记录
