@@ -162,3 +162,58 @@ func TestPolicyEditorKeepsPrimaryActionsVisibleAtMinimumSize(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyDetailOwnershipControlsEditActions(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		group    store.PolicyGroup
+		editable bool
+	}{
+		{
+			name: "imported subscription group",
+			group: store.PolicyGroup{
+				ID: "group:source:main", SourceID: "source", Name: "导入策略组",
+				Type: "select", Members: []string{"p1", "p2"}, Selected: "p1",
+			},
+			editable: false,
+		},
+		{
+			name: "local share group",
+			group: store.PolicyGroup{
+				ID: "group:local:share", SourceID: "local:share", Name: "本地分享组",
+				Type: "select", Members: []string{"p1", "p2"}, Selected: "p1",
+			},
+			editable: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, svc := newRoot(t)
+			svc.State().Update(func(sn *app.Snapshot) {
+				sn.Phase = app.PhaseIdle
+				sn.Settings.Theme = "dark"
+				sn.Sources = []app.SourceView{{ID: "source", Name: "导入订阅"}}
+				sn.Profiles = []app.ProfileView{
+					{ID: "p1", Name: "东京节点", Protocol: "vless", Address: "jp.example.com", SourceID: "source", SourceName: "导入订阅"},
+					{ID: "p2", Name: "大阪节点", Protocol: "vless", Address: "osaka.example.com", SourceID: "source", SourceName: "导入订阅"},
+				}
+				sn.Groups = []store.PolicyGroup{tt.group}
+			})
+			r.selectedGroup = tt.group.ID
+			r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
+			tester := ui.NewTester(r.View, 1120, 760)
+			tester.Frame()
+			if !tester.HasText(tt.group.Name) || !tester.HasText("当前生效出口：") {
+				t.Fatalf("policy detail did not render the selected group: %q", tester.Texts())
+			}
+			_, hasEdit := tester.Find("编辑策略组")
+			hasInlineControls := tester.HasText("1. 锁定出口国家：") && tester.HasText("策略切换调度")
+			if hasEdit != tt.editable || hasInlineControls != tt.editable {
+				t.Fatalf("ownership actions: edit=%v inline=%v, want %v for source %q",
+					hasEdit, hasInlineControls, tt.editable, tt.group.SourceID)
+			}
+			if !tt.editable && tester.HasText("策略切换出口国家") {
+				t.Fatal("read-only imported group exposed inline country controls")
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +14,127 @@ import (
 	"github.com/sbgayhub/vray/internal/core/configgen"
 	"github.com/sbgayhub/vray/internal/store"
 )
+
+type directRoutingConfig struct {
+	Policies         json.RawMessage `json:"vrayPolicies"`
+	Observatory      json.RawMessage `json:"observatory"`
+	BurstObservatory json.RawMessage `json:"burstObservatory"`
+	Outbounds        []struct {
+		Tag string `json:"tag"`
+	} `json:"outbounds"`
+	Routing struct {
+		Balancers []json.RawMessage `json:"balancers"`
+		Rules     []struct {
+			RuleTag     string `json:"ruleTag"`
+			OutboundTag string `json:"outboundTag"`
+			BalancerTag string `json:"balancerTag"`
+		} `json:"rules"`
+	} `json:"routing"`
+}
+
+func requireDirectPolicyFreeConfig(t *testing.T, raw []byte, target string) {
+	t.Helper()
+	var cfg directRoutingConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("decode config: %v\n%s", err, raw)
+	}
+	if len(cfg.Policies) > 0 {
+		t.Fatalf("direct mode config contains policy metadata: %s", cfg.Policies)
+	}
+	if len(cfg.Routing.Balancers) > 0 {
+		t.Fatalf("direct mode config contains policy balancers: %+v", cfg.Routing.Balancers)
+	}
+	if len(cfg.Observatory) > 0 || len(cfg.BurstObservatory) > 0 {
+		t.Fatal("direct mode config enabled a background probe")
+	}
+	for _, outbound := range cfg.Outbounds {
+		if strings.HasPrefix(outbound.Tag, configgen.PolicyNodePrefix) {
+			t.Fatalf("direct mode config contains policy node outbound %q", outbound.Tag)
+		}
+	}
+	foundDirect := false
+	for _, rule := range cfg.Routing.Rules {
+		if rule.OutboundTag == target || rule.BalancerTag == target || rule.RuleTag == "rule-rule-1" {
+			t.Fatalf("direct mode config emitted rule target %q: %+v", target, rule)
+		}
+		if rule.RuleTag == "mode-direct" {
+			foundDirect = rule.OutboundTag == configgen.TagDirect
+		}
+	}
+	if !foundDirect {
+		t.Fatalf("direct mode config is missing the mode-direct fallback rule: %s", raw)
+	}
+}
+
+func seedDirectRuleService(t *testing.T, outbound string) (*Service, *FakeEngine) {
+	t.Helper()
+	svc, engine := newTestService(t)
+	active := testProfile()
+	active.ID, active.Name = "p1", "active-node"
+	if err := svc.AddTestProfile(active, "11111111-2222-3333-4444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	referenced := testProfile()
+	referenced.ID, referenced.Name, referenced.Address = "p2", "referenced-node", "referenced.example.com"
+	if err := svc.AddTestProfile(referenced, ""); err != nil {
+		t.Fatal(err)
+	}
+	d, err := svc.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Settings.RoutingMode = "direct"
+	d.Settings.ActiveProfile = active.ID
+	d.Groups = []store.PolicyGroup{{
+		ID: "cycle", Name: "循环组", Type: "select",
+		Members: []string{"cycle"}, Selected: "cycle",
+	}}
+	d.Rules = []store.Rule{{
+		ID: "rule-1", Name: "目标规则", Enabled: true,
+		Domains: []string{"domain:target.example"}, Outbound: outbound,
+	}}
+	if err := svc.store.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	return svc, engine
+}
+
+func TestDirectRoutingModeSkipsPolicyPreparationForRuleTargets(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		outbound string
+	}{
+		{name: "policy rule", outbound: configgen.PolicyTargetPrefix + "cycle"},
+		{name: "node rule", outbound: configgen.NodeTargetPrefix + "p2"},
+	} {
+		t.Run(tt.name+"/connect", func(t *testing.T) {
+			svc, engine := seedDirectRuleService(t, tt.outbound)
+			if err := svc.connectForTest("p1"); err != nil {
+				t.Fatalf("direct connect failed for %s: %v", tt.outbound, err)
+			}
+			t.Cleanup(func() { _ = svc.disconnectLocked() })
+			snap := svc.State().Snapshot()
+			if snap.Phase != PhaseConnected || !engine.Running() {
+				t.Fatalf("phase = %s, running = %v, want connected (problem %+v)", snap.Phase, engine.Running(), snap.Problem)
+			}
+			if len(svc.policyCounterNodes) != 0 {
+				t.Fatalf("direct connect prepared policy counter nodes: %v", svc.policyCounterNodes)
+			}
+			requireDirectPolicyFreeConfig(t, engine.Config(), tt.outbound)
+		})
+		t.Run(tt.name+"/preview", func(t *testing.T) {
+			svc, _ := seedDirectRuleService(t, tt.outbound)
+			preview, err := svc.PreviewXrayConfig("all", false)
+			if err != nil {
+				t.Fatalf("direct preview failed for %s: %v", tt.outbound, err)
+			}
+			requireDirectPolicyFreeConfig(t, []byte(preview), tt.outbound)
+		})
+	}
+}
 
 func connectedPolicyService(t *testing.T, active string) (*Service, *FakeEngine) {
 	t.Helper()
