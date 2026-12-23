@@ -16,16 +16,47 @@
   <img src="https://img.shields.io/badge/Xray-Embedded-16A34A" alt="Embedded Xray">
 </p>
 
+## 目录
+
+- [界面预览](#界面预览)
+- [特性](#特性)
+- [快速开始](#快速开始)
+- [数据目录](#数据目录)
+- [运行要求](#运行要求)
+- [开发](#开发)
+- [安全与隐私](#安全与隐私)
+- [免责声明](#免责声明)
+- [第三方组件](#第三方组件)
+
 ## 界面预览
 
-<p align="center">
-  <a href="docs/images/readme-home.png"><img src="docs/images/readme-home.png" width="49%" alt="vRay 首页"></a>
-  <a href="docs/images/readme-nodes.png"><img src="docs/images/readme-nodes.png" width="49%" alt="vRay 节点页"></a>
-</p>
+### 首页：深色 / 浅色
 
 <p align="center">
-  <sub>以下为当前应用原生 UI 使用合成测试数据渲染的示例画面（由 UI 测试导出，不含真实订阅、节点或账户信息；不包含桌面合成背景）<br>首页连接概览与实时状态 · 节点列表、延迟和出口信息</sub>
+  <a href="docs/images/readme-home-dark.png"><img src="docs/images/readme-home-dark.png" width="49%" alt="vRay 首页（深色主题）：连接状态与出口、实时上传下载速率、出站与代理方式、本地代理、订阅概览、节点质量、运行内存与流量统计"></a>
+  <a href="docs/images/readme-home-light.png"><img src="docs/images/readme-home-light.png" width="49%" alt="vRay 首页（浅色主题）：连接状态与出口、实时上传下载速率、出站与代理方式、本地代理、订阅概览、节点质量、运行内存与流量统计"></a>
 </p>
+
+### 节点页：深色 / 浅色
+
+<p align="center">
+  <a href="docs/images/readme-nodes-dark.png"><img src="docs/images/readme-nodes-dark.png" width="49%" alt="vRay 节点页（深色主题）：搜索、延迟测速与下载测速工具栏，以及合成数据的分组节点列表"></a>
+  <a href="docs/images/readme-nodes-light.png"><img src="docs/images/readme-nodes-light.png" width="49%" alt="vRay 节点页（浅色主题）：搜索、延迟测速与下载测速工具栏，以及合成数据的分组节点列表"></a>
+</p>
+
+### 材质与外观：浅色纯色 / 深色亚克力
+
+<p align="center">
+  <a href="docs/images/readme-material-light.png"><img src="docs/images/readme-material-light.png" width="304" alt="个性化外观弹窗：浅色主题搭配纯色材质，控件通透度在纯色下不可用"></a>
+  <a href="docs/images/readme-material-dark-acrylic.png"><img src="docs/images/readme-material-dark-acrylic.png" width="304" alt="个性化外观弹窗：深色主题搭配亚克力材质，控件通透度 82%"></a>
+</p>
+
+> **关于这些截图**
+>
+> - 以上画面均由仓库内现有 Go UI 测试导出（`TestHomeDashboardLayoutAndPreview`、`TestAppearanceRendersEveryPage`、`TestPlatformMaterialsDeduplicatedAndOpacityScalesSurface`），使用测试夹具中的合成数据，不含真实订阅、订阅 URL、账户、节点凭据或个人路径。
+> - 截图是应用原生 UI 在测试渲染器中的画面，不包含操作系统桌面合成背景。
+> - “材质与外观”展示的是应用内“个性化外观”设置弹窗（左侧浅色主题 + 纯色材质，右侧深色主题 + 亚克力材质与通透度调节），并非桌面真实合成效果；实际 DWM/系统窗口材质效果以所在平台为准。
+> - 首页与节点页截图为 1120×760，外观弹窗截图为 304×422 与 304×424；点击图片可查看原图。
 
 ## 特性
 
@@ -42,9 +73,9 @@
 
 ### 使用发布包
 
-从 [GitHub Releases](https://github.com/sbgayhub/vray/releases) 下载对应平台的安装包或便携包。Windows 使用 TUN 时，需要以管理员身份运行，并确保 `wintun.dll` 位于程序旁边。
+从 [GitHub Releases](https://github.com/sbgayhub/vray/releases) 下载对应平台（Windows、macOS、Linux）的安装包或便携包。
 
-首次启动会显示免责声明与使用协议。同意前，订阅更新、Geo 数据下载和更新检查都不会启动。
+首次启动会显示免责声明与使用协议；同意前，订阅更新、Geo 数据下载和更新检查都不会启动。
 
 ### 从源码运行
 
@@ -56,6 +87,10 @@ cd vray
 go run .
 ```
 
+`go run .` 会在当前工作目录下使用 `data` 目录保存数据，不写入系统默认数据目录（详见[数据目录](#数据目录)）。
+
+### 构建安装包
+
 生成平台安装包需要 MyGO CLI v0.11.1（`go.mod` 也通过 `replace` 将 MyGO 固定为该版本）：
 
 ```bash
@@ -63,7 +98,7 @@ go install github.com/egoist/mygo/cmd/mygo@v0.11.1
 mygo build -platform "windows/amd64"
 ```
 
-其他平台可使用对应的 MyGO 目标，例如 `linux/amd64`、`darwin/arm64`。发布步骤与 secret 说明见 [发布指南](docs/发布指南.md)。
+其他平台可使用对应的 MyGO 目标，例如 `linux/amd64`、`darwin/arm64`；也可一次指定多个平台，如 `-platform "windows/amd64,windows/arm64"`。发布步骤、Wintun 与 secret 说明见 [发布指南](docs/发布指南.md)。
 
 ## 数据目录
 
@@ -87,10 +122,9 @@ go run .
 ## 运行要求
 
 - 当前主要实机验证平台为 Windows 10/11。macOS 与 Linux 提供构建和打包路径，但当前自动化与 CI 只验证交叉编译/打包；系统代理后端在 macOS/Linux 上尚未实现（会明确提示不支持），托盘、TUN 等系统集成在这些平台未做当前仓库内的实机验证。
-- Windows 系统代理模式与本地混合端口模式无需管理员权限，适合大多数桌面应用。
-- Windows 的 TUN 模式需要管理员权限与程序旁的 `wintun.dll`。
-- macOS/Linux 的 TUN 代码路径需要 root 权限，或由外部提供已授权的 `XRAY_TUN_FD`；当前仓库未对其实际接管流量做实机验证。
-- Geo 规则依赖 `geoip.dat` 与 `geosite.dat`；首次启动同意条款后会在后台下载，下载完成前普通规则仍可使用。
+- **Windows**：系统代理模式与本地混合端口模式无需管理员权限，适合大多数桌面应用；TUN 模式需要管理员权限，并确保 `wintun.dll` 位于程序旁边。
+- **macOS / Linux**：TUN 代码路径需要 root 权限，或由外部提供已授权的 `XRAY_TUN_FD`；当前仓库未对其实际接管流量做实机验证。
+- **Geo 数据**：规则依赖 `geoip.dat` 与 `geosite.dat`；首次启动同意条款后会在后台下载，下载完成前普通规则仍可使用。
 - 交叉编译与打包通过不等于实机支持；各平台职责和限制详见 [架构说明](docs/架构说明.md)。
 
 ## 开发
@@ -119,13 +153,13 @@ CI 还会在 `linux`、`windows`、`darwin` 的 `amd64`/`arm64` 上做 `CGO_ENAB
 | `internal/app` | 应用 facade：状态快照、连接生命周期、持久化编排、订阅/策略/规则/测速/统计/备份/诊断 |
 | `internal/app/backup`、`policy`、`prefs`、`probe`、`profiles`、`telemetry`、`updates` | 备份净化与格式、策略与场景解析、设置校验/自检、延迟探测、节点转换、流量采样、更新适配 |
 | `internal/core` | 进程内 Xray 生命周期、配置生成与脱敏、精确组件注册、统计读取、日志、证书固定、连接跟踪与副作用日志 |
-| `internal/ui` 与 `home`、`nodes`、`policies`、`sources`、`rules`、`connview`、`logview`、`settings` | 原生窗口外壳、标题栏/导航/弹窗与 8 个页面子包 |
-| `internal/ui/widget`、`popup`、`regions` | 通用控件与主题/滚动、原生弹窗外观与激活、地区与国旗 |
+| `internal/ui` 及 `home`、`nodes`、`policies`、`sources`、`rules`、`connview`、`logview`、`settings` 子包 | 原生窗口外壳、标题栏/导航/弹窗与 8 个页面子包 |
+| `internal/ui/widget`、`popup`、`regions` | 通用控件与主题/透明效果、原生弹窗宿主与外观、地区与国旗 |
 | `internal/store`、`paths`、`secrets` | JSON 数据与版本迁移、数据目录选择与迁移、系统凭据存储与加密回退 |
 | `internal/devnet`、`sysproxy`、`shell` | 开发者网络放行与 DNS 分流编译、Windows 系统代理后端、托盘/生命周期/开机自启 |
 | `internal/geo`、`suburl`、`qr`、`stealth`、`diag`、`logging` | Geo 下载、订阅与链接解析、二维码、抗审查伪装、诊断归档、控制台日志 |
 | `locales`、`resources`、`tools`、`scripts` | 内嵌语言目录与生成工具、应用图标与 Wintun 资源、开发/冒烟工具、CI 校验脚本 |
-| `docs` | [架构说明](docs/架构说明.md)、[发布指南](docs/发布指南.md) 与界面示例图 |
+| `docs` | [架构说明](docs/架构说明.md)、[发布指南](docs/发布指南.md) 与 `docs/images` 界面示例图 |
 
 ## 安全与隐私
 
