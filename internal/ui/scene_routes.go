@@ -218,12 +218,6 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 		})
 
 		// 底部兜底「其他流量」默认出口栏
-		defaultTarget := configgen.TagProxy
-		if snap.Settings.ActiveGroup != "" {
-			defaultTarget = configgen.PolicyTargetPrefix + snap.Settings.ActiveGroup
-		} else if snap.Active != "" {
-			defaultTarget = configgen.NodeTargetPrefix + snap.Active
-		}
 		defSummary := resolveOutboundSummary(c, snap, configgen.TagProxy, false)
 		ui.Row(c).FillWidth().Padding(9, 12).Radius(10).
 			Background(t.Background.Alpha(0.46)).Border(1, t.Border.Alpha(0.75)).
@@ -239,7 +233,7 @@ func (r *Root) sceneRoutesPanel(c *ui.Context, snap app.Snapshot) {
 				ui.Text(c, widget.Tr(c, "未命中上方自定义规则、场景分流与国内直连的所有流量（如最低延迟策略或主力节点）")).
 					FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 			})
-			r.sceneExitButton(c, "default", "其他流量", defaultTarget, defSummary, true)
+			r.sceneExitButton(c, "default", "其他流量", defSummary, true)
 		})
 	}).Padding(15, 18).Gap(10).Border(1, t.Border)
 }
@@ -270,13 +264,13 @@ func (r *Root) sceneRouteCard(c *ui.Context, snap app.Snapshot, spec policy.Scen
 			})
 			ui.Text(c, spec.Subtitle).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Tooltip(spec.Subtitle)
 		})
-		r.sceneExitButton(c, spec.ID, spec.Name, rawTarget, summary, customized)
+		r.sceneExitButton(c, spec.ID, spec.Name, summary, customized)
 	})
 }
 
 func (r *Root) sceneExitButton(
 	c *ui.Context,
-	sceneID, sceneName, rawTarget string,
+	sceneID, sceneName string,
 	summary resolvedOutboundSummary,
 	highlighted bool,
 ) {
@@ -323,7 +317,6 @@ func (r *Root) sceneExitButton(
 	if r.scenePickerOpen && r.scenePickerID == sceneID {
 		r.scenePickerAnchor = btn
 	}
-	_ = rawTarget
 }
 
 type quickScenePolicyPreset struct {
