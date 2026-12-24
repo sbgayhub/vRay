@@ -1,41 +1,23 @@
 # Changelog
 
-## [0.4.3] - 2026-12-24
+## [0.4.0] - 2026-12-24
 
 ### 新增
 
-- macOS 支持通过 `networksetup` 启用和恢复系统代理；Linux 在具备相关 `gsettings` schema 的 GNOME 兼容桌面支持这两项操作。
+- macOS 支持通过 `networksetup` 启用和恢复系统代理；Linux 在具备所需 `gsettings` schema 的 GNOME 兼容桌面也支持这两项操作。
 
 ### 修复
 
 - 修复 Hysteria2 订阅导入和双栈节点探测，保留内核握手错误以便排查。
-- 回归测试按实际行验证可换行工具栏，覆盖宽窄视口，不修改产品布局。
+- 改进 TCP 半关闭计数与可滚动设置页的回归测试。
+
+### 其他
+
+- 拆分应用服务和原生界面模块，更新依赖、架构说明和发布指南。
 
 ### 注意
 
-- Linux 的 `<local>` 绕过取决于客户端；macOS/Linux 系统代理尚未做真机验证。
-
-## [0.4.2] - 2026-12-24
-
-### 修复
-
-- 修正策略成员工具栏回归测试对可换行布局的错误假设，确保 Linux CI 在不同字体度量下稳定通过。
-
-## [0.4.1] - 2026-12-24
-
-### 修复
-
-- 稳定 Linux 下系统代理相关的半关闭计数与 UI 交互回归测试，避免发布 CI 受平台计数时机和滚动布局影响。
-
-## [0.4.0] - 2026-12-23
-
-### 新增
-
-- macOS 支持通过 `networksetup` 管理系统代理，Linux 在 GNOME 兼容桌面通过 `gsettings` 管理系统代理。
-
-### 注意
-
-- Linux 的 `<local>` 绕过标记由客户端解释，GLib `GSimpleProxyResolver` 不保证支持；macOS/Linux 系统代理尚未真机验证。
+- Linux 的 `<local>` 绕过取决于客户端，GLib `GSimpleProxyResolver` 不保证支持；macOS/Linux 系统代理尚未做真机验证。
 
 ## [0.3.0] - 2026-12-22
 

@@ -444,15 +444,12 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	<-svc.CreateAndBindScenePolicy("ai", "美国固定 IP", "fixed", "")
 	<-svc.SetSceneOutbound("streaming", "node:p1")
 	<-svc.CreateAndBindScenePolicy("default", "全局最低延迟", "url-test", "")
-	svc.SaveRules([]store.Rule{
-		{ID: "r1", Name: "跳板机直连", Enabled: true, Domains: []string{"domain:corp.example.com"}, IPs: []string{"10.20.0.0/16"}, Outbound: "direct"},
-		{ID: "r2", Name: "广告域名拦截", Enabled: true, Domains: []string{"geosite:category-ads-all"}, Outbound: "block"},
-	})
-	deadline := time.Now().Add(2 * time.Second)
-	for len(svc.State().Snapshot().Rules) < 2 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
 	svc.State().Update(func(sn *app.Snapshot) {
+		// 巡检只依赖页面快照，不让异步保存、重载或重连改变测量时的规则和订阅。
+		sn.Rules = []app.RuleView{
+			{ID: "r1", Name: "跳板机直连", Enabled: true, Domains: []string{"domain:corp.example.com"}, IPs: []string{"10.20.0.0/16"}, Outbound: "direct"},
+			{ID: "r2", Name: "广告域名拦截", Enabled: true, Domains: []string{"geosite:category-ads-all"}, Outbound: "block"},
+		}
 		sn.Sources = []app.SourceView{
 			{
 				ID: "sub1", Name: "主力高速订阅", Host: "sub.alpha.example", Enabled: true, NodeCount: 24,
@@ -486,67 +483,62 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertSameRowAndHeight := func(page string, wantH float32, labels ...string) {
-		t.Helper()
-		var base ui.Rect
-		for i, label := range labels {
-			rect, ok := tr.Find(label)
-			if !ok {
-				t.Fatalf("[%s] control %q not found", page, label)
-			}
-			if wantH > 0 && math.Abs(float64(rect.H-wantH)) > 1.2 {
-				t.Fatalf("[%s] %q height = %.2f, want %.2f (rect=%+v)", page, label, rect.H, wantH, rect)
-			}
-			if i == 0 {
-				base = rect
-				continue
-			}
-			if math.Abs(float64(rect.Y-base.Y)) > 1.2 || math.Abs(float64(rect.H-base.H)) > 1.2 {
-				t.Fatalf("[%s] %q (%+v) misaligned with %q (%+v)", page, label, rect, labels[0], base)
-			}
-		}
-	}
-	assertSameMidline := func(page string, labels ...string) {
-		t.Helper()
-		var baseMid float32
-		for i, label := range labels {
-			rect, ok := tr.Find(label)
-			if !ok {
-				t.Fatalf("[%s] control %q not found", page, label)
-			}
-			mid := rect.Y + rect.H/2
-			if i == 0 {
-				baseMid = mid
-				continue
-			}
-			if math.Abs(float64(mid-baseMid)) > 1.5 {
-				t.Fatalf("[%s] %q centerY=%.2f (rect=%+v) misaligned with %q centerY=%.2f",
-					page, label, mid, rect, labels[0], baseMid)
-			}
-		}
-	}
-
 	type controlBox struct {
 		label string
 		ui.Rect
 	}
+	// 一处几何异常不能遮住后续页面的失败；只对有效矩形继续做同行比较。
 	controlBoxes := func(page string, wantH float32, labels ...string) []controlBox {
 		t.Helper()
 		boxes := make([]controlBox, 0, len(labels))
 		for _, label := range labels {
 			rect, ok := tr.Find(label)
-			if !ok || rect.W <= 0 {
-				t.Fatalf("[%s] control %q not found or has no width (rect=%+v)", page, label, rect)
+			if !ok || rect.W <= 0 || rect.H <= 0 {
+				t.Errorf("[%s] control %q not found or not visible (rect=%+v)", page, label, rect)
+				continue
 			}
-			if math.Abs(float64(rect.H-wantH)) > 1.2 {
-				t.Fatalf("[%s] %q height = %.2f, want %.2f (rect=%+v)", page, label, rect.H, wantH, rect)
+			if wantH > 0 && math.Abs(float64(rect.H-wantH)) > 1.2 {
+				t.Errorf("[%s] %q height = %.2f, want %.2f (rect=%+v)", page, label, rect.H, wantH, rect)
+				continue
 			}
 			boxes = append(boxes, controlBox{label, rect})
 		}
 		return boxes
 	}
+	assertSameRowAndHeight := func(page string, wantH float32, labels ...string) []controlBox {
+		t.Helper()
+		boxes := controlBoxes(page, wantH, labels...)
+		if len(boxes) < 2 {
+			return boxes
+		}
+		base := boxes[0]
+		for _, box := range boxes[1:] {
+			if math.Abs(float64(box.Y-base.Y)) > 1.2 || math.Abs(float64(box.H-base.H)) > 1.2 {
+				t.Errorf("[%s] %q (%+v) misaligned with %q (%+v)", page, box.label, box.Rect, base.label, base.Rect)
+			}
+		}
+		return boxes
+	}
+	assertSameMidline := func(page string, boxes ...controlBox) {
+		t.Helper()
+		if len(boxes) < 2 {
+			return
+		}
+		base := boxes[0]
+		baseMid := base.Y + base.H/2
+		for _, box := range boxes[1:] {
+			mid := box.Y + box.H/2
+			if math.Abs(float64(mid-baseMid)) > 1.5 {
+				t.Errorf("[%s] %q centerY=%.2f (rect=%+v) misaligned with %q centerY=%.2f",
+					page, box.label, mid, box.Rect, base.label, baseMid)
+			}
+		}
+	}
 	assertWrapRows := func(page string, boxes ...controlBox) int {
 		t.Helper()
+		if len(boxes) == 0 {
+			return 0
+		}
 		const tolerance = 1.2
 		rows := 1
 		row, prev := boxes[0], boxes[0]
@@ -556,13 +548,15 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 			rowMid := row.Y + row.H/2
 			if math.Abs(float64(mid-rowMid)) <= tolerance {
 				if box.X < prev.X+prev.W-tolerance {
-					t.Fatalf("[%s] %q (%+v) overlaps or precedes %q (%+v) on the same row", page, box.label, box.Rect, prev.label, prev.Rect)
+					t.Errorf("[%s] %q (%+v) overlaps or precedes %q (%+v) on the same row", page, box.label, box.Rect, prev.label, prev.Rect)
+					return 0
 				}
 				rowBottom = max(rowBottom, box.Y+box.H)
 			} else {
 				if box.Y < rowBottom-tolerance {
-					t.Fatalf("[%s] %q (%+v) is misaligned with row starting at %q (%+v) and does not wrap below it (bottom %.2f)",
+					t.Errorf("[%s] %q (%+v) is misaligned with row starting at %q (%+v) and does not wrap below it (bottom %.2f)",
 						page, box.label, box.Rect, row.label, row.Rect, rowBottom)
+					return 0
 				}
 				row, rowBottom = box, box.Y+box.H
 				rows++
@@ -573,7 +567,12 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	}
 	assertWrapRowAndHeight := func(page string, wantH float32, labels ...string) int {
 		t.Helper()
-		return assertWrapRows(page, controlBoxes(page, wantH, labels...)...)
+		boxes := controlBoxes(page, wantH, labels...)
+		rows := assertWrapRows(page, boxes...)
+		if len(boxes) != len(labels) {
+			return 0
+		}
+		return rows
 	}
 	// 内层分段控件作为一个外层 Wrap 子项；用各按钮的外接矩形取它的中线。
 	groupBox := func(label string, boxes []controlBox) controlBox {
@@ -598,10 +597,11 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	tr.Frame()
 	assertSameRowAndHeight("Nodes/header", 32, "搜索节点", "延迟测速", "下载测速", "补齐出口", "+ 导入")
 	nodeFilters := controlBoxes("Nodes/filters+sort", 28, "筛选来源 全部", "筛选来源 收藏", "筛选来源 主力高速订阅", "筛选来源 备用流媒体订阅")
-	nodeSortLabels := []string{"节点排序 默认顺序", "节点排序 按延迟 ↑", "节点排序 按速度 ↓"}
-	assertSameRowAndHeight("Nodes/sort", 22, nodeSortLabels...)
-	nodeSort := groupBox("节点排序", controlBoxes("Nodes/sort", 22, nodeSortLabels...))
-	assertWrapRows("Nodes/filters+sort", append(nodeFilters, nodeSort)...)
+	nodeSort := assertSameRowAndHeight("Nodes/sort", 22, "节点排序 默认顺序", "节点排序 按延迟 ↑", "节点排序 按速度 ↓")
+	if len(nodeSort) > 0 {
+		nodeFilters = append(nodeFilters, groupBox("节点排序", nodeSort))
+	}
+	assertWrapRows("Nodes/filters+sort", nodeFilters...)
 	saveAudit("02-nodes")
 
 	// 3. 策略页：顶栏固定一行，成员工具栏的筛选、搜索、排序、检测分别参与 Wrap。
@@ -612,19 +612,20 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	memberLabels := []string{"筛选成员 ", "筛选成员 nodes", "筛选成员 groups", "搜索策略组成员", "按延迟排序", "检测组内节点"}
 	assertWrapRowAndHeight("Policies/memberToolbar", 28, memberLabels...)
 	saveAudit("03-policies")
-	// 窄窗口验证换行，宽窗口验证同行；不固定哪一个控件开始换行，因为文字宽度因平台而异。
+	// 宽窄验证用独立的 Tester，巡检窗口保持原尺寸和布局状态。
+	sweepTester := tr
 	for _, tc := range []struct {
 		width    int
 		wantWrap bool
 	}{{760, true}, {1440, false}} {
-		tr.SetSize(tc.width, 760)
+		tr = ui.NewTester(r.View, tc.width, 760)
 		page := fmt.Sprintf("Policies/memberToolbar/%d", tc.width)
 		rows := assertWrapRowAndHeight(page, 28, memberLabels...)
-		if (rows > 1) != tc.wantWrap {
-			t.Fatalf("[%s] got %d rows, want wrap=%t", page, rows, tc.wantWrap)
+		if rows > 0 && (rows > 1) != tc.wantWrap {
+			t.Errorf("[%s] got %d rows, want wrap=%t", page, rows, tc.wantWrap)
 		}
 	}
-	tr.SetSize(1140, 760)
+	tr = sweepTester
 
 	// 4. 订阅页：顶栏按钮 32 DIP 对齐，卡片底部 4 个操作按钮 28 DIP 对齐
 	r.cur, r.route = PageSources, pageRoutes[PageSources].ID
@@ -634,12 +635,20 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 		"查看订阅节点 主力高速订阅", "更新订阅 主力高速订阅", "编辑订阅 主力高速订阅", "删除订阅 主力高速订阅")
 	saveAudit("04-sources")
 
-	// 5. 规则页：筛选胶囊与搜索框 30 DIP 对齐，规则行开关与操作按钮垂直中线严格对齐
+	scrollToBottom := func() {
+		tr.Scroll(600, 420, 0, 2000)
+		tr.Frame()
+	}
+	// 5. 规则页：保留顶部预览，再滚到场景及 Geo 面板下方，测量完整可见的筛选栏及两条规则。
+	// Tester.Find 返回经过裁剪的矩形，不能用视口底部露出的一截校验控件高度。
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
 	tr.Frame()
-	assertWrapRowAndHeight("Rules/filterBar", 30, "筛选规则 全部", "筛选规则 代理", "筛选规则 直连", "筛选规则 拦截", "搜索规则")
-	assertSameMidline("Rules/rowActions", "启用规则 跳板机直连", "↑", "↓", "编辑", "删除")
 	saveAudit("05-rules")
+	scrollToBottom()
+	assertWrapRowAndHeight("Rules/filterBar", 30, "筛选规则 全部", "筛选规则 代理", "筛选规则 直连", "筛选规则 拦截", "搜索规则")
+	ruleToggle := controlBoxes("Rules/rowActions", 20, "启用规则 跳板机直连")
+	ruleActions := controlBoxes("Rules/rowActions", 28, "↑", "↓", "编辑", "删除")
+	assertSameMidline("Rules/rowActions", append(ruleToggle, ruleActions...)...)
 
 	// 6. 连接页：顶栏搜索框 + 协议筛选 + 暂停刷新全部 32 DIP 对齐
 	r.cur, r.route = PageConnections, pageRoutes[PageConnections].ID
@@ -663,20 +672,21 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 		"设置分类 开发者网络", "设置分类 观测与测速", "设置分类 存储与自检", "设置分类 更新与关于")
 	assertWrapRows("Settings/tabs", settingsTabs...)
 	settingsSearch := controlBoxes("Settings/tabs+search", 32, "搜索设置")
-	assertWrapRows("Settings/tabs+search", groupBox("设置分类", settingsTabs), settingsSearch[0])
+	if len(settingsTabs) > 0 && len(settingsSearch) > 0 {
+		assertWrapRows("Settings/tabs+search", groupBox("设置分类", settingsTabs), settingsSearch[0])
+	}
 	saveAudit("08-settings-general")
 
 	r.settingsF.Tab = "devnet"
 	tr.Frame()
 	saveAudit("09a-settings-devnet-top")
-	tr.Scroll(600, 420, 0, 620)
-	tr.Frame()
+	scrollToBottom()
 	assertSameRowAndHeight("Settings/devnetExtra", 32, "补充放行项", "添加放行项")
-	shellLabels := []string{"切换终端类型 PowerShell", "切换终端类型 Bash / Zsh", "切换终端类型 CMD"}
-	assertSameRowAndHeight("Settings/devnetShell", 22, shellLabels...)
-	shellPicker := groupBox("切换终端类型", controlBoxes("Settings/devnetShell", 22, shellLabels...))
+	shellPicker := assertSameRowAndHeight("Settings/devnetShell", 22, "切换终端类型 PowerShell", "切换终端类型 Bash / Zsh", "切换终端类型 CMD")
 	copyCommand := controlBoxes("Settings/devnetShell", 28, "复制命令")
-	assertWrapRows("Settings/devnetShell", shellPicker, copyCommand[0])
+	if len(shellPicker) > 0 && len(copyCommand) > 0 {
+		assertWrapRows("Settings/devnetShell", groupBox("切换终端类型", shellPicker), copyCommand[0])
+	}
 	saveAudit("09b-settings-devnet-bottom")
 
 	r.settingsF.Tab = "telemetry"
@@ -690,8 +700,9 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 
 	r.settingsF.Tab = "about"
 	tr.Frame()
-	assertWrapRowAndHeight("Settings/aboutActions", 30, "导出诊断包", "免责声明与使用协议", "GitHub")
 	saveAudit("12-settings-about")
+	scrollToBottom()
+	assertWrapRowAndHeight("Settings/aboutActions", 30, "导出诊断包", "免责声明与使用协议", "GitHub")
 
 	// 9. 策略组编辑弹窗
 	r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
