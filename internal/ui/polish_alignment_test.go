@@ -549,12 +549,23 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	}
 	saveAudit("02-nodes")
 
-	// 3. 策略页：顶栏按钮 32 DIP 对齐，组内成员工具栏 4 类控件全部 28 DIP 对齐
+	// 3. 策略页：顶栏按钮 32 DIP 对齐，成员工具栏控件同行时保持对齐，允许排序控件换行
 	r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
 	r.policies.SelectedGroup = ""
 	tr.Frame()
 	assertSameRowAndHeight("Policies/header", 32, "使用单节点", "新建策略组")
-	assertSameRowAndHeight("Policies/memberToolbar", 28, "筛选成员 ", "筛选成员 nodes", "搜索策略组成员", "按延迟排序", "检测组内节点")
+	assertSameRowAndHeight("Policies/memberToolbar/filters", 28, "筛选成员 ", "筛选成员 nodes", "搜索策略组成员")
+	assertSameRowAndHeight("Policies/memberToolbar/sort", 28, "按延迟排序", "检测组内节点")
+	filterRect, _ = tr.Find("筛选成员 ")
+	sortRect, ok = tr.Find("按延迟排序")
+	if !ok {
+		t.Fatal("[Policies/memberToolbar+sort] sort control not found")
+	}
+	filterMid = filterRect.Y + filterRect.H/2
+	sortMid = sortRect.Y + sortRect.H/2
+	if math.Abs(float64(sortMid-filterMid)) > 1.5 && sortRect.Y < filterRect.Y+filterRect.H-1.5 {
+		t.Fatalf("[Policies/memberToolbar+sort] sort control overlaps the filter row instead of sharing it or wrapping below: filter=%+v sort=%+v", filterRect, sortRect)
+	}
 	saveAudit("03-policies")
 
 	// 4. 订阅页：顶栏按钮 32 DIP 对齐，卡片底部 4 个操作按钮 28 DIP 对齐
