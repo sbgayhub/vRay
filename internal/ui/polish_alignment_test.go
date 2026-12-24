@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image/png"
 	"math"
 	"os"
@@ -525,6 +526,66 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 		}
 	}
 
+	type controlBox struct {
+		label string
+		ui.Rect
+	}
+	controlBoxes := func(page string, wantH float32, labels ...string) []controlBox {
+		t.Helper()
+		boxes := make([]controlBox, 0, len(labels))
+		for _, label := range labels {
+			rect, ok := tr.Find(label)
+			if !ok || rect.W <= 0 {
+				t.Fatalf("[%s] control %q not found or has no width (rect=%+v)", page, label, rect)
+			}
+			if math.Abs(float64(rect.H-wantH)) > 1.2 {
+				t.Fatalf("[%s] %q height = %.2f, want %.2f (rect=%+v)", page, label, rect.H, wantH, rect)
+			}
+			boxes = append(boxes, controlBox{label, rect})
+		}
+		return boxes
+	}
+	assertWrapRows := func(page string, boxes ...controlBox) int {
+		t.Helper()
+		const tolerance = 1.2
+		rows := 1
+		row, prev := boxes[0], boxes[0]
+		rowBottom := row.Y + row.H
+		for _, box := range boxes[1:] {
+			mid := box.Y + box.H/2
+			rowMid := row.Y + row.H/2
+			if math.Abs(float64(mid-rowMid)) <= tolerance {
+				if box.X < prev.X+prev.W-tolerance {
+					t.Fatalf("[%s] %q (%+v) overlaps or precedes %q (%+v) on the same row", page, box.label, box.Rect, prev.label, prev.Rect)
+				}
+				rowBottom = max(rowBottom, box.Y+box.H)
+			} else {
+				if box.Y < rowBottom-tolerance {
+					t.Fatalf("[%s] %q (%+v) is misaligned with row starting at %q (%+v) and does not wrap below it (bottom %.2f)",
+						page, box.label, box.Rect, row.label, row.Rect, rowBottom)
+				}
+				row, rowBottom = box, box.Y+box.H
+				rows++
+			}
+			prev = box
+		}
+		return rows
+	}
+	assertWrapRowAndHeight := func(page string, wantH float32, labels ...string) int {
+		t.Helper()
+		return assertWrapRows(page, controlBoxes(page, wantH, labels...)...)
+	}
+	// 内层分段控件作为一个外层 Wrap 子项；用各按钮的外接矩形取它的中线。
+	groupBox := func(label string, boxes []controlBox) controlBox {
+		first := boxes[0]
+		left, top, right, bottom := first.X, first.Y, first.X+first.W, first.Y+first.H
+		for _, box := range boxes[1:] {
+			left, top = min(left, box.X), min(top, box.Y)
+			right, bottom = max(right, box.X+box.W), max(bottom, box.Y+box.H)
+		}
+		return controlBox{label, ui.Rect{X: left, Y: top, W: right - left, H: bottom - top}}
+	}
+
 	// 1. 首页：出站方式 / 代理方式同行胶囊等高对齐
 	r.cur, r.route = PageHome, pageRoutes[PageHome].ID
 	tr.Frame()
@@ -536,37 +597,34 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	r.cur, r.route = PageNodes, pageRoutes[PageNodes].ID
 	tr.Frame()
 	assertSameRowAndHeight("Nodes/header", 32, "搜索节点", "延迟测速", "下载测速", "补齐出口", "+ 导入")
-	assertSameRowAndHeight("Nodes/filters", 28, "筛选来源 全部", "筛选来源 收藏")
-	filterRect, _ := tr.Find("筛选来源 全部")
-	sortRect, ok := tr.Find("节点排序 默认顺序")
-	if !ok {
-		t.Fatal("[Nodes/filters+sort] node sort control not found")
-	}
-	filterMid := filterRect.Y + filterRect.H/2
-	sortMid := sortRect.Y + sortRect.H/2
-	if math.Abs(float64(sortMid-filterMid)) > 1.5 && sortRect.Y < filterRect.Y+filterRect.H-1.5 {
-		t.Fatalf("[Nodes/filters+sort] sort control overlaps the filter row instead of sharing it or wrapping below: filter=%+v sort=%+v", filterRect, sortRect)
-	}
+	nodeFilters := controlBoxes("Nodes/filters+sort", 28, "筛选来源 全部", "筛选来源 收藏", "筛选来源 主力高速订阅", "筛选来源 备用流媒体订阅")
+	nodeSortLabels := []string{"节点排序 默认顺序", "节点排序 按延迟 ↑", "节点排序 按速度 ↓"}
+	assertSameRowAndHeight("Nodes/sort", 22, nodeSortLabels...)
+	nodeSort := groupBox("节点排序", controlBoxes("Nodes/sort", 22, nodeSortLabels...))
+	assertWrapRows("Nodes/filters+sort", append(nodeFilters, nodeSort)...)
 	saveAudit("02-nodes")
 
-	// 3. 策略页：顶栏按钮 32 DIP 对齐，成员工具栏控件同行时保持对齐，允许排序控件换行
+	// 3. 策略页：顶栏固定一行，成员工具栏的筛选、搜索、排序、检测分别参与 Wrap。
 	r.cur, r.route = PageGroups, pageRoutes[PageGroups].ID
 	r.policies.SelectedGroup = ""
 	tr.Frame()
 	assertSameRowAndHeight("Policies/header", 32, "使用单节点", "新建策略组")
-	assertSameRowAndHeight("Policies/memberToolbar/filters", 28, "筛选成员 ", "筛选成员 nodes", "搜索策略组成员")
-	assertSameRowAndHeight("Policies/memberToolbar/sort", 28, "按延迟排序", "检测组内节点")
-	filterRect, _ = tr.Find("筛选成员 ")
-	sortRect, ok = tr.Find("按延迟排序")
-	if !ok {
-		t.Fatal("[Policies/memberToolbar+sort] sort control not found")
-	}
-	filterMid = filterRect.Y + filterRect.H/2
-	sortMid = sortRect.Y + sortRect.H/2
-	if math.Abs(float64(sortMid-filterMid)) > 1.5 && sortRect.Y < filterRect.Y+filterRect.H-1.5 {
-		t.Fatalf("[Policies/memberToolbar+sort] sort control overlaps the filter row instead of sharing it or wrapping below: filter=%+v sort=%+v", filterRect, sortRect)
-	}
+	memberLabels := []string{"筛选成员 ", "筛选成员 nodes", "筛选成员 groups", "搜索策略组成员", "按延迟排序", "检测组内节点"}
+	assertWrapRowAndHeight("Policies/memberToolbar", 28, memberLabels...)
 	saveAudit("03-policies")
+	// 窄窗口验证换行，宽窗口验证同行；不固定哪一个控件开始换行，因为文字宽度因平台而异。
+	for _, tc := range []struct {
+		width    int
+		wantWrap bool
+	}{{760, true}, {1440, false}} {
+		tr.SetSize(tc.width, 760)
+		page := fmt.Sprintf("Policies/memberToolbar/%d", tc.width)
+		rows := assertWrapRowAndHeight(page, 28, memberLabels...)
+		if (rows > 1) != tc.wantWrap {
+			t.Fatalf("[%s] got %d rows, want wrap=%t", page, rows, tc.wantWrap)
+		}
+	}
+	tr.SetSize(1140, 760)
 
 	// 4. 订阅页：顶栏按钮 32 DIP 对齐，卡片底部 4 个操作按钮 28 DIP 对齐
 	r.cur, r.route = PageSources, pageRoutes[PageSources].ID
@@ -579,7 +637,7 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	// 5. 规则页：筛选胶囊与搜索框 30 DIP 对齐，规则行开关与操作按钮垂直中线严格对齐
 	r.cur, r.route = PageRules, pageRoutes[PageRules].ID
 	tr.Frame()
-	assertSameRowAndHeight("Rules/filterBar", 30, "筛选规则 全部", "筛选规则 代理", "筛选规则 直连", "筛选规则 拦截", "搜索规则")
+	assertWrapRowAndHeight("Rules/filterBar", 30, "筛选规则 全部", "筛选规则 代理", "筛选规则 直连", "筛选规则 拦截", "搜索规则")
 	assertSameMidline("Rules/rowActions", "启用规则 跳板机直连", "↑", "↓", "编辑", "删除")
 	saveAudit("05-rules")
 
@@ -593,7 +651,7 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	r.cur, r.route = PageLogs, pageRoutes[PageLogs].ID
 	tr.Frame()
 	assertSameRowAndHeight("Logs/header", 32, "复制日志", "清空", "导出诊断包")
-	assertSameRowAndHeight("Logs/toolbar", 32, "警告", "错误", "搜索日志")
+	assertWrapRowAndHeight("Logs/toolbar", 32, "调试", "信息", "警告", "错误", "搜索日志")
 	saveAudit("07-logs")
 
 	// 8. 设置页（全部 5 个分页）：顶栏保存/还原 32 DIP 对齐，输入框与同行操作按钮 32 DIP 对齐
@@ -601,7 +659,11 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	r.settingsF.Tab = "general"
 	tr.Frame()
 	assertSameRowAndHeight("Settings/header", 32, "保存", "取消")
-	assertSameMidline("Settings/tabs+search", "设置分类 常规与代理", "搜索设置")
+	settingsTabs := controlBoxes("Settings/tabs", 26, "设置分类 常规与代理", "设置分类 抗审查", "设置分类 DNS 与内核",
+		"设置分类 开发者网络", "设置分类 观测与测速", "设置分类 存储与自检", "设置分类 更新与关于")
+	assertWrapRows("Settings/tabs", settingsTabs...)
+	settingsSearch := controlBoxes("Settings/tabs+search", 32, "搜索设置")
+	assertWrapRows("Settings/tabs+search", groupBox("设置分类", settingsTabs), settingsSearch[0])
 	saveAudit("08-settings-general")
 
 	r.settingsF.Tab = "devnet"
@@ -610,12 +672,16 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 	tr.Scroll(600, 420, 0, 620)
 	tr.Frame()
 	assertSameRowAndHeight("Settings/devnetExtra", 32, "补充放行项", "添加放行项")
-	assertSameMidline("Settings/devnetShell", "切换终端类型 PowerShell", "复制命令")
+	shellLabels := []string{"切换终端类型 PowerShell", "切换终端类型 Bash / Zsh", "切换终端类型 CMD"}
+	assertSameRowAndHeight("Settings/devnetShell", 22, shellLabels...)
+	shellPicker := groupBox("切换终端类型", controlBoxes("Settings/devnetShell", 22, shellLabels...))
+	copyCommand := controlBoxes("Settings/devnetShell", 28, "复制命令")
+	assertWrapRows("Settings/devnetShell", shellPicker, copyCommand[0])
 	saveAudit("09b-settings-devnet-bottom")
 
 	r.settingsF.Tab = "telemetry"
 	tr.Frame()
-	assertSameRowAndHeight("Settings/lookupKey", 32, "IP 查询密钥", "保存查询密钥")
+	assertWrapRowAndHeight("Settings/lookupKey", 32, "IP 查询密钥", "保存查询密钥")
 	saveAudit("10-settings-telemetry")
 
 	r.settingsF.Tab = "storage"
@@ -624,7 +690,7 @@ func TestAllPagesControlAlignmentAndVisualSweep(t *testing.T) {
 
 	r.settingsF.Tab = "about"
 	tr.Frame()
-	assertSameRowAndHeight("Settings/aboutActions", 30, "导出诊断包", "免责声明与使用协议", "GitHub")
+	assertWrapRowAndHeight("Settings/aboutActions", 30, "导出诊断包", "免责声明与使用协议", "GitHub")
 	saveAudit("12-settings-about")
 
 	// 9. 策略组编辑弹窗
